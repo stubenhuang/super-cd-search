@@ -60,3 +60,6 @@ tasks/
 
 # ZCode local session data
 .zcode/
+
+# WorkBuddy local workspace data
+.workbuddy/
