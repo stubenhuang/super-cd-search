@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { FeishuSettings, QueryResult } from '../src/shared/types'
-import { DEFAULT_FEISHU_SETTINGS } from '../src/shared/feishu'
+import { DEFAULT_FEISHU_SETTINGS, FEISHU_AUTO_FIELDS } from '../src/shared/feishu'
 import { deleteSetting, setSetting } from '../src/main/settings'
 
 const {
@@ -117,13 +117,21 @@ describe('syncToFeishu', () => {
     })
 
     expect(result).toEqual({ status: 'ok', created: 1, updated: 1, failed: 0 })
+    expect(mockEnsureFields).toHaveBeenCalledWith(
+      expect.objectContaining({ tableId: 'tblXYZ' }),
+      expect.arrayContaining(['detail']),
+      expect.anything()
+    )
+    expect(FEISHU_AUTO_FIELDS).toContain('detail')
     expect(mockFindRecordIds).toHaveBeenCalledWith(expect.objectContaining({ tableId: 'tblXYZ' }), ['X-1', 'X-2'])
     const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, string>>
     expect(created).toHaveLength(1)
     expect(created[0]['编号']).toBe('X-1')
+    expect(created[0].detail).toBe('目录号: X-1\n专辑: New\n艺术家: Artist')
     expect(JSON.parse(created[0].priceAll)).toEqual({ discogs: { priceMin: 10, priceMax: 20 } })
     const updated = mockBatchUpdate.mock.calls[0][1] as Array<{ record_id: string; fields: Record<string, string> }>
     expect(updated[0].record_id).toBe('rec-2')
+    expect(updated[0].fields.detail).toBe('目录号: X-2\n专辑: Existing\n艺术家: Artist')
   })
 
   it('reads back the archive and merges it into resultsJson by platform', async () => {

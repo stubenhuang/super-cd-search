@@ -80,6 +80,7 @@ const zh = {
   'summary.cover': '封面',
   'summary.status': '状态',
   'summary.error': '错误',
+  'summary.detail': '详细信息',
   'summary.priceAll': '全部价格',
   'summary.results': '结果数',
   'summary.row.lowest': '最低价',

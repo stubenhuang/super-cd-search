@@ -41,6 +41,7 @@ export const FEISHU_FIELDS = [
   'country',
   'released',
   'genre',
+  'detail',
   'priceAll',
   'resultsJson'
 ] as const

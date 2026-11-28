@@ -38,7 +38,7 @@ function details(partial: Partial<CDDetails> = {}): CDDetails {
 describe('column set and label maps', () => {
   it('uses the Feishu 汇总表 column set and order verbatim', () => {
     expect(SUMMARY_COLUMNS).toEqual(FEISHU_FIELDS)
-    expect(SUMMARY_COLUMNS).toHaveLength(13)
+    expect(SUMMARY_COLUMNS).toHaveLength(14)
   })
 
   it('labels every Feishu column and all four statuses', () => {
@@ -56,8 +56,8 @@ describe('summary row core columns', () => {
     expect(SUMMARY_ROW_COLUMNS.length).toBeLessThan(FEISHU_FIELDS.length)
   })
 
-  it('excludes the 5 detail fields and error (they live in DetailModal)', () => {
-    for (const field of ['label', 'format', 'country', 'released', 'genre', 'error']) {
+  it('excludes the 5 detail fields, detail summary and error (they live in DetailModal)', () => {
+    for (const field of ['label', 'format', 'country', 'released', 'genre', 'detail', 'error']) {
       expect(SUMMARY_ROW_COLUMNS).not.toContain(field)
     }
   })

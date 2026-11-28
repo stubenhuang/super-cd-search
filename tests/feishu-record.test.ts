@@ -61,6 +61,7 @@ describe('buildFeishuFields', () => {
     expect(fields.artist).toBe('Pink Floyd')
     expect(fields.coverUrl).toBe('https://img.example/a.jpg')
     expect(fields.status).toBe('found')
+    expect(fields.detail).toBe('目录号: SICP-6480\n专辑: Animals\n艺术家: Pink Floyd')
     expect(JSON.parse(fields.priceAll)).toEqual({ discogs: { priceMin: 10, priceMax: 20 } })
   })
 
@@ -74,6 +75,7 @@ describe('buildFeishuFields', () => {
     expect(fields).not.toHaveProperty('name')
     expect(fields).not.toHaveProperty('error')
     expect(fields).not.toHaveProperty('label')
+    expect(fields).not.toHaveProperty('detail')
     expect(fields.status).toBe('not_found')
   })
 
@@ -106,6 +108,15 @@ describe('buildFeishuFields', () => {
     expect(fields.genre).toBe('Prog')
     expect(fields.format).toBe('CD')
     expect(fields.country).toBe('US')
+    expect(fields.detail).toBe([
+      '目录号: X-3',
+      '专辑: A',
+      '厂牌: EMI',
+      '格式: CD',
+      '国家: US',
+      '发行: 1977',
+      '类型: Prog'
+    ].join('\n'))
   })
 
   it('uses LLM details when no source carries any detail field', () => {
@@ -115,7 +126,17 @@ describe('buildFeishuFields', () => {
       enrichedDetails: details({ genre: 'Jazz' })
     })
     expect(fields.genre).toBe('Jazz')
+    expect(fields.detail).toBe('目录号: X-4\n类型: Jazz')
     expect(fields).not.toHaveProperty('label')
+  })
+
+  it('omits detail when name equals catalogNumber and no artist/details exist', () => {
+    const fields = buildFeishuFields({
+      catalogNumber: 'X-4B',
+      results: [result({ status: 'found', name: 'X-4B' })]
+    })
+    expect(fields.name).toBe('X-4B')
+    expect(fields).not.toHaveProperty('detail')
   })
 
   it('never emits a column outside the configured fields', () => {
@@ -168,6 +189,7 @@ describe('buildFeishuFields', () => {
     // The primary result comes from the merged set in canonical platform order.
     expect(fields.name).toBe('Fresh Discogs')
     expect(fields.status).toBe('found')
+    expect(fields.detail).toBe('目录号: X-7\n专辑: Fresh Discogs\n厂牌: Toshiba')
   })
 
   it('does not downgrade an archived found channel with a not_found result, in any column', () => {
