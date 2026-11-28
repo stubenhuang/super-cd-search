@@ -1,11 +1,34 @@
-import { build } from 'esbuild'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const wasmPath = join(root, 'node_modules', 'zxing-wasm', 'dist', 'reader', 'zxing_reader.wasm')
 const outPath = join(root, 'src', 'main', 'lan', 'zxing-wasm.browser.js')
+
+const installHint = 'Run "npm install" with dev dependencies to install esbuild and zxing-wasm.'
+
+// This script also runs from postinstall. In a production-only install the
+// build-time dependencies are intentionally absent, so don't break that install.
+function reportMissingDependency(message) {
+  if (process.env.npm_lifecycle_event === 'postinstall') {
+    console.warn(`[mobile-zxing] ${message} Skipping bundle generation. ${installHint}`)
+    process.exit(0)
+  }
+  console.error(`[mobile-zxing] ${message} ${installHint}`)
+  process.exit(1)
+}
+
+if (!existsSync(wasmPath)) {
+  reportMissingDependency(`Cannot find ${wasmPath}.`)
+}
+
+let esbuild
+try {
+  esbuild = await import('esbuild')
+} catch (error) {
+  reportMissingDependency(`Cannot load esbuild (${error.code ?? error.message}).`)
+}
 
 const wasmBase64 = readFileSync(wasmPath).toString('base64')
 
@@ -30,7 +53,7 @@ export async function decodeBarcodeFile(file) {
 }
 `
 
-const result = await build({
+const result = await esbuild.build({
   stdin: {
     contents: source,
     resolveDir: root,
