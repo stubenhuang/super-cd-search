@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react'
 import type { QueryResult, CDDetails } from './electron-api'
 import { platformLabel } from '../../shared/platforms'
-import { DETAIL_KEYS, aggregateDetails, missingDetailKeys, fillMissingDetails } from '../../shared/details'
+import { DETAIL_KEYS, aggregateDetails, missingDetailKeys, fillMissingDetails, formatCDDetailText } from '../../shared/details'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 
@@ -93,17 +93,22 @@ export function DetailModal({ isOpen, onClose, catalogNumber, results, enrichedD
 
   const { imageData: coverData } = useCoverImage(displayCover, { size: 240 })
 
-  const copyText = useMemo(() => {
-    const lines: string[] = [`${t('detail.catalogNumber')}: ${catalogNumber}`]
-    if (displayName && displayName !== catalogNumber) lines.push(`${t('detail.album')}: ${displayName}`)
-    if (displayArtist) lines.push(`${t('detail.artist')}: ${displayArtist}`)
-    for (const key of DETAIL_KEYS) {
-      if (mergedDetails[key]) {
-        lines.push(`${t(DETAIL_LABEL_KEYS[key])}: ${mergedDetails[key]}`)
-      }
+  const copyText = useMemo(() => formatCDDetailText({
+    catalogNumber,
+    name: primaryResult?.name,
+    artist: displayArtist,
+    details: mergedDetails,
+    labels: {
+      catalogNumber: t('detail.catalogNumber'),
+      album: t('detail.album'),
+      artist: t('detail.artist'),
+      label: t('detail.label'),
+      format: t('detail.format'),
+      country: t('detail.country'),
+      released: t('detail.released'),
+      genre: t('detail.genre')
     }
-    return lines.join('\n')
-  }, [catalogNumber, displayName, displayArtist, mergedDetails, t])
+  }), [catalogNumber, primaryResult?.name, displayArtist, mergedDetails, t])
 
   const handleCopy = useCallback(async () => {
     try {

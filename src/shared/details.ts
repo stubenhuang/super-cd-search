@@ -98,3 +98,69 @@ export function aggregateDetails(sources: readonly DetailSource[]): DetailAggreg
   }
 }
 
+export const DETAIL_TEXT_LABELS = {
+  catalogNumber: '目录号',
+  album: '专辑',
+  artist: '艺术家',
+  label: '厂牌',
+  format: '格式',
+  country: '国家',
+  released: '发行',
+  genre: '类型'
+} as const
+
+export type DetailTextLabels = Record<keyof typeof DETAIL_TEXT_LABELS, string>
+
+export interface FormatCDDetailTextInput {
+  catalogNumber: string
+  name?: string | null
+  artist?: string | null
+  details?: CDDetails | null
+  /** Omit catalog-only output when no album/artist/detail field is present. */
+  requireContent?: boolean
+  labels?: Partial<DetailTextLabels>
+}
+
+function detailTextLabel(key: keyof DetailTextLabels, custom?: Partial<DetailTextLabels>): string {
+  return custom?.[key] ?? DETAIL_TEXT_LABELS[key]
+}
+
+/**
+ * Format a catalog number's summary and detail fields into the multi-line plain
+ * text shared by DetailModal's "Copy" action and Feishu's `detail` column.
+ */
+export function formatCDDetailText(input: FormatCDDetailTextInput & { requireContent: true }): string | null
+export function formatCDDetailText(input: FormatCDDetailTextInput & { requireContent?: false }): string
+export function formatCDDetailText(input: FormatCDDetailTextInput): string | null {
+  const catalog = input.catalogNumber.trim()
+  const lines: string[] = []
+  if (catalog.length > 0) {
+    lines.push(`${detailTextLabel('catalogNumber', input.labels)}: ${catalog}`)
+  }
+
+  let hasContent = false
+  if (isValidDetailValue(input.name)) {
+    const trimmedName = input.name.trim()
+    if (trimmedName !== catalog) {
+      lines.push(`${detailTextLabel('album', input.labels)}: ${trimmedName}`)
+      hasContent = true
+    }
+  }
+  if (isValidDetailValue(input.artist)) {
+    lines.push(`${detailTextLabel('artist', input.labels)}: ${input.artist.trim()}`)
+    hasContent = true
+  }
+  if (input.details) {
+    for (const key of DETAIL_KEYS) {
+      const value = input.details[key]
+      if (isValidDetailValue(value)) {
+        lines.push(`${detailTextLabel(key, input.labels)}: ${value.trim()}`)
+        hasContent = true
+      }
+    }
+  }
+
+  if (input.requireContent && !hasContent) return null
+  return lines.join('\n')
+}
+

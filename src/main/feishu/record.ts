@@ -1,5 +1,5 @@
 import type { CDDetails, QueryResult, RawItemValue } from '../../shared/types'
-import { DETAIL_KEYS, aggregateDetails, fillMissingDetails } from '../../shared/details'
+import { DETAIL_KEYS, aggregateDetails, fillMissingDetails, formatCDDetailText } from '../../shared/details'
 import { FEISHU_PRIMARY_FIELD, FEISHU_RESULTS_FIELD, type FeishuSyncRow } from '../../shared/feishu'
 import { mergeResults, serializeResults } from './archived'
 
@@ -79,6 +79,17 @@ export function buildFeishuFields(
   for (const key of DETAIL_KEYS) {
     putField(fields, key, merged[key])
   }
+  putField(
+    fields,
+    'detail',
+    formatCDDetailText({
+      catalogNumber: row.catalogNumber,
+      name: primary?.name,
+      artist: primary?.artist,
+      details: merged,
+      requireContent: true
+    }) ?? undefined
+  )
 
   fields.priceAll = buildPriceAll(effective)
   // Omitting the key (serializeResults returned null) leaves the existing cell

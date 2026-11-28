@@ -3,6 +3,7 @@ import {
   aggregateDetails,
   countValidDetailFields,
   emptyCDDetails,
+  formatCDDetailText,
   hasAllDetailFields,
   missingDetailKeys
 } from '../src/shared/details'
@@ -77,5 +78,76 @@ describe('aggregateDetails', () => {
 
   it('returns an empty detail object when every source is empty', () => {
     expect(aggregateDetails([])).toEqual({ details: emptyCDDetails(), best: null })
+  })
+})
+
+describe('formatCDDetailText', () => {
+  it('formats non-empty summary and detail fields in DetailModal copy order', () => {
+    const text = formatCDDetailText({
+      catalogNumber: ' SICP-6480 ',
+      name: ' Animals ',
+      artist: ' Pink Floyd ',
+      details: all({
+        label: 'Sony Music',
+        format: 'CD',
+        country: 'Japan',
+        released: '2022',
+        genre: 'Rock'
+      })
+    })
+    expect(text).toBe([
+      '目录号: SICP-6480',
+      '专辑: Animals',
+      '艺术家: Pink Floyd',
+      '厂牌: Sony Music',
+      '格式: CD',
+      '国家: Japan',
+      '发行: 2022',
+      '类型: Rock'
+    ].join('\n'))
+  })
+
+  it('skips album when name equals catalogNumber or is whitespace-only', () => {
+    expect(formatCDDetailText({
+      catalogNumber: 'X-1',
+      name: 'X-1',
+      artist: 'Artist'
+    })).toBe('目录号: X-1\n艺术家: Artist')
+
+    expect(formatCDDetailText({
+      catalogNumber: 'X-1',
+      name: '   ',
+      details: all({ format: 'CD' })
+    })).toBe('目录号: X-1\n格式: CD')
+  })
+
+  it('returns null when requireContent is true and no content beyond catalogNumber exists', () => {
+    expect(formatCDDetailText({
+      catalogNumber: 'X-1',
+      name: null,
+      artist: '  ',
+      details: all(),
+      requireContent: true
+    })).toBeNull()
+
+    expect(formatCDDetailText({
+      catalogNumber: 'X-1',
+      name: 'X-1',
+      requireContent: true
+    })).toBeNull()
+
+    expect(formatCDDetailText({
+      catalogNumber: 'X-1',
+      requireContent: false
+    })).toBe('目录号: X-1')
+  })
+
+  it('supports custom labels while falling back to defaults for omitted keys', () => {
+    expect(formatCDDetailText({
+      catalogNumber: 'X-1',
+      name: 'Album',
+      details: all({ label: 'EMI' }),
+      labels: { catalogNumber: 'Cat', album: 'Title' }
+    })).toBe('Cat: X-1\nTitle: Album\n厂牌: EMI')
   })
 })
