@@ -38,7 +38,7 @@ function details(partial: Partial<CDDetails> = {}): CDDetails {
 describe('column set and label maps', () => {
   it('uses the Feishu 汇总表 column set and order verbatim', () => {
     expect(SUMMARY_COLUMNS).toEqual(FEISHU_FIELDS)
-    expect(SUMMARY_COLUMNS).toHaveLength(14)
+    expect(SUMMARY_COLUMNS).toHaveLength(17)
   })
 
   it('labels every Feishu column and all four statuses', () => {
@@ -56,7 +56,7 @@ describe('summary row core columns', () => {
     expect(SUMMARY_ROW_COLUMNS.length).toBeLessThan(FEISHU_FIELDS.length)
   })
 
-  it('excludes the 5 detail fields, detail summary and error (they live in DetailModal)', () => {
+  it('excludes the 5 detail fields, detail summary and error (they live in the 入库 dialog)', () => {
     for (const field of ['label', 'format', 'country', 'released', 'genre', 'detail', 'error']) {
       expect(SUMMARY_ROW_COLUMNS).not.toContain(field)
     }
@@ -117,7 +117,7 @@ describe('buildSummaryCells', () => {
     const ebayFirst = result({ platform: 'ebay', details: details({ label: 'FromEbay' }) })
     const discogsSecond = result({ platform: 'discogs', details: details({ label: 'FromDiscogs' }) })
     // Equal scores keep input order, so eBay wins. A PLATFORM_PRIORITY sort
-    // (as in DetailModal) would have picked Discogs instead.
+    // (as in the 入库 dialog) would have picked Discogs instead.
     expect(buildSummaryCells([ebayFirst, discogsSecond]).details.label).toBe('FromEbay')
   })
 

@@ -82,7 +82,7 @@ describe('aggregateDetails', () => {
 })
 
 describe('formatCDDetailText', () => {
-  it('formats non-empty summary and detail fields in DetailModal copy order', () => {
+  it('formats non-empty summary and detail fields in the 入库 dialog copy order', () => {
     const text = formatCDDetailText({
       catalogNumber: ' SICP-6480 ',
       name: ' Animals ',

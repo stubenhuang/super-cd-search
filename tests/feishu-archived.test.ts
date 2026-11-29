@@ -25,8 +25,6 @@ const CONFIG = {
   appSecret: 'secret',
   appToken: 'appTOKEN',
   tableId: 'tblXYZ',
-  mappingTableId: '',
-  syncImages: false
 }
 
 function result(

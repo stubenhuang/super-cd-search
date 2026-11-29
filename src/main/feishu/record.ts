@@ -1,7 +1,18 @@
 import type { CDDetails, QueryResult, RawItemValue } from '../../shared/types'
 import { DETAIL_KEYS, aggregateDetails, fillMissingDetails, formatCDDetailText } from '../../shared/details'
-import { FEISHU_PRIMARY_FIELD, FEISHU_RESULTS_FIELD, type FeishuSyncRow } from '../../shared/feishu'
+import {
+  FEISHU_PRIMARY_FIELD,
+  FEISHU_RESULTS_FIELD,
+  FEISHU_PRICE_CNY_FIELD,
+  FEISHU_PRICE_USD_FIELD,
+  FEISHU_STOCK_LOCATION_FIELD,
+  type FeishuRecordFields,
+  type FeishuRecordSnapshot,
+  type FeishuRecordSnapshotFields,
+  type FeishuSyncRow
+} from '../../shared/feishu'
 import { mergeResults, serializeResults } from './archived'
+import { parsePrimaryFieldText } from './client'
 
 /** Best available result for the aggregate row, preferring one with an album name. */
 function pickPrimaryResult(results: readonly QueryResult[]): QueryResult | undefined {
@@ -32,11 +43,11 @@ function finiteOrNull(value: number | null): number | null {
 
 /**
  * Empty values are omitted entirely rather than written as ''. Feishu treats
- * an explicitly empty field as "clear the old value", which would wipe details
- * that a later LLM enrichment run did not touch. Scalars are stringified so
- * per-platform raw records (numbers/booleans) can reuse the same helper.
+ * an explicitly empty field as "clear the old value", which would wipe values
+ * the user maintains by hand. Scalars are stringified so numbers/booleans can
+ * reuse the same helper.
  */
-export function putField(fields: Record<string, string>, name: string, value: RawItemValue | undefined): void {
+export function putField(fields: FeishuRecordFields, name: string, value: RawItemValue | undefined): void {
   if (typeof value === 'string') {
     if (value.trim().length > 0) fields[name] = value
   } else if (typeof value === 'number' && Number.isFinite(value)) {
@@ -46,36 +57,80 @@ export function putField(fields: Record<string, string>, name: string, value: Ra
   }
 }
 
+/** Write a finite number into a Bitable number column; omit empty/invalid values. */
+export function putNumberField(fields: FeishuRecordFields, name: string, value: number | null | undefined): void {
+  if (typeof value === 'number' && Number.isFinite(value)) fields[name] = value
+}
+
+/**
+ * Flatten one existing Bitable row into the editable values of the 入库 dialog.
+ * Text cells arrive as segment arrays, number cells as numbers; anything else
+ * is ignored. The cover is deliberately not read back: an attachment cell only
+ * holds a file_token, not a usable URL.
+ */
+export function toRecordSnapshot(raw: Record<string, unknown> | undefined): FeishuRecordSnapshot {
+  if (!raw) return { exists: false }
+  const text = (key: string): string => parsePrimaryFieldText(raw[key])
+  const number = (key: string): number | null => {
+    const value = raw[key]
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+    if (typeof value === 'string' && value.trim().length > 0) {
+      const parsed = Number(value.trim())
+      if (Number.isFinite(parsed)) return parsed
+    }
+    return null
+  }
+  const fields: FeishuRecordSnapshotFields = {
+    name: text('name'),
+    artist: text('artist'),
+    label: text('label'),
+    format: text('format'),
+    country: text('country'),
+    released: text('released'),
+    genre: text('genre'),
+    priceCNY: number(FEISHU_PRICE_CNY_FIELD),
+    priceUSD: number(FEISHU_PRICE_USD_FIELD),
+    stockLocation: text(FEISHU_STOCK_LOCATION_FIELD)
+  }
+  return { exists: true, fields }
+}
+
 /**
  * Turn one catalog number's search data into the Bitable columns. `archived`
  * is the previously stored resultsJson values for this catalog; they are merged
  * by platform so a narrower search never erases channels already found.
+ * `row.manual` (present only for a confirmed 入库) overrides every editable
+ * column with what the user saw in the dialog.
  */
 export function buildFeishuFields(
   row: FeishuSyncRow,
   archived: readonly QueryResult[] = []
-): Record<string, string> {
-  const fields: Record<string, string> = {}
+): FeishuRecordFields {
+  const fields: FeishuRecordFields = {}
   // One source of truth for the whole row. resultsJson is the lossless, merged
   // archive, so every human-readable column is derived from the same merged set.
   // Otherwise a later, narrower search would leave resultsJson as a superset
   // while name/status/priceAll/details describe only the latest batch.
   const effective = mergeResults(row.results, archived)
   const primary = pickPrimaryResult(effective)
+  const manual = row.manual
 
   putField(fields, FEISHU_PRIMARY_FIELD, row.catalogNumber)
   if (primary) {
-    putField(fields, 'name', primary.name)
-    putField(fields, 'artist', primary.artist)
-    putField(fields, 'coverUrl', primary.coverUrl)
+    putField(fields, 'name', manual ? manual.name : primary.name)
+    putField(fields, 'artist', manual ? manual.artist : primary.artist)
     putField(fields, 'status', primary.status)
     putField(fields, 'error', primary.error)
   }
+  putField(fields, 'coverUrl', manual ? manual.coverUrl ?? undefined : primary?.coverUrl ?? undefined)
 
-  // Same merge as the detail modal: scraped details first, LLM details only
-  // fill the fields that are still empty.
+  // Same merge as the dialog: scraped details first, LLM details only fill the
+  // fields that are still empty. A confirmed edit replaces the whole set.
   const merged: CDDetails = { ...aggregateDetails(effective).details }
   fillMissingDetails(merged, row.enrichedDetails)
+  if (manual?.details) {
+    for (const key of DETAIL_KEYS) merged[key] = manual.details[key]
+  }
   for (const key of DETAIL_KEYS) {
     putField(fields, key, merged[key])
   }
@@ -84,8 +139,8 @@ export function buildFeishuFields(
     'detail',
     formatCDDetailText({
       catalogNumber: row.catalogNumber,
-      name: primary?.name,
-      artist: primary?.artist,
+      name: manual ? manual.name : primary?.name,
+      artist: manual ? manual.artist : primary?.artist,
       details: merged,
       requireContent: true
     }) ?? undefined
@@ -95,5 +150,11 @@ export function buildFeishuFields(
   // Omitting the key (serializeResults returned null) leaves the existing cell
   // untouched on update rather than overwriting it with a truncated value.
   putField(fields, FEISHU_RESULTS_FIELD, serializeResults(effective) ?? undefined)
+
+  if (manual) {
+    putNumberField(fields, FEISHU_PRICE_CNY_FIELD, manual.priceCNY)
+    putNumberField(fields, FEISHU_PRICE_USD_FIELD, manual.priceUSD)
+    putField(fields, FEISHU_STOCK_LOCATION_FIELD, manual.stockLocation)
+  }
   return fields
 }

@@ -3,8 +3,11 @@ import {
   aggregateFieldTypes,
   emptySyncResult,
   FEISHU_AUTO_FIELDS,
+  FEISHU_FIELD_TYPE_NUMBER,
   FEISHU_IMAGE_FIELD,
   FEISHU_PRIMARY_FIELD,
+  FEISHU_PRICE_CNY_FIELD,
+  FEISHU_PRICE_USD_FIELD,
   FEISHU_RESULTS_FIELD,
   type FeishuRecordFields,
   type FeishuSyncPayload,
@@ -30,10 +33,10 @@ import { parseArchivedResults } from './archived'
 import { buildFeishuFields } from './record'
 
 /**
- * Aggregate-table syncs, deep dig and per-platform flushes all funnel through
- * this queue. Serializing means the second run sees the record ids created by
- * the first, and two writes never hit the same Feishu table concurrently.
- * Image uploads also ride on this queue — upload_all forbids concurrency.
+ * Manual 入库 writes all funnel through this queue. Serializing means the
+ * second write sees the record ids created by the first, and two writes never
+ * hit the same Feishu table concurrently. Image uploads also ride on this
+ * queue — upload_all forbids concurrency.
  */
 let queue: Promise<unknown> = Promise.resolve(undefined)
 
@@ -121,11 +124,10 @@ async function doSync(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
   const list = [...rows.values()]
 
   try {
-    // With the toggle off, keep the historical behaviour: image columns are
-    // plain text and carry the URL string. Only opt-in users get type-17 columns
-    // created for them (existing columns are always read as-is).
+    // Images are always uploaded as attachments and price columns are numbers.
+    // Existing columns are read as-is, so a text coverUrl falls back to a URL.
     const types = await ensureFields(settings, FEISHU_AUTO_FIELDS, {
-      fieldTypes: settings.syncImages ? aggregateFieldTypes() : undefined
+      fieldTypes: aggregateFieldTypes()
     })
     const catalogNumbers = list.map(row => row.catalogNumber)
     const ids = await findRecordIds(settings, catalogNumbers)
@@ -167,6 +169,14 @@ async function doSync(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
       const url = typeof base[FEISHU_IMAGE_FIELD] === 'string' ? base[FEISHU_IMAGE_FIELD] : null
       const decision = await decideImageValue(imageContext, url, FEISHU_IMAGE_FIELD, types.get(FEISHU_IMAGE_FIELD))
       const fields = applyImageDecision(base, FEISHU_IMAGE_FIELD, decision)
+      // A hand-created price column may still be text; Feishu rejects a number
+      // there, so downgrade the value rather than failing the whole 入库.
+      for (const name of [FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD]) {
+        const value = fields[name]
+        if (types.get(name) !== FEISHU_FIELD_TYPE_NUMBER && typeof value === 'number') {
+          fields[name] = String(value)
+        }
+      }
       const recordId = ids.get(row.catalogNumber)
       // A failed archive read means we cannot safely merge. Never overwrite an
       // existing row's resultsJson with this batch's narrower set: omit the key

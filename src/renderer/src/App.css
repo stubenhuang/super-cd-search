@@ -965,11 +965,11 @@ html[data-platform='win32'] .app-header {
 .summary-col-lowest  { flex: 0 0 76px; }
 .summary-col-prices  { flex: 3 1 0; overflow: hidden; }
 .summary-col-results { flex: 0 0 40px; }
-.summary-col-toggle  { flex: 0 0 92px; display: flex; justify-content: flex-end; }
+.summary-col-archive { flex: 0 0 92px; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 4px; }
 
 /* Text cells truncate with a title tooltip. Price pills are a nowrap flex row,
    so clip them at the column edge — otherwise they paint over the results
-   count / toggle button instead of shrinking. */
+   count / 入库 button instead of shrinking. */
 .summary-col-album,
 .summary-col-catalog,
 .summary-col-results {
@@ -1661,12 +1661,13 @@ html[data-platform='win32'] .app-header {
 }
 
 
-/* === Result row: platform detail toggle + panel === */
-.result-detail-toggle {
+/* === Result row: 入库 button + always-visible platform panel === */
+.archive-button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   flex-shrink: 0;
+  min-width: 64px;
   padding: 6px 10px;
   border: 1px solid var(--border-medium);
   border-radius: 8px;
@@ -1674,27 +1675,24 @@ html[data-platform='win32'] .app-header {
   color: var(--text-secondary);
   font-family: var(--font-body);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   transition: all var(--transition-fast);
 }
 
-.result-detail-toggle:hover {
+.archive-button:hover,
+.archive-button:focus-visible {
+  outline: none;
   color: var(--accent-primary);
   border-color: var(--accent-primary);
-}
-
-.result-detail-toggle:focus-visible {
-  outline: none;
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
-.result-detail-chevron {
-  transition: transform var(--transition-fast);
-}
-
-.result-detail-toggle.open .result-detail-chevron {
-  transform: rotate(180deg);
+.archive-flag {
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: 10px;
+  white-space: nowrap;
 }
 
 .platform-detail-panel {
@@ -1873,4 +1871,149 @@ html[data-platform='win32'] .app-header {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ============================================
+   入库 dialog - editable archive form
+   ============================================ */
+.archive-modal { max-width: 720px; }
+.archive-modal-body { max-height: 68vh; }
+
+.archive-loading {
+  margin-bottom: 12px;
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+}
+
+.archive-section-title {
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-light);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.archive-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.archive-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+  font-size: 12px;
+}
+
+.archive-field input,
+.archive-field textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-medium);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 13px;
+}
+
+.archive-field textarea { resize: vertical; }
+
+.archive-field input:focus-visible,
+.archive-field textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.archive-field-wide { grid-column: 1 / -1; }
+
+.archive-image-hint {
+  margin: -4px 0 10px;
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: 11px;
+}
+
+.archive-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin-bottom: 20px;
+}
+
+.archive-image-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.archive-image-option.selected {
+  border-color: var(--accent-primary);
+  background: var(--bg-secondary);
+}
+
+.archive-image-option input { accent-color: var(--accent-primary); }
+
+.archive-image-thumb {
+  flex: 0 0 64px;
+  width: 64px;
+  height: 64px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-tertiary);
+}
+
+.archive-image-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.archive-image-fallback { width: 100%; height: 100%; background: var(--bg-tertiary); }
+.archive-image-empty { color: var(--text-muted); font-size: 12px; }
+
+.archive-error {
+  margin-top: 4px;
+  color: var(--error-text);
+  font-family: var(--font-body);
+  font-size: 12px;
+}
+
+.archive-modal-actions { align-items: center; }
+.archive-modal-actions .detail-modal-copy-btn,
+.archive-modal-actions .detail-modal-close-btn { flex: 0 0 auto; min-width: 96px; }
+
+.archive-confirm-btn {
+  flex: 1;
+  height: 44px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--accent-primary) 0%, var(--accent-hover) 100%);
+  color: var(--on-accent);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.archive-confirm-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: var(--shadow-md); }
+.archive-confirm-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+@media (max-width: 720px) {
+  .archive-grid { grid-template-columns: 1fr; }
 }

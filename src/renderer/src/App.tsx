@@ -1,10 +1,10 @@
 import React, { useState, useCallback, useEffect, useId, useMemo, useRef } from 'react'
-import type { BatchQueryProgressEvent, QueryResult, Platform, DisplayCurrency, CDDetails, BatchQueryResult, LanCatalogAddedEvent, LanSearchState, LanSearchPhase, DetailEnrichProgress } from './electron-api'
+import type { BatchQueryProgressEvent, QueryResult, Platform, DisplayCurrency, CDDetails, BatchQueryResult, LanCatalogAddedEvent, LanSearchState, LanSearchPhase, DetailEnrichProgress, FeishuManualFields } from './electron-api'
 import { SearchSourceSelect } from './SearchSourceSelect'
 import { SettingsPanel } from './Settings'
 import type { SectionKey } from './Settings'
 import { LanPanel } from './LanPanel'
-import { DetailModal } from './DetailModal'
+import { ArchiveModal } from './ArchiveModal'
 import { PlatformDetailPanel } from './PlatformDetailPanel'
 import { ResultsHead, SummaryRow } from './ResultsTable'
 import { ListingPage } from './ListingPage'
@@ -60,15 +60,15 @@ function hasCompleteDetails(results: QueryResult[], enrichedDetails?: CDDetails)
 interface ResultCardProps {
   catalogNumber: string
   results: QueryResult[]
-  onTitleClick: (catalogNumber: string) => void
+  onOpenArchive: (catalogNumber: string) => void
+  archived: boolean
   displayCurrency: DisplayCurrency
   usdToCnyRate: number | null
   enrichedDetails?: CDDetails | null
 }
 
-const ResultCard = React.memo(function ResultCard({ catalogNumber, results, onTitleClick, displayCurrency, usdToCnyRate, enrichedDetails }: ResultCardProps) {
+const ResultCard = React.memo(function ResultCard({ catalogNumber, results, onOpenArchive, archived, displayCurrency, usdToCnyRate, enrichedDetails }: ResultCardProps) {
   const { t } = useI18n()
-  const [expanded, setExpanded] = useState(false)
   const detailId = useId()
 
   return (
@@ -80,29 +80,21 @@ const ResultCard = React.memo(function ResultCard({ catalogNumber, results, onTi
           enrichedDetails={enrichedDetails}
           displayCurrency={displayCurrency}
           usdToCnyRate={usdToCnyRate}
-          onTitleClick={onTitleClick}
+          onTitleClick={onOpenArchive}
         />
-        <div className="summary-col summary-col-toggle">
+        <div className="summary-col summary-col-archive">
           <button
             type="button"
-            className={`result-detail-toggle ${expanded ? 'open' : ''}`}
-            aria-expanded={expanded}
-            aria-controls={detailId}
-            aria-label={t('platformDetail.toggle')}
-            title={t('platformDetail.toggle')}
-            onClick={() => setExpanded(prev => !prev)}
+            className="archive-button"
+            onClick={() => onOpenArchive(catalogNumber)}
+            title={t('archive.button')}
           >
-            <span>{t('platformDetail.toggle')}</span>
-            <svg className="result-detail-chevron" width="16" height="16" viewBox="0 0 24 24"
-              fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
+            {t('archive.button')}
           </button>
+          {archived && <span className="archive-flag">{t('archive.archived')}</span>}
         </div>
       </div>
-      {expanded && (
-        <PlatformDetailPanel id={detailId} catalogNumber={catalogNumber} results={results} />
-      )}
+      <PlatformDetailPanel id={detailId} catalogNumber={catalogNumber} results={results} />
     </div>
   )
 })
@@ -149,34 +141,11 @@ function App() {
   const [mobileNotice, setMobileNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const mobileNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const showSyncNotice = useCallback((kind: 'success' | 'error', text: string) => {
+  const showNotice = useCallback((kind: 'success' | 'error', text: string) => {
     setMobileNotice({ kind, text })
     if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
     mobileNoticeTimerRef.current = setTimeout(() => setMobileNotice(null), 4000)
   }, [])
-
-  /**
-   * Archive a snapshot of the current results into Feishu. Callers pass local
-   * maps rather than reading state, which would still hold the previous render.
-   * The sync is fire-and-forget: a failed request must never block searching.
-   */
-  const syncResultsToFeishu = useCallback((
-    resultMap: Map<string, QueryResult[]>,
-    enriched: Map<string, CDDetails>
-  ) => {
-    const rows = [...resultMap.entries()].map(([catalogNumber, results]) => {
-      const details = enriched.get(catalogNumber)
-      return { catalogNumber, results, ...(details ? { enrichedDetails: details } : {}) }
-    })
-    if (rows.length === 0) return
-    void window.electronAPI.syncFeishu({ rows }).then(result => {
-      if (result.status === 'ok') {
-        showSyncNotice('success', t('feishu.syncOk', { created: result.created, updated: result.updated }))
-      } else if (result.status === 'error') {
-        showSyncNotice('error', t('feishu.syncFailed', { error: result.message || '' }))
-      }
-    }).catch(() => {})
-  }, [showSyncNotice, t])
 
   const [isLoading, setIsLoading] = useState(false)
   const [results, setResults] = useState<Map<string, QueryResult[]>>(new Map())
@@ -202,8 +171,10 @@ function App() {
   const [isCancelling, setIsCancelling] = useState(false)
   const [searchPlatforms, setSearchPlatforms] = useState<Platform[]>(DEFAULT_SEARCH_PLATFORMS)
   const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
-  const [showDetailModal, setShowDetailModal] = useState(false)
+  const [showArchiveModal, setShowArchiveModal] = useState(false)
   const [selectedCatalog, setSelectedCatalog] = useState<string | null>(null)
+  /** Catalog numbers successfully written to Feishu during this result set. */
+  const [archivedCatalogs, setArchivedCatalogs] = useState<Set<string>>(new Set())
   const prevIsLoadingRef = useRef(false)
   const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>('USD')
   const [usdToCnyRate, setUsdToCnyRate] = useState<number | null>(null)
@@ -289,14 +260,13 @@ function App() {
     }
 
     smartCurrentCatalogRef.current = null
-    syncResultsToFeishu(workingResults, workingEnriched)
 
     if (cancelled) {
       setAutoFlow({ kind: 'smart-cancelled', completed: completedCatalogs.length, total: targets.length })
       return
     }
     setAutoFlow({ kind: 'smart-done', failed })
-  }, [syncResultsToFeishu])
+  }, [])
 
   /**
    * After a search settles, automatically enrich catalogs with incomplete
@@ -362,6 +332,7 @@ function App() {
     setResults(new Map())
     setEnrichedDetails(new Map())
     setCatalogOrder(catalogNumbers)
+    setArchivedCatalogs(new Set())
     setIsCancelling(false)
     cancelledRef.current = false
     setActivePlatforms(platforms)
@@ -372,7 +343,6 @@ function App() {
       window.electronAPI.log('debug', 'app.search', 'search finished', { resultCount: batchResults.length })
       const completedResults = applyBatchResults(new Map(), batchResults)
       setResults(prev => applyBatchResults(prev, batchResults))
-      syncResultsToFeishu(completedResults, new Map())
       // Optional LLM enrichment runs without blocking the search state.
       if (!cancelledRef.current) {
         void maybeRunSmartGenerate(catalogNumbers, completedResults, new Map()).catch(() => {})
@@ -386,7 +356,7 @@ function App() {
       setIsLoading(false)
       setIsCancelling(false)
     }
-  }, [input, maybeRunSmartGenerate, parseCatalogNumbers, searchPlatforms, syncResultsToFeishu, t])
+  }, [input, maybeRunSmartGenerate, parseCatalogNumbers, searchPlatforms, t])
 
   const handleCancel = useCallback(async () => {
     window.electronAPI.log('debug', 'app.search', 'cancel requested')
@@ -602,11 +572,39 @@ function App() {
     })
   }, [])
 
-  const handleTitleClick = useCallback((catalogNumber: string) => {
-    window.electronAPI.log('debug', 'app.detail', 'detail modal opened', { catalogNumber })
+  const handleOpenArchive = useCallback((catalogNumber: string) => {
+    window.electronAPI.log('debug', 'app.archive', 'archive dialog opened', { catalogNumber })
     setSelectedCatalog(catalogNumber)
-    setShowDetailModal(true)
+    setShowArchiveModal(true)
   }, [])
+
+  /** Manual 入库: the only path that writes search data to Feishu. */
+  const handleArchive = useCallback(async (catalogNumber: string, manual: FeishuManualFields): Promise<boolean> => {
+    const enriched = enrichedDetails.get(catalogNumber)
+    const row = {
+      catalogNumber,
+      results: results.get(catalogNumber) ?? [],
+      ...(enriched ? { enrichedDetails: enriched } : {}),
+      manual
+    }
+    try {
+      const result = await window.electronAPI.syncFeishu({ rows: [row] })
+      if (result.status === 'ok') {
+        showNotice('success', t('feishu.syncOk', { created: result.created, updated: result.updated }))
+        setArchivedCatalogs(prev => new Set(prev).add(catalogNumber))
+        return true
+      }
+      if (result.status === 'skipped') {
+        showNotice('error', t('archive.unconfigured'))
+        return false
+      }
+      showNotice('error', t('feishu.syncFailed', { error: result.message || '' }))
+      return false
+    } catch (err) {
+      showNotice('error', t('feishu.syncFailed', { error: errorMessage(err) }))
+      return false
+    }
+  }, [results, enrichedDetails, showNotice, t])
 
   const handleCurrencyChange = useCallback((currency: DisplayCurrency) => {
     setDisplayCurrency(currency)
@@ -829,7 +827,8 @@ function App() {
                       key={catalogNumber}
                       catalogNumber={catalogNumber}
                       results={resultData}
-                      onTitleClick={handleTitleClick}
+                      onOpenArchive={handleOpenArchive}
+                      archived={archivedCatalogs.has(catalogNumber)}
                       displayCurrency={displayCurrency}
                       usdToCnyRate={usdToCnyRate}
                       enrichedDetails={enrichedDetails.get(catalogNumber)}
@@ -851,13 +850,14 @@ function App() {
         onSmartCancel={handleSmartCancel}
         onClose={handleFlowClose}
       />
-      {showDetailModal && selectedCatalog && (
-        <DetailModal
-          isOpen={showDetailModal}
-          onClose={() => setShowDetailModal(false)}
+      {showArchiveModal && selectedCatalog && (
+        <ArchiveModal
+          isOpen={showArchiveModal}
+          onClose={() => setShowArchiveModal(false)}
           catalogNumber={selectedCatalog}
           results={results.get(selectedCatalog) || []}
           enrichedDetails={enrichedDetails.get(selectedCatalog)}
+          onSubmit={manual => handleArchive(selectedCatalog, manual)}
         />
       )}
     </div>

@@ -14,7 +14,6 @@ import { QueryEvents } from '../../shared/events'
 import { logger } from '../logger'
 import { downloadImage } from '../image'
 import { broadcastToWindows } from '../window-broadcast'
-import { flushPlatformTables } from '../feishu/platform-tables'
 import { loadArchivedFoundResults } from '../feishu/archived'
 import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
 
@@ -366,9 +365,8 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
       durationMs: Date.now() - batchStartedAt,
       cancelled: signal.aborted
     })
-    // A cancelled batch writes nothing; the flush is fire-and-forget and never
-    // blocks this return. Only raw items from completed catalogs are archived.
-    if (!signal.aborted) flushPlatformTables(completed)
+    // A cancelled batch writes nothing. Feishu archiving is now manual: the
+    // user confirms one catalog number at a time in the 入库 dialog.
     return completed
   } finally {
     batchQueryRunning = false

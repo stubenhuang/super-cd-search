@@ -49,9 +49,7 @@ const CONFIG: FeishuSettings = {
   appId: 'cli_a1',
   appSecret: 'secret',
   appToken: 'appTOKEN',
-  tableId: 'tblXYZ',
-  mappingTableId: 'tblMAP',
-  syncImages: false
+  tableId: 'tblXYZ'
 }
 
 function found(name: string): QueryResult {
@@ -272,13 +270,20 @@ describe('syncToFeishu', () => {
 
 describe('syncToFeishu image decisions', () => {
   it('passes the actual field type to the decision and writes a file_token list', async () => {
-    setSetting('feishu', { ...CONFIG, syncImages: true })
+    setSetting('feishu', CONFIG)
     mockEnsureFields.mockResolvedValue(new Map([['coverUrl', 17]]))
     mockDecideImageValue.mockResolvedValue({ action: 'write-attachment', value: [{ file_token: 'tok-1' }] })
 
     const result = await syncToFeishu({ rows: [oneRow('A')] })
 
     expect(result.status).toBe('ok')
+    expect(mockEnsureFields).toHaveBeenCalledWith(
+      expect.anything(),
+      FEISHU_AUTO_FIELDS,
+      expect.objectContaining({
+        fieldTypes: expect.objectContaining({ coverUrl: 17, priceCNY: 2, priceUSD: 2 })
+      })
+    )
     expect(mockDecideImageValue).toHaveBeenCalledWith(
       expect.anything(), 'https://img/a.jpg', 'coverUrl', 17
     )
@@ -295,6 +300,39 @@ describe('syncToFeishu image decisions', () => {
 
     const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, unknown>>
     expect(created[0]).not.toHaveProperty('coverUrl')
+  })
+})
+
+describe('manual 入库 price columns', () => {
+  const manual = {
+    name: 'Edited',
+    artist: 'Artist',
+    details: { label: null, format: null, country: null, released: null, genre: null },
+    coverUrl: null,
+    priceCNY: 88.5,
+    priceUSD: 12.25,
+    stockLocation: 'A-1'
+  }
+
+  it('writes numbers into number columns and the stock text as-is', async () => {
+    setSetting('feishu', CONFIG)
+    mockEnsureFields.mockResolvedValue(new Map([['priceCNY', 2], ['priceUSD', 2], ['coverUrl', 17]]))
+    const result = await syncToFeishu({ rows: [{ ...oneRow('A'), manual }] })
+    expect(result.status).toBe('ok')
+    const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, unknown>>
+    expect(created[0].priceCNY).toBe(88.5)
+    expect(created[0].priceUSD).toBe(12.25)
+    expect(created[0]['库存位置']).toBe('A-1')
+  })
+
+  it('downgrades a number to text when a legacy column is still text', async () => {
+    setSetting('feishu', CONFIG)
+    mockEnsureFields.mockResolvedValue(new Map([['priceCNY', 1], ['priceUSD', 2]]))
+    const result = await syncToFeishu({ rows: [{ ...oneRow('A'), manual }] })
+    expect(result.status).toBe('ok')
+    const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, unknown>>
+    expect(created[0].priceCNY).toBe('88.5')
+    expect(created[0].priceUSD).toBe(12.25)
   })
 })
 

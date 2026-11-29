@@ -19,8 +19,6 @@ const CONFIGured = {
   appSecret: 'secret',
   appToken: 'appTOKEN',
   tableId: 'tblXYZ',
-  mappingTableId: '',
-  syncImages: false
 }
 
 function queryResult(extra: Partial<QueryResult> = {}): QueryResult {

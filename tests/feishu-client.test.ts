@@ -6,9 +6,9 @@ import {
   FeishuClientError,
   batchCreate,
   batchUpdate,
-  createTable,
   ensureFields,
   findArchivedResults,
+  findRecordByCatalogNumber,
   findRecordIds,
   isFeishuConfigured,
   normalizeFeishuSettings,
@@ -25,9 +25,7 @@ const CONFIG: FeishuSettings = {
   appId: 'cli_a1',
   appSecret: 'secret-xyz',
   appToken: 'appTOKEN',
-  tableId: 'tblXYZ',
-  mappingTableId: 'tblMAP',
-  syncImages: false
+  tableId: 'tblXYZ'
 }
 
 function json(body: unknown, status = 200): Response {
@@ -95,13 +93,13 @@ describe('settings helpers', () => {
     expect(isFeishuConfigured(CONFIG)).toBe(true)
   })
 
-  it('normalizeFeishuSettings keeps and trims mappingTableId and syncImages', () => {
-    expect(normalizeFeishuSettings({ ...CONFIG, mappingTableId: '  tblMAP  ' }))
-      .toEqual({ ...CONFIG, mappingTableId: 'tblMAP' })
-    // Old persisted configs may predate the field; do not drop or crash.
-    expect(normalizeFeishuSettings({ ...CONFIG, mappingTableId: undefined as unknown as string }))
-      .toEqual({ ...CONFIG, mappingTableId: '' })
-    expect(normalizeFeishuSettings({ ...CONFIG, syncImages: true }).syncImages).toBe(true)
+  it('normalizeFeishuSettings trims credentials and keeps the master switch', () => {
+    expect(normalizeFeishuSettings({ ...CONFIG, appId: '  cli_a1  ', tableId: ' tblXYZ ' }))
+      .toEqual({ ...CONFIG, appId: 'cli_a1', tableId: 'tblXYZ' })
+    expect(normalizeFeishuSettings({ ...CONFIG, enabled: false }).enabled).toBe(false)
+    // Legacy configs may still carry removed keys; they are simply dropped.
+    const legacy = { ...CONFIG, syncImages: true } as unknown as FeishuSettings
+    expect(normalizeFeishuSettings(legacy)).toEqual(CONFIG)
   })
 })
 
@@ -293,20 +291,6 @@ describe('ensureFields', () => {
 })
 
 describe('field types', () => {
-  it('createTable applies per-column attachment overrides', async () => {
-    setupRoutes({
-      'POST /auth/v3/tenant_access_token/internal': okToken,
-      'POST /apps/appTOKEN/tables': () => json({ code: 0, data: { table_id: 'tblNEW' } })
-    })
-    await createTable(CONFIG, 'T', ['编号', 'coverUrl'], { fieldTypes: { coverUrl: FEISHU_FIELD_TYPE_ATTACHMENT } })
-
-    const body = JSON.parse((calls('POST', '/apps/appTOKEN/tables')[0][1] as { body: string }).body)
-    expect(body.table.fields).toEqual([
-      { field_name: '编号', type: 1 },
-      { field_name: 'coverUrl', type: FEISHU_FIELD_TYPE_ATTACHMENT }
-    ])
-  })
-
   it('ensureFields reports the real type of an existing attachment column', async () => {
     setupRoutes({
       'POST /auth/v3/tenant_access_token/internal': okToken,
@@ -535,5 +519,32 @@ describe('feishu upsert end to end (real client)', () => {
 
     expect(result).toEqual({ status: 'ok', created: 0, updated: 1, failed: 0 })
     expect(calls('POST', '/records/batch_create')).toHaveLength(0)
+  })
+})
+
+describe('findRecordByCatalogNumber', () => {
+  it('reads one row without requesting a fixed field list', async () => {
+    setupRoutes({
+      'POST /auth/v3/tenant_access_token/internal': okToken,
+      'POST /records/search': () => json({
+        code: 0,
+        data: { items: [{ record_id: 'rec1', fields: { '编号': 'X-1', priceCNY: 88, '库存位置': 'A-1' } }], has_more: false }
+      })
+    })
+    expect(await findRecordByCatalogNumber(CONFIG, 'X-1')).toEqual({
+      record_id: 'rec1',
+      fields: { '编号': 'X-1', priceCNY: 88, '库存位置': 'A-1' }
+    })
+    const body = JSON.parse((calls('POST', '/records/search')[0][1] as { body: string }).body)
+    expect(body.filter.conditions[0].value).toEqual(['X-1'])
+    expect(body.field_names).toBeUndefined()
+  })
+
+  it('returns null when no row matches', async () => {
+    setupRoutes({
+      'POST /auth/v3/tenant_access_token/internal': okToken,
+      'POST /records/search': () => json({ code: 0, data: { items: [], has_more: false } })
+    })
+    expect(await findRecordByCatalogNumber(CONFIG, 'MISSING')).toBeNull()
   })
 })

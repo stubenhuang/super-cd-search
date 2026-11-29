@@ -1,17 +1,16 @@
 import type { CDDetails, FeishuSettings, Platform, QueryResult } from './types'
 
 /**
- * Defaults for the Feishu Bitable sink. Syncing stays off until the user opts
- * in and fills in the credentials, so a fresh install never makes a request.
+ * Defaults for the Feishu Bitable sink. Archiving is manual now: nothing is
+ * written until the user confirms the 入库 dialog, and an incomplete config
+ * never makes a request.
  */
 export const DEFAULT_FEISHU_SETTINGS: FeishuSettings = {
   enabled: false,
   appId: '',
   appSecret: '',
   appToken: '',
-  tableId: '',
-  mappingTableId: '',
-  syncImages: false
+  tableId: ''
 }
 
 /**
@@ -23,11 +22,10 @@ export const DEFAULT_FEISHU_SETTINGS: FeishuSettings = {
 export const FEISHU_PRIMARY_FIELD = '编号'
 
 /**
- * The columns written for each catalog number. `coverUrl` holds an image
- * attachment when the user enabled image sync; the rest stay multi-line text so
- * JSON and empty values never hit numeric/URL write validation. `resultsJson`
- * is the machine-readable archive: the full QueryResult[] for that catalog,
- * read back before the next search to skip channels already found.
+ * Columns written for each catalog number. `coverUrl` holds an image
+ * attachment; the price columns are numbers; `resultsJson` is the
+ * machine-readable archive of QueryResult[] used by the listing page and by
+ * later searches. Everything else stays multi-line text.
  */
 export const FEISHU_FIELDS = [
   '编号',
@@ -43,45 +41,53 @@ export const FEISHU_FIELDS = [
   'genre',
   'detail',
   'priceAll',
-  'resultsJson'
+  'resultsJson',
+  'priceCNY',
+  'priceUSD',
+  '库存位置'
 ] as const
 
 /** Aggregate-table column holding the full archived QueryResult[] as JSON. */
 export const FEISHU_RESULTS_FIELD = 'resultsJson'
 
+/** Columns edited by the 入库 dialog and written from user input. */
+export const FEISHU_PRICE_CNY_FIELD = 'priceCNY'
+export const FEISHU_PRICE_USD_FIELD = 'priceUSD'
+export const FEISHU_STOCK_LOCATION_FIELD = '库存位置'
+
 export type FeishuFieldName = (typeof FEISHU_FIELDS)[number]
 
-/** Columns ensureFields creates on first sync; excludes the primary field. */
+/** Columns ensureFields creates on first archive; excludes the primary field. */
 export const FEISHU_AUTO_FIELDS: readonly string[] = FEISHU_FIELDS.filter(
   name => name !== FEISHU_PRIMARY_FIELD
 )
 
 /** Feishu Bitable field type 1 = multi-line text. */
 export const FEISHU_FIELD_TYPE_TEXT = 1
+/** Feishu Bitable field type 2 = number. */
+export const FEISHU_FIELD_TYPE_NUMBER = 2
 /** Feishu Bitable field type 17 = attachment (images render as thumbnails). */
 export const FEISHU_FIELD_TYPE_ATTACHMENT = 17
 
 /** Aggregate-table column holding the cover image. */
 export const FEISHU_IMAGE_FIELD = 'coverUrl'
 
-/** A Bitable cell value: plain text, or an attachment field's file-token list. */
-export type FeishuFieldValue = string | Array<{ file_token: string }>
+/** Types for aggregate columns we may need to create (text columns default to 1). */
+export function aggregateFieldTypes(): Record<string, number> {
+  return {
+    [FEISHU_IMAGE_FIELD]: FEISHU_FIELD_TYPE_ATTACHMENT,
+    [FEISHU_PRICE_CNY_FIELD]: FEISHU_FIELD_TYPE_NUMBER,
+    [FEISHU_PRICE_USD_FIELD]: FEISHU_FIELD_TYPE_NUMBER
+  }
+}
+
+/** A Bitable cell value: text, a number, or an attachment field's file-token list. */
+export type FeishuFieldValue = string | number | Array<{ file_token: string }>
 export type FeishuRecordFields = Record<string, FeishuFieldValue>
 
-/** Column in the mapping table holding the per-platform data table id. */
-export const MAPPING_TARGET_FIELD = 'tableId'
-
 /**
- * Columns shared by every per-platform data table, besides the primary field.
- * 目录号 is the catalog number and 序号 is the item's 1-based rank within that
- * catalog's list; together with 编号 they form a stable upsert key.
- */
-export const PLATFORM_TABLE_COMMON_FIELDS = ['目录号', '序号'] as const
-
-/**
- * Per-platform raw columns, curated from what each scraper actually parses.
- * Values are kept as-is (no USD normalization): the aggregate 汇总表 already
- * carries USD prices in `priceAll`. Field names must avoid 编号/目录号/序号.
+ * Renderer-side columns of one platform's raw detail table. These are UI column
+ * names only — per-platform Feishu tables are no longer written.
  */
 export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
   discogs: ['id', 'title', 'catno', 'year', 'format', 'cover_image', 'uri', 'communityHave', 'communityWant'],
@@ -95,11 +101,7 @@ export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
   taobao: ['title', 'priceCNY', 'url', 'coverUrl']
 }
 
-/**
- * The per-platform column holding the listing image. Written as an attachment
- * (type 17) once the user enables image sync and converts the column in Feishu;
- * every other column stays type 1 text.
- */
+/** The per-platform raw column holding the listing image (used by the UI and as an image candidate). */
 export const PLATFORM_TABLE_IMAGE_FIELDS: Record<Platform, string> = {
   discogs: 'cover_image',
   ebay: 'imageUrl',
@@ -116,24 +118,21 @@ export function platformTableImageColumn(platform: Platform): string {
   return PLATFORM_TABLE_IMAGE_FIELDS[platform]
 }
 
-/** Type overrides for missing aggregate columns (image column = attachment). */
-export function aggregateFieldTypes(): Record<string, number> {
-  return { [FEISHU_IMAGE_FIELD]: FEISHU_FIELD_TYPE_ATTACHMENT }
-}
-
-/** Type overrides for missing per-platform columns (image column = attachment). */
-export function platformTableFieldTypes(platform: Platform): Record<string, number> {
-  return { [platformTableImageColumn(platform)]: FEISHU_FIELD_TYPE_ATTACHMENT }
-}
-
-/** Full column list for create-table: the first field becomes the primary/index field. */
-export function platformTableColumns(platform: Platform): string[] {
-  return [FEISHU_PRIMARY_FIELD, ...PLATFORM_TABLE_COMMON_FIELDS, ...PLATFORM_TABLE_FIELDS[platform]]
-}
-
-/** Columns ensureFields adds to an existing per-platform table (primary already exists). */
-export function platformTableAutoColumns(platform: Platform): string[] {
-  return [...PLATFORM_TABLE_COMMON_FIELDS, ...PLATFORM_TABLE_FIELDS[platform]]
+/**
+ * Values the user confirmed in the 入库 dialog. These override the derived
+ * search data; empty strings are omitted on write so they never erase a value
+ * the user maintains by hand in Feishu.
+ */
+export interface FeishuManualFields {
+  name: string
+  artist: string
+  details: CDDetails
+  /** The single selected cover URL, or null for "no image". */
+  coverUrl: string | null
+  priceCNY: number | null
+  priceUSD: number | null
+  /** Newline-separated stock locations. */
+  stockLocation: string
 }
 
 /** One catalog number's worth of search data, sent from the renderer. */
@@ -142,6 +141,8 @@ export interface FeishuSyncRow {
   results: QueryResult[]
   /** Accumulated LLM-generated details, if any (fill-missing, never overwrite). */
   enrichedDetails?: CDDetails | null
+  /** Present only for a manual 入库; overrides derived columns. */
+  manual?: FeishuManualFields
 }
 
 export interface FeishuSyncPayload {
@@ -159,6 +160,26 @@ export interface FeishuSyncResult {
 export interface FeishuTestResult {
   ok: boolean
   message: string
+}
+
+/** Editable values already stored in Feishu for one catalog number. */
+export interface FeishuRecordSnapshotFields {
+  name?: string
+  artist?: string
+  label?: string
+  format?: string
+  country?: string
+  released?: string
+  genre?: string
+  priceCNY?: number | null
+  priceUSD?: number | null
+  stockLocation?: string
+}
+
+/** Result of the read-single-row IPC; a failed read degrades to exists=false. */
+export interface FeishuRecordSnapshot {
+  exists: boolean
+  fields?: FeishuRecordSnapshotFields
 }
 
 export function emptySyncResult(status: FeishuSyncResult['status'], message?: string): FeishuSyncResult {

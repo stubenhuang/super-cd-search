@@ -14,7 +14,7 @@ import type {
   SettingsTransferResult
 } from '../shared/types'
 import type { UpdateState } from '../shared/updater'
-import type { FeishuSyncPayload, FeishuSyncResult, FeishuTestResult } from '../shared/feishu'
+import type { FeishuRecordSnapshot, FeishuSyncPayload, FeishuSyncResult, FeishuTestResult } from '../shared/feishu'
 import type { FeishuSettings, ListingAccount } from '../shared/types'
 import type {
   ListingArchiveResult,
@@ -108,6 +108,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('lan:setSearchState', state),
   syncFeishu: (payload: FeishuSyncPayload): Promise<FeishuSyncResult> =>
     ipcRenderer.invoke('feishu:sync', payload),
+  getFeishuRecord: (catalogNumber: string): Promise<FeishuRecordSnapshot> =>
+    ipcRenderer.invoke('feishu:record', catalogNumber),
   testFeishu: (settings: FeishuSettings): Promise<FeishuTestResult> =>
     ipcRenderer.invoke('feishu:test', settings),
   getUpdateState: (): Promise<UpdateState> =>

@@ -437,32 +437,27 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-apify.png') })
   checkScreenshot('Apify 设置分区', join(ARTIFACTS, 'shot-6b-apify.png'))
 
-  // 6b-3. The Feishu archiving section must expose the master switch, all
-  //       four credential inputs (one of them a password field) and the
-  //       mapping-table id input.
+  // 6b-3. The Feishu archiving section must expose the master switch and all
+  //       four credential inputs. The image toggle and mapping-table id are
+  //       gone: archiving is manual and images are always uploaded.
   const feishuNav = window.locator('.settings-nav-item', { hasText: '飞书多维表格' })
   check('设置导航出现「飞书多维表格」分区', (await feishuNav.count()) === 1)
   await feishuNav.click()
   await window.waitForTimeout(200)
   check('飞书分区提供启用开关', (await window.locator('[data-field="feishu-enabled"]').count()) === 1)
-  check('飞书分区提供图片同步开关', (await window.locator('[data-field="feishu-syncImages"]').count()) === 1)
-  check('图片同步开关默认关闭', !(await window.locator('[data-field="feishu-syncImages"]').isChecked()))
   const feishuFields = ['feishu-appId', 'feishu-appSecret', 'feishu-appToken', 'feishu-tableId']
   const feishuCounts = await Promise.all(feishuFields.map(field => window.locator(`[data-field="${field}"]`).count()))
   check('飞书分区提供四个凭证输入框', feishuCounts.every(count => count === 1), JSON.stringify(feishuCounts))
   check('飞书分区把 App Secret 作为密码输入框',
     (await window.locator('[data-field="feishu-appSecret"][type="password"]').count()) === 1)
-  check('飞书分区提供映射表 Table ID 输入框',
-    (await window.locator('[data-field="feishu-mappingTableId"]').count()) === 1)
+  check('飞书分区不再提供图片同步开关',
+    (await window.locator('[data-field="feishu-syncImages"]').count()) === 0)
+  check('飞书分区不再提供映射表 Table ID 输入框',
+    (await window.locator('[data-field="feishu-mappingTableId"]').count()) === 0)
   check('飞书分区提供测试连接按钮',
     (await window.locator('.st-section-content .st-btn-cancel', { hasText: '测试连接' }).count()) === 1)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-feishu.png') })
   checkScreenshot('飞书多维表格设置分区', join(ARTIFACTS, 'shot-6b-feishu.png'))
-  // The mapping-table input sits below the fold; scroll to it for a visual check.
-  await window.locator('[data-field="feishu-mappingTableId"]').scrollIntoViewIfNeeded()
-  await window.waitForTimeout(200)
-  await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-feishu-mapping.png') })
-  checkScreenshot('飞书映射表 Table ID 输入框', join(ARTIFACTS, 'shot-6b-feishu-mapping.png'))
 
   // 6b-4. 搜索源 settings section is gone; 关于与更新 was renamed to 关于 and
   //       now owns the cache-clear button.
@@ -554,7 +549,7 @@ try {
     (await window.locator('.results-area > .results-head').count()) === 1 && headLabels.length === 8,
     JSON.stringify(headLabels))
   check('表头中文列名顺序正确',
-    headLabels.join('|') === '封面|目录号|专辑|状态|最低价|全部价格|结果数|平台详情',
+    headLabels.join('|') === '封面|目录号|专辑|状态|最低价|全部价格|结果数|入库',
     headLabels.join('|'))
 
   const colToken = cls => (cls.match(/summary-col-[a-z]+/) || [''])[0]
@@ -684,13 +679,12 @@ try {
   }, originalBounds)
   await window.waitForTimeout(300)
 
-  // 8b. The per-platform detail panel: toggle, tabs, table and collapse.
-  const detailToggle = window.locator('.result-detail-toggle')
-  check('结果行含平台详情展开按钮', (await detailToggle.count()) === 1)
-  check('展开按钮初始 aria-expanded=false', (await detailToggle.getAttribute('aria-expanded')) === 'false')
-  await detailToggle.click()
-  await window.waitForSelector('.platform-detail-panel', { timeout: 5000 })
-  check('展开后 aria-expanded=true', (await detailToggle.getAttribute('aria-expanded')) === 'true')
+  // 8b. Platform detail panels are always visible; the row owns a 入库 button.
+  const archiveButton = window.locator('.archive-button').first()
+  check('结果行含「入库」按钮', (await archiveButton.count()) === 1)
+  check('平台详情默认展开且不再有折叠按钮',
+    (await window.locator('.result-detail-toggle').count()) === 0 &&
+      (await window.locator('.platform-detail-panel').count()) === 1)
   const tabTexts = await window.locator('.platform-detail-tab').allInnerTexts()
   check('出现 Discogs 平台标签', tabTexts.includes('Discogs'), JSON.stringify(tabTexts))
   const tableText = await window.locator('.platform-detail-table').innerText()
@@ -714,8 +708,16 @@ try {
   await window.waitForTimeout(500)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-7-platform-detail.png') })
   checkScreenshot('平台详情展开面板', join(ARTIFACTS, 'shot-7-platform-detail.png'))
-  await detailToggle.click()
-  check('再次点击收起面板', (await window.locator('.platform-detail-panel').count()) === 0)
+  check('平台详情面板保持展开', (await window.locator('.platform-detail-panel').count()) === 1)
+
+  // 8c. 入库 dialog opens with editable price and stock fields.
+  await archiveButton.click()
+  await window.waitForSelector('.archive-modal', { timeout: 5000 })
+  check('入库弹窗提供两个价格输入框与库存位置',
+    (await window.locator('.archive-modal input[type="number"]').count()) === 2 &&
+      (await window.locator('.archive-modal textarea').count()) === 1)
+  await window.locator('.archive-modal .detail-modal-close-btn').click()
+  check('可关闭入库弹窗', (await window.locator('.archive-modal').count()) === 0)
 
   // 9. No renderer-side errors across every step above.
   check('渲染进程无 console.error', consoleErrors.length === 0, consoleErrors.join(' | '))

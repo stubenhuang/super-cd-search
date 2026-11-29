@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { CDDetails, QueryResult } from '../src/shared/types'
-import { buildFeishuFields, buildPriceAll } from '../src/main/feishu/record'
+import { buildFeishuFields, buildPriceAll, toRecordSnapshot } from '../src/main/feishu/record'
 import { FEISHU_FIELDS } from '../src/shared/feishu'
 
 function result(overrides: Partial<QueryResult> = {}): QueryResult {
@@ -212,5 +212,84 @@ describe('buildFeishuFields', () => {
     })
     expect(JSON.parse(fields.priceAll)).toEqual({ discogs: { priceMin: 10, priceMax: null } })
     expect((JSON.parse(fields.resultsJson) as QueryResult[]).map(r => r.platform)).toEqual(['discogs'])
+  })
+})
+
+describe('manual 入库 fields', () => {
+  const manual = {
+    name: 'Edited Album',
+    artist: 'Edited Artist',
+    details: details({ label: 'Edited Label' }),
+    coverUrl: 'https://img.example/chosen.jpg',
+    priceCNY: 88.5,
+    priceUSD: 12.25,
+    stockLocation: 'A-1\nB-2'
+  }
+
+  it('overrides editable columns and writes price cells as numbers', () => {
+    const fields = buildFeishuFields({
+      catalogNumber: 'X-10',
+      results: [result({
+        platform: 'discogs', status: 'found', name: 'Original', artist: 'Orig',
+        coverUrl: 'https://img.example/orig.jpg', details: details({ label: 'Original Label' })
+      })],
+      manual
+    })
+    expect(fields.name).toBe('Edited Album')
+    expect(fields.artist).toBe('Edited Artist')
+    expect(fields.coverUrl).toBe('https://img.example/chosen.jpg')
+    expect(fields.label).toBe('Edited Label')
+    expect(fields.priceCNY).toBe(88.5)
+    expect(fields.priceUSD).toBe(12.25)
+    expect(fields['库存位置']).toBe('A-1\nB-2')
+    expect(fields.detail).toContain('Edited Album')
+    // The archive columns are still derived from the search result.
+    expect(fields.resultsJson).toContain('Original')
+  })
+
+  it('omits empty editable values instead of clearing existing Feishu cells', () => {
+    const fields = buildFeishuFields({
+      catalogNumber: 'X-11',
+      results: [result({ platform: 'discogs', status: 'found', name: 'Original' })],
+      manual: { ...manual, name: '', artist: '', coverUrl: null, priceCNY: null, priceUSD: null, stockLocation: '' }
+    })
+    expect(fields).not.toHaveProperty('name')
+    expect(fields).not.toHaveProperty('coverUrl')
+    expect(fields).not.toHaveProperty('priceCNY')
+    expect(fields).not.toHaveProperty('库存位置')
+    expect(fields.resultsJson).toContain('Original')
+  })
+
+  it('writes no manual-only columns when the dialog payload is absent', () => {
+    const fields = buildFeishuFields({ catalogNumber: 'X-12', results: [result()] })
+    expect(fields).not.toHaveProperty('priceCNY')
+    expect(fields).not.toHaveProperty('priceUSD')
+    expect(fields).not.toHaveProperty('库存位置')
+  })
+})
+
+describe('toRecordSnapshot', () => {
+  it('flattens text segments, keeps numbers and ignores cover attachments', () => {
+    const snapshot = toRecordSnapshot({
+      name: [{ text: 'Stored Album', type: 'text' }],
+      label: 'Stored Label',
+      priceCNY: 120,
+      priceUSD: '15.5',
+      '库存位置': [{ text: 'A-1', type: 'text' }],
+      coverUrl: [{ file_token: 'tok' }]
+    })
+    expect(snapshot.exists).toBe(true)
+    expect(snapshot.fields).toMatchObject({
+      name: 'Stored Album',
+      label: 'Stored Label',
+      priceCNY: 120,
+      priceUSD: 15.5,
+      stockLocation: 'A-1'
+    })
+    expect(snapshot.fields).not.toHaveProperty('coverUrl')
+  })
+
+  it('degrades to exists=false for a missing row', () => {
+    expect(toRecordSnapshot(undefined)).toEqual({ exists: false })
   })
 })

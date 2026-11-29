@@ -320,4 +320,10 @@ describe('registerFeishuIpc', () => {
     mockTestFeishu.mockRejectedValue(new Error('boom'))
     expect(await handler('feishu:test')(null, { appId: 'id' })).toEqual({ ok: false, message: 'boom' })
   })
+
+  it('degrades the single-row lookup when Feishu is not configured', async () => {
+    registerFeishuIpc()
+    expect(await handler('feishu:record')(null, 'X-1')).toEqual({ exists: false })
+    expect(await handler('feishu:record')(null, '')).toEqual({ exists: false })
+  })
 })

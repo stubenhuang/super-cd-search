@@ -68,9 +68,7 @@ export function normalizeFeishuSettings(settings: FeishuSettings): FeishuSetting
     appId: settings.appId.trim(),
     appSecret: settings.appSecret.trim(),
     appToken: settings.appToken.trim(),
-    tableId: settings.tableId.trim(),
-    mappingTableId: (settings.mappingTableId ?? '').trim(),
-    syncImages: settings.syncImages === true
+    tableId: settings.tableId.trim()
   }
 }
 
@@ -108,18 +106,6 @@ interface BatchResponse extends ApiEnvelope {
 
 interface MediaUploadResponse extends ApiEnvelope {
   data?: { file_token?: string }
-}
-
-interface CreateTableResponse extends ApiEnvelope {
-  data?: { table_id?: string }
-}
-
-interface TablesResponse extends ApiEnvelope {
-  data?: {
-    items?: Array<{ table_id?: string; name?: string }>
-    has_more?: boolean
-    page_token?: string
-  }
 }
 
 /** One record as returned by GET /records, with its raw (unflattened) field values. */
@@ -278,65 +264,6 @@ async function callApi<T extends ApiEnvelope>(
 
 function tablePath(settings: FeishuSettings, suffix: string): string {
   return `/bitable/v1/apps/${encodeURIComponent(settings.appToken)}/tables/${encodeURIComponent(settings.tableId)}/${suffix}`
-}
-
-/** App-scoped path (no table id) — used for creating/listing data tables. */
-export function appPath(settings: FeishuSettings, suffix: string): string {
-  return `/bitable/v1/apps/${encodeURIComponent(settings.appToken)}/${suffix}`
-}
-
-export interface CreateTableOptions {
-  /** Per-column type overrides; columns not listed default to multi-line text. */
-  fieldTypes?: Record<string, number>
-  signal?: AbortSignal
-}
-
-/**
- * Create a data table with the given columns. Feishu makes the FIRST field the
- * primary/index field, so callers must put 编号 first (type 1). Returns the new
- * table_id.
- */
-export async function createTable(
-  settings: FeishuSettings,
-  name: string,
-  fieldNames: readonly string[],
-  options: CreateTableOptions = {}
-): Promise<string> {
-  const body = await callApi<CreateTableResponse>(settings, appPath(settings, 'tables'), {
-    method: 'POST',
-    body: {
-      table: {
-        name,
-        fields: fieldNames.map(fieldName => ({
-          field_name: fieldName,
-          type: options.fieldTypes?.[fieldName] ?? FEISHU_FIELD_TYPE_TEXT
-        }))
-      }
-    },
-    signal: options.signal
-  })
-  const tableId = body.data?.table_id
-  if (!tableId) throw new Error('飞书新建数据表成功但未返回 table_id')
-  return tableId
-}
-
-/** List the tables of one Bitable app (paged), used to recover from 1254013. */
-export async function listTables(
-  settings: FeishuSettings,
-  signal?: AbortSignal
-): Promise<Array<{ tableId: string; name: string }>> {
-  const tables: Array<{ tableId: string; name: string }> = []
-  let pageToken: string | undefined
-  do {
-    const params = new URLSearchParams({ page_size: '100' })
-    if (pageToken) params.set('page_token', pageToken)
-    const body = await callApi<TablesResponse>(settings, `${appPath(settings, 'tables')}?${params}`, { method: 'GET', signal })
-    for (const item of body.data?.items ?? []) {
-      if (item.table_id && item.name) tables.push({ tableId: item.table_id, name: item.name })
-    }
-    pageToken = body.data?.has_more ? body.data?.page_token : undefined
-  } while (pageToken)
-  return tables
 }
 
 /** List all records of a table (paged). Paging is a URL query param, not a body field. */
@@ -558,6 +485,34 @@ export async function findArchivedResults(
     pageToken = body.data?.has_more ? body.data?.page_token : undefined
   } while (pageToken)
   return result
+}
+
+/**
+ * Read one existing row by catalog number for the 入库 dialog. field_names is
+ * omitted so a table that has not been migrated yet (no price/stock columns)
+ * still returns its legacy columns instead of failing the whole request.
+ */
+export async function findRecordByCatalogNumber(
+  settings: FeishuSettings,
+  catalogNumber: string,
+  signal?: AbortSignal
+): Promise<FeishuRecord | null> {
+  const params = new URLSearchParams({ page_size: '1' })
+  const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records/search')}?${params}`, {
+    method: 'POST',
+    body: {
+      filter: {
+        conjunction: 'and',
+        conditions: [{ field_name: FEISHU_PRIMARY_FIELD, operator: 'is', value: [catalogNumber] }]
+      },
+      automatic_fields: false
+    },
+    signal,
+    timeoutMs: ARCHIVED_LOOKUP_TIMEOUT_MS
+  })
+  const item = body.data?.items?.[0]
+  if (!item?.record_id) return null
+  return { record_id: item.record_id, fields: item.fields ?? {} }
 }
 
 /**

@@ -27,8 +27,8 @@ interface CachedFileToken {
 
 /**
  * file_token is bound to the Bitable app (app_token), not to a table or record.
- * All of our tables live in one app, so one upload serves the aggregate table,
- * every per-platform table, and repeated searches of the same cover URL.
+ * One upload therefore serves the aggregate table and repeated 入库 runs of the
+ * same cover URL.
  */
 const fileTokenCache = new Map<string, CachedFileToken>()
 const warnedColumns = new Set<string>()
@@ -69,7 +69,7 @@ export type ImageDecision =
  * file_token list.
  */
 export function applyImageDecision(
-  fields: Record<string, string>,
+  fields: FeishuRecordFields,
   column: string,
   decision: ImageDecision
 ): FeishuRecordFields {
@@ -192,8 +192,8 @@ async function resolveFileToken(
 
 /**
  * Decide what to write into one image column. NEVER throws: a failed cover must
- * not break the text sync. The write format follows the column's ACTUAL Feishu
- * field type (converted manually by the user), not the setting alone.
+ * not break the archive. Images are always uploaded when the column is an
+ * attachment; a text column falls back to the URL string with a warning.
  */
 export async function decideImageValue(
   ctx: ImageSyncContext,
@@ -203,7 +203,7 @@ export async function decideImageValue(
   signal?: AbortSignal
 ): Promise<ImageDecision> {
   if (fieldType !== FEISHU_FIELD_TYPE_ATTACHMENT) {
-    if (ctx.settings.syncImages) {
+    if (typeof url === 'string' && url.trim().length > 0) {
       warnOnce(
         `${ctx.settings.appToken}:${column}`,
         column,
@@ -213,7 +213,6 @@ export async function decideImageValue(
     return { action: 'keep-url' }
   }
 
-  if (!ctx.settings.syncImages) return { action: 'omit' }
   if (typeof url !== 'string' || url.trim().length === 0) return { action: 'omit' }
 
   try {

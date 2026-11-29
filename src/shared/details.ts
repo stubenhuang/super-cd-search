@@ -127,7 +127,7 @@ function detailTextLabel(key: keyof DetailTextLabels, custom?: Partial<DetailTex
 
 /**
  * Format a catalog number's summary and detail fields into the multi-line plain
- * text shared by DetailModal's "Copy" action and Feishu's `detail` column.
+ * text shared by the 入库 dialog's copy action and Feishu's `detail` column.
  */
 export function formatCDDetailText(input: FormatCDDetailTextInput & { requireContent: true }): string | null
 export function formatCDDetailText(input: FormatCDDetailTextInput & { requireContent?: false }): string

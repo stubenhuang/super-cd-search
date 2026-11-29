@@ -31,7 +31,7 @@ import type {
   ListingActionResult
 } from '../../shared/listing'
 import type { UpdateState } from '../../shared/updater'
-import type { FeishuSyncPayload, FeishuSyncResult, FeishuTestResult } from '../../shared/feishu'
+import type { FeishuManualFields, FeishuRecordSnapshot, FeishuSyncPayload, FeishuSyncResult, FeishuTestResult } from '../../shared/feishu'
 
 export type {
   UpdateState,
@@ -56,6 +56,8 @@ export type {
   FeishuSyncPayload,
   FeishuSyncResult,
   FeishuTestResult,
+  FeishuManualFields,
+  FeishuRecordSnapshot,
   ListingAccount,
   ListingPlatform,
   ListingArchiveResult,
@@ -113,10 +115,12 @@ export interface IElectronAPI {
   downloadUpdate: () => Promise<UpdateState>
   installUpdate: () => Promise<boolean>
   /**
-   * Archive the given catalog numbers into the configured Feishu Bitable table.
+   * Archive one confirmed 入库 row into the configured Feishu Bitable table.
    * Never rejects: disabled/incomplete config resolves as `status: 'skipped'`.
    */
   syncFeishu: (payload: FeishuSyncPayload) => Promise<FeishuSyncResult>
+  /** Existing editable values for one catalog number (exists=false on any failure). */
+  getFeishuRecord: (catalogNumber: string) => Promise<FeishuRecordSnapshot>
   /** Read-only credential/table probe against the current form values. */
   testFeishu: (settings: FeishuSettings) => Promise<FeishuTestResult>
   /** Archived catalog numbers from the configured Feishu 汇总表. */

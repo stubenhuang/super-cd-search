@@ -59,9 +59,9 @@ export interface QueryResult {
   rawItems?: RawItem[]
 }
 
-/** Settings for syncing search results into a Feishu Bitable table. */
+/** Settings for archiving a catalog number into a Feishu Bitable table. */
 export interface FeishuSettings {
-  /** Master switch; disabled and incomplete configs skip syncing silently. */
+  /** Master switch; disabled and incomplete configs skip every Feishu request. */
   enabled: boolean
   /** Self-built Feishu app credentials, used to obtain a tenant access token. */
   appId: string
@@ -69,10 +69,6 @@ export interface FeishuSettings {
   /** Bitable app token and table id taken from the table URL. */
   appToken: string
   tableId: string
-  /** Table id of the mapping table (platform id -> per-platform table id). */
-  mappingTableId: string
-  /** Upload cover images as Feishu attachments (type 17) instead of URL text. */
-  syncImages: boolean
 }
 
 /** Settings for the Apify-powered reverse-image-search sources. */

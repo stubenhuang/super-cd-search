@@ -10,7 +10,7 @@ export const SUMMARY_COLUMNS: readonly FeishuFieldName[] = FEISHU_FIELDS
 
 /**
  * Core columns the compact one-line row shows. The 5 detail fields and `error`
- * live in DetailModal; adding a Feishu column does not implicitly add a row
+ * live in the 入库 dialog; adding a Feishu column does not implicitly add a row
  * column (the row has fixed geometry).
  */
 export const SUMMARY_ROW_COLUMNS: readonly FeishuFieldName[] = [
@@ -32,7 +32,10 @@ export const SUMMARY_COLUMN_LABEL_KEYS: Record<FeishuFieldName, TranslationKey> 
   genre: 'detail.genre',
   detail: 'summary.detail',
   priceAll: 'summary.priceAll',
-  resultsJson: 'summary.results'
+  resultsJson: 'summary.results',
+  priceCNY: 'summary.priceCNY',
+  priceUSD: 'summary.priceUSD',
+  '库存位置': 'summary.stockLocation'
 }
 
 /** Exhaustive over all four QueryStatus values, including `challenge`. */

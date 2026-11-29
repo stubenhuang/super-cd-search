@@ -64,14 +64,14 @@ export function ResultsHead() {
       <div className="summary-col summary-col-lowest">{t('summary.row.lowest')}</div>
       <div className="summary-col summary-col-prices">{t('summary.priceAll')}</div>
       <div className="summary-col summary-col-results">{t('summary.results')}</div>
-      <div className="summary-col summary-col-toggle">{t('platformDetail.toggle')}</div>
+      <div className="summary-col summary-col-archive">{t('archive.button')}</div>
     </div>
   )
 }
 
 /**
  * One catalog number = one compact line of core summary data. The 5 detail
- * fields and `error` live in DetailModal; the per-platform panel is owned by
+ * fields and `error` live in the 入库 dialog; the per-platform panel is owned by
  * ResultCard. Column classes must match ResultsHead exactly (alignment).
  */
 export function SummaryRow({ catalogNumber, results, enrichedDetails, displayCurrency, usdToCnyRate, onTitleClick }: SummaryRowProps) {

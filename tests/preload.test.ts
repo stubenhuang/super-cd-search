@@ -124,6 +124,10 @@ describe('preload API', () => {
     const config = { enabled: true, appId: 'id', appSecret: 'sec', appToken: 'app', tableId: 'tbl' }
     await api.testFeishu(config)
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('feishu:test', config)
+
+    vi.mocked(ipcRenderer.invoke).mockResolvedValue({ exists: false })
+    await api.getFeishuRecord('X-1')
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('feishu:record', 'X-1')
   })
 
   it('forwards LAN connection calls to ipcRenderer.invoke', async () => {

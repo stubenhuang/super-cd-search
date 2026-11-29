@@ -10,7 +10,7 @@ const ALL_TEXT_PLATFORMS: Platform[] = [
 const {
   mockQueryDiscogs, mockQueryEbay, mockQueryKojima, mockQueryHmv, mockQueryYahoo,
   mockQueryCdjapan, mockQueryTower, mockQueryXianyu, mockQueryTaobao,
-  mockDownloadImage, mockFlushPlatformTables, mockLoadArchivedFoundResults
+  mockDownloadImage, mockLoadArchivedFoundResults
 } = vi.hoisted(() => ({
   mockQueryDiscogs: vi.fn(),
   mockQueryEbay: vi.fn(),
@@ -22,7 +22,6 @@ const {
   mockQueryXianyu: vi.fn(),
   mockQueryTaobao: vi.fn(),
   mockDownloadImage: vi.fn(),
-  mockFlushPlatformTables: vi.fn(),
   mockLoadArchivedFoundResults: vi.fn()
 }))
 
@@ -36,7 +35,6 @@ vi.mock('../src/main/queries/tower', () => ({ queryTower: mockQueryTower }))
 vi.mock('../src/main/queries/xianyu', () => ({ queryXianyu: mockQueryXianyu }))
 vi.mock('../src/main/queries/taobao', () => ({ queryTaobao: mockQueryTaobao }))
 vi.mock('../src/main/image', () => ({ downloadImage: mockDownloadImage }))
-vi.mock('../src/main/feishu/platform-tables', () => ({ flushPlatformTables: mockFlushPlatformTables }))
 vi.mock('../src/main/feishu/archived', () => ({ loadArchivedFoundResults: mockLoadArchivedFoundResults }))
 
 import {
@@ -111,9 +109,7 @@ describe('executeBatchQuery', () => {
     expect(events.filter(e => e.channel === 'query:progress' && e.event === 'query:start')).toHaveLength(2)
     expect(events.filter(e => e.event === 'query:complete')).toHaveLength(2)
 
-    // The per-platform Feishu flush sees the finished batch once.
-    expect(mockFlushPlatformTables).toHaveBeenCalledTimes(1)
-    expect(mockFlushPlatformTables).toHaveBeenCalledWith(results)
+    // Feishu is written only by the manual 入库 dialog, never by a batch query.
   })
 
   it('only queries the platforms passed in', async () => {
@@ -192,8 +188,7 @@ describe('executeBatchQuery', () => {
     const results: BatchQueryResult[] = await promise
     expect(results).toEqual([])
     expect(sendMock.mock.calls.some(([, data]) => data.event === 'query:batch-cancelled')).toBe(true)
-    // A cancelled batch must not archive anything.
-    expect(mockFlushPlatformTables).not.toHaveBeenCalled()
+    // A cancelled batch must not write anything to Feishu (manual 入库 only).
   })
 
   it('runs Taobao as a second-phase keyword source and Xianyu as a second-phase image source', async () => {

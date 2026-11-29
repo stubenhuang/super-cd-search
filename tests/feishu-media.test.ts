@@ -32,9 +32,7 @@ const SETTINGS: FeishuSettings = {
   appId: 'cli_a1',
   appSecret: 'secret',
   appToken: 'appTOKEN',
-  tableId: 'tblXYZ',
-  mappingTableId: '',
-  syncImages: true
+  tableId: 'tblXYZ'
 }
 
 const COVER = 'https://img.example/a.jpg'
@@ -94,12 +92,11 @@ describe('decideImageValue', () => {
     expect(mockDownloadImage).not.toHaveBeenCalled()
   })
 
-  it('does not download or upload anything when image sync is off', async () => {
-    const ctx = createImageSyncContext({ ...SETTINGS, syncImages: false })
+  it('always uploads when the column is an attachment (no toggle any more)', async () => {
+    const ctx = createImageSyncContext(SETTINGS)
     expect(await decideImageValue(ctx, COVER, 'coverUrl', FEISHU_FIELD_TYPE_ATTACHMENT))
-      .toEqual({ action: 'omit' })
-    expect(mockDownloadImage).not.toHaveBeenCalled()
-    expect(mockUploadMedia).not.toHaveBeenCalled()
+      .toEqual({ action: 'write-attachment', value: [{ file_token: 'boxcnTOKEN' }] })
+    expect(mockUploadMedia).toHaveBeenCalledTimes(1)
   })
 
   it('skips an empty URL', async () => {
