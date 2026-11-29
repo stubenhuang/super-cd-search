@@ -44,8 +44,17 @@ export const FEISHU_FIELDS = [
   'resultsJson',
   'priceCNY',
   'priceUSD',
-  '库存位置'
+  '库存位置',
+  '最后更新时间'
 ] as const
+
+/**
+ * App-maintained timestamp column (ms epoch, numeric). Only the 入库 sync
+ * writes it; toggling 已上架 deliberately does not, so the 上架 list keeps
+ * reflecting "last product-data update" rather than a checkbox change.
+ * Legacy rows have no value and fall back to Feishu's record creation time.
+ */
+export const FEISHU_LAST_UPDATED_FIELD = '最后更新时间'
 
 /**
  * Aggregate-table checkbox column toggled by the 上架页「已上架」button. It is
@@ -86,7 +95,8 @@ export function aggregateFieldTypes(): Record<string, number> {
   return {
     [FEISHU_IMAGE_FIELD]: FEISHU_FIELD_TYPE_ATTACHMENT,
     [FEISHU_PRICE_CNY_FIELD]: FEISHU_FIELD_TYPE_NUMBER,
-    [FEISHU_PRICE_USD_FIELD]: FEISHU_FIELD_TYPE_NUMBER
+    [FEISHU_PRICE_USD_FIELD]: FEISHU_FIELD_TYPE_NUMBER,
+    [FEISHU_LAST_UPDATED_FIELD]: FEISHU_FIELD_TYPE_NUMBER
   }
 }
 
@@ -217,4 +227,35 @@ export interface FeishuRecordSnapshot {
 
 export function emptySyncResult(status: FeishuSyncResult['status'], message?: string): FeishuSyncResult {
   return { status, created: 0, updated: 0, failed: 0, ...(message ? { message } : {}) }
+}
+
+/** Channel used to push background 入库 progress from main to renderer. */
+export const FEISHU_SYNC_PROGRESS_CHANNEL = 'feishu:progress'
+
+export type FeishuSyncPhase =
+  | 'queued'
+  | 'validating'
+  | 'fields'
+  | 'lookup'
+  | 'cover'
+  | 'writing'
+  | 'done'
+  | 'error'
+
+export type FeishuSyncTaskStatus = 'running' | 'ok' | 'error' | 'skipped'
+
+export interface FeishuSyncProgress {
+  taskId: string
+  catalogNumber: string | null
+  phase: FeishuSyncPhase
+  /** 0-100, monotonic within one task. */
+  percent: number
+  status: FeishuSyncTaskStatus
+  message?: string
+  result?: FeishuSyncResult
+}
+
+/** Immediate acknowledgement of feishu:sync / feishu:retry; the result arrives later. */
+export interface FeishuSyncAck {
+  taskId: string
 }

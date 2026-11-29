@@ -1,4 +1,4 @@
-import { session, WebContentsView, type WebContents } from 'electron'
+import { session, WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import {
   accountPartition,
   DEFAULT_PUBLISH_URL,
@@ -20,6 +20,10 @@ import { getSetting, setSetting } from '../settings'
 import { getMainWindow } from '../window-ref'
 import { logger } from '../logger'
 import { readListingTabs, writeListingTabs } from './tabs-store'
+import { attachCoverInjector, detachCoverInjector, refreshIntercept } from './cover-injector'
+// The IPC module already imports this shell; ES module live bindings keep the
+// cycle safe because each side only touches the other's functions at call time.
+import { getListingCoverContext } from '../ipc/listing'
 
 interface TabEntry {
   tabId: string
@@ -91,22 +95,61 @@ function goInHistory(wc: WebContents, direction: 'back' | 'forward'): void {
   else legacy.goForward?.()
 }
 
-function defaultBounds(): ListingViewBounds {
+/**
+ * The renderer owns the real `.listing-view-slot` rect. Until it reports one
+ * through 'listing:bounds' we keep the native view at 1x1 (effectively
+ * invisible) instead of guessing a hardcoded split, which never lined up with
+ * the actual slot.
+ */
+function hiddenBounds(): ListingViewBounds {
+  return { x: 0, y: 0, width: 1, height: 1 }
+}
+
+/** Only finite rects with a real width/height may show the native view. */
+function isUsableBounds(bounds: ListingViewBounds | null): bounds is ListingViewBounds {
+  if (!bounds || typeof bounds !== 'object') return false
+  const { x, y, width, height } = bounds
+  return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0
+}
+
+let resizeBoundWindow: BrowserWindow | null = null
+
+function onWindowResize(): void {
+  // The renderer normally pushes the new slot rect via its own resize listener;
+  // this main-process hook is a fallback so a stale/missing report cannot leave
+  // the native view covering the page after the BrowserWindow changes size.
+  applyBounds()
+}
+
+function releaseResizeHook(): void {
+  const win = resizeBoundWindow
+  resizeBoundWindow = null
+  if (!win) return
+  try {
+    if (!win.isDestroyed()) win.removeListener('resize', onWindowResize)
+  } catch {
+    /* window already gone */
+  }
+}
+
+function ensureResizeHook(): void {
   const win = getMainWindow()
-  const [width, height] = win ? win.getContentSize() : [1200, 800]
-  return {
-    x: Math.round(width * 0.4),
-    y: 96,
-    width: Math.round(width * 0.6),
-    height: Math.max(1, height - 96)
+  if (!win || win === resizeBoundWindow) return
+  releaseResizeHook()
+  try {
+    win.on('resize', onWindowResize)
+    resizeBoundWindow = win
+  } catch (err) {
+    logger.warn('listing.view', 'failed to attach window resize hook', { error: errorMessage(err) })
   }
 }
 
 function applyBounds(): void {
+  ensureResizeHook()
   const win = getMainWindow()
   const entry = attachedTabId ? tabs.get(attachedTabId) : null
   if (!win || !entry || entry.wc.isDestroyed()) return
-  const bounds = lastBounds ?? defaultBounds()
+  const bounds = isUsableBounds(lastBounds) ? lastBounds : hiddenBounds()
   try {
     entry.view.setBounds({
       x: Math.max(0, Math.round(bounds.x)),
@@ -201,6 +244,28 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
   ids.push(tabId)
   orderByAccount.set(accountId, ids)
 
+  // Hide the native view until the renderer reports a usable slot rect.
+  try {
+    view.setBounds(hiddenBounds())
+    ensureResizeHook()
+  } catch (err) {
+    logger.warn('listing.view', 'failed to hide new view', { tabId, error: errorMessage(err) })
+  }
+
+  // Zero-disk cover injection. Each tab owns its own wc.debugger; the cover
+  // context arrives through a callback so no CDP state is shared across tabs.
+  attachCoverInjector(wc, tabId, (id) => {
+    try {
+      return getListingCoverContext(id)
+    } catch (err) {
+      logger.warn('listing.view', 'failed to read cover context', {
+        tabId: id,
+        error: errorMessage(err)
+      })
+      return null
+    }
+  })
+
   wc.on('will-navigate', (event, nextUrl) => {
     if (isAllowedListingUrl(nextUrl)) return
     event.preventDefault()
@@ -210,6 +275,8 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
   })
   wc.on('did-navigate', (_event, nextUrl) => {
     entry.url = nextUrl
+    // A navigation swaps the page target: re-send Page.enable + interception.
+    refreshIntercept(wc)
     broadcast()
   })
   wc.on('page-title-updated', (_event, title) => {
@@ -219,6 +286,7 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
   wc.on('did-finish-load', () => {
     entry.url = wc.getURL()
     stateError = null
+    refreshIntercept(wc)
     broadcast()
   })
   wc.on('did-fail-load', (_event, code, description) => {
@@ -337,10 +405,22 @@ export function closeListingBrowser(): ListingBrowserState {
   return broadcast()
 }
 
-export function setListingBounds(bounds: ListingViewBounds): void {
-  if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return
-  lastBounds = bounds
-  applyBounds()
+export function setListingBounds(bounds: ListingViewBounds | null): void {
+  // Keep the IPC contract forgiving: malformed/null bounds never throw and
+  // never replace a previously valid rect. The view stays hidden (1x1) until
+  // the renderer reports a usable .listing-view-slot rect.
+  try {
+    if (bounds === null || bounds === undefined) {
+      lastBounds = null
+      applyBounds()
+      return
+    }
+    if (!isUsableBounds(bounds)) return
+    lastBounds = { ...bounds }
+    applyBounds()
+  } catch (err) {
+    logger.warn('listing.view', 'failed to set listing bounds', { error: errorMessage(err) })
+  }
 }
 
 export function newListingTab(accountId: string, url?: string): ListingBrowserState {
@@ -376,6 +456,9 @@ export function closeListingTab(tabId: string): ListingBrowserState {
     attachedTabId = null
     activeTabId = null
   }
+  // Detach CDP before destroying the WebContents, otherwise the debugger and
+  // its held file-chooser listener outlive the tab.
+  detachCoverInjector(entry.wc)
   try { (entry.wc as unknown as { destroy?: () => void }).destroy?.() } catch { /* already gone */ }
   if (attachedTabId === null && entry.accountId === openAccountId) {
     const next = ids[ids.length - 1]
@@ -428,8 +511,11 @@ export function disposeListingViews(): void {
     if (win) {
       try { win.contentView.removeChildView(entry.view) } catch { /* not attached */ }
     }
+    detachCoverInjector(entry.wc)
     try { (entry.wc as unknown as { destroy?: () => void }).destroy?.() } catch { /* already gone */ }
   }
+  releaseResizeHook()
+  lastBounds = null
   tabs.clear()
   orderByAccount.clear()
   activeByAccount.clear()

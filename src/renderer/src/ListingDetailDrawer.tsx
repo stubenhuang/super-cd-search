@@ -1,11 +1,10 @@
 import { useCallback, useMemo } from 'react'
-import type { ArchivedListing, DisplayCurrency } from './electron-api'
+import type { ArchivedListing } from './electron-api'
 import { DETAIL_KEYS } from '../../shared/details'
 import {
   buildListingDetailText,
-  buildListingImageUrls,
-  buildListingPriceLines,
   buildListingPriceText,
+  buildListingReferencePrices,
   buildListingTitleText
 } from '../../shared/listing-copy'
 import { useCoverImage } from './hooks/useCoverImage'
@@ -13,11 +12,8 @@ import { useI18n } from './i18n'
 
 interface ListingDetailDrawerProps {
   item: ArchivedListing
-  currency: DisplayCurrency
-  rate: number | null
   busyListed: boolean
   onSetListed: (listed: boolean) => void
-  onCurrencyChange: (currency: DisplayCurrency) => void
   onNotice: (text: string, ok: boolean) => void
 }
 
@@ -29,64 +25,34 @@ const DETAIL_LABEL_KEYS = {
   genre: 'detail.genre'
 } as const
 
-interface ListingImageThumbProps {
-  url: string
-  name: string
-  onCopy: (url: string) => void
-  onSave: (url: string, name: string) => void
-}
-
-/** A real thumbnail instead of a URL string; actions appear on hover. */
-function ListingImageThumb({ url, name, onCopy, onSave }: ListingImageThumbProps) {
-  const { t } = useI18n()
-  const { containerRef, imageData, error } = useCoverImage(url, { size: 240, lazy: true })
-
-  return (
-    <li className="listing-image-thumb">
-      <div className="listing-image-thumb-inner" ref={containerRef}>
-        {imageData
-          ? <img src={imageData} alt="" />
-          : <div className="listing-image-placeholder">{error ? '—' : ''}</div>}
-      </div>
-      <div className="listing-image-overlay">
-        <button type="button" title={t('listing.detail.copyImage')} onClick={() => onCopy(url)}>
-          {t('listing.detail.copyImage')}
-        </button>
-        <button type="button" title={t('listing.detail.saveImage')} onClick={() => onSave(url, name)}>
-          {t('listing.detail.saveImage')}
-        </button>
-      </div>
-    </li>
-  )
-}
+/** The two manual reference prices, always shown as fixed rows. */
+const PRICE_LABEL_KEYS = {
+  domestic: 'listing.detail.priceCNY',
+  international: 'listing.detail.priceUSD'
+} as const
 
 /** Left-hand panel: everything needed to paste into a marketplace publish form. */
 export function ListingDetailDrawer({
   item,
-  currency,
-  rate,
   busyListed,
   onSetListed,
-  onCurrencyChange,
   onNotice
 }: ListingDetailDrawerProps) {
   const { t } = useI18n()
   const { imageData } = useCoverImage(item.coverUrl, { size: 320 })
 
   const titleText = useMemo(() => buildListingTitleText(item), [item])
+  // The shared copy helpers only read `item` now; currency/rate remain required
+  // by ListingCopyContext, so fixed placeholders keep the context well-typed.
   const detailText = useMemo(
-    () => buildListingDetailText({ item, currency, rate }),
-    [item, currency, rate]
+    () => buildListingDetailText({ item, currency: 'CNY', rate: null }),
+    [item]
   )
   const priceText = useMemo(
-    () => buildListingPriceText({ item, currency, rate }),
-    [item, currency, rate]
+    () => buildListingPriceText({ item, currency: 'CNY', rate: null }),
+    [item]
   )
-  const priceLines = useMemo(
-    () => buildListingPriceLines(item.results, currency, rate),
-    [item.results, currency, rate]
-  )
-  const imageUrls = useMemo(() => buildListingImageUrls(item), [item])
+  const prices = useMemo(() => buildListingReferencePrices(item), [item])
 
   const copy = useCallback(async (text: string) => {
     try {
@@ -102,22 +68,6 @@ export function ListingDetailDrawer({
       document.body.removeChild(textarea)
     }
     onNotice(t('listing.detail.copied'), true)
-  }, [onNotice, t])
-
-  const copyImage = useCallback(async (url: string) => {
-    const result = await window.electronAPI.copyListingImage(url)
-    onNotice(
-      result.ok ? t('listing.detail.copied') : t('listing.detail.failed', { message: result.message || '' }),
-      result.ok
-    )
-  }, [onNotice, t])
-
-  const saveImage = useCallback(async (url: string, name: string) => {
-    const result = await window.electronAPI.saveListingImage(url, name)
-    onNotice(
-      result.ok ? t('listing.detail.copied') : t('listing.detail.failed', { message: result.message || '' }),
-      result.ok
-    )
   }, [onNotice, t])
 
   return (
@@ -165,55 +115,15 @@ export function ListingDetailDrawer({
         ))}
       </div>
 
-      <div className="listing-detail-section-head">
-        <h4>{t('listing.detail.price')}</h4>
-        <div className="listing-currency-toggle">
-          <button
-            type="button"
-            className={currency === 'USD' ? 'active' : ''}
-            onClick={() => onCurrencyChange('USD')}
-          >
-            USD
-          </button>
-          <button
-            type="button"
-            className={currency === 'CNY' ? 'active' : ''}
-            onClick={() => onCurrencyChange('CNY')}
-          >
-            CNY
-          </button>
-        </div>
+      <h4>{t('listing.detail.price')}</h4>
+      <div className="listing-price-list">
+        {prices.map(price => (
+          <div key={price.key} className="listing-price-row">
+            <span>{t(PRICE_LABEL_KEYS[price.key])}</span>
+            <span>{price.text}</span>
+          </div>
+        ))}
       </div>
-      {priceLines.length === 0 ? (
-        <p className="listing-detail-empty">{t('listing.detail.noPrice')}</p>
-      ) : (
-        <ul className="listing-price-list">
-          {priceLines.map(line => (
-            <li key={line.platform}>
-              <button type="button" onClick={() => void copy(line.text)} title={t('listing.detail.copyPrice')}>
-                {line.label}<span>{line.text}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <h4>{t('listing.detail.images')}</h4>
-      {imageUrls.length === 0 ? (
-        <p className="listing-detail-empty">{t('listing.detail.noImage')}</p>
-      ) : (
-        <ul className="listing-image-list">
-          {imageUrls.map((url, index) => (
-            <ListingImageThumb
-              key={url}
-              url={url}
-              name={`${item.catalogNumber}-${index + 1}.jpg`}
-              onCopy={url => void copyImage(url)}
-              onSave={(target, name) => void saveImage(target, name)}
-            />
-          ))}
-        </ul>
-      )}
     </section>
   )
 }

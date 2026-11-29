@@ -14,7 +14,9 @@ import {
   normalizeListingAccounts,
   normalizeTabState,
   sanitizeAccountId,
-  sortArchivedByCreatedAt
+  sortArchivedByCreatedAt,
+  sortArchivedByTime,
+  listingEffectiveTime
 } from '../src/shared/listing'
 import { parseListedFlag } from '../src/shared/feishu'
 import {
@@ -22,8 +24,11 @@ import {
   buildListingImageUrls,
   buildListingPriceLines,
   buildListingPriceText,
+  buildListingReferencePrices,
+  buildListingReferencePriceText,
   buildListingTitleText,
-  formatListingPrice
+  formatListingPrice,
+  formatReferencePrice
 } from '../src/shared/listing-copy'
 import type { QueryResult } from '../src/shared/types'
 
@@ -53,6 +58,9 @@ function item(extra: Partial<ArchivedListing> = {}): ArchivedListing {
     },
     results: [result('discogs'), result('ebay', { priceMin: 30, priceMax: 40 })],
     createdAt: null,
+    priceCNY: 88,
+    priceUSD: 12.5,
+    lastUpdated: null,
     listed: false,
     recordId: 'rec-1',
     ...extra
@@ -234,10 +242,46 @@ describe('listing copy helpers', () => {
     expect(detail).not.toContain('参考价格')
     expect(detail).not.toContain('¥70.00')
 
+    // 参考价格 now comes from the two manual Feishu columns, not platform rows.
     const price = buildListingPriceText({ item: target, currency: 'USD', rate: null })
-    expect(price).toContain('Discogs: $10.00 - $20.00')
-    expect(price).toContain('eBay: $30.00 - $40.00')
-    expect(buildListingPriceText({ item: item({ results: [] }), currency: 'USD', rate: null })).toBe('暂无价格')
+    expect(price).toBe('国内价格: ¥88.00\n国际价格: $12.50')
+    expect(price).not.toContain('Discogs')
+    expect(buildListingPriceText({
+      item: item({ results: [], priceCNY: null, priceUSD: null }),
+      currency: 'USD',
+      rate: null
+    })).toBe('暂无价格')
+
+    expect(buildListingReferencePrices(target).map(line => [line.key, line.text])).toEqual([
+      ['domestic', '¥88.00'],
+      ['international', '$12.50']
+    ])
+    expect(buildListingReferencePriceText(item({ priceCNY: null, priceUSD: 9 })))
+      .toBe('国内价格: —\n国际价格: $9.00')
+    expect(formatReferencePrice(null, 'CNY')).toBe('—')
+    expect(formatReferencePrice(Number.NaN, 'USD')).toBe('—')
+  })
+})
+
+describe('effective listing time', () => {
+  it('prefers the app-stamped last update and falls back to creation time', () => {
+    expect(listingEffectiveTime(item())).toBeNull()
+    expect(listingEffectiveTime(item({ createdAt: 1000 }))).toBe(1000)
+    expect(listingEffectiveTime(item({ createdAt: 1000, lastUpdated: 2000 }))).toBe(2000)
+    expect(listingEffectiveTime(item({ createdAt: 1000, lastUpdated: Number.NaN }))).toBe(1000)
+  })
+
+  it('filters and sorts by effective time, so toggling 已上架 cannot move a row', () => {
+    const items = [
+      item({ catalogNumber: 'B', createdAt: 1000, lastUpdated: 3000 }),
+      item({ catalogNumber: 'A', createdAt: 2000 }),
+      item({ catalogNumber: 'C', createdAt: 500, lastUpdated: 1500 })
+    ]
+    expect(sortArchivedByTime(items).map(entry => entry.catalogNumber)).toEqual(['C', 'A', 'B'])
+    expect(sortArchivedByCreatedAt(items).map(entry => entry.catalogNumber)).toEqual(['C', 'A', 'B'])
+    expect(filterArchivedListings(items, {
+      query: '', onlyUnlisted: false, fromMs: 1500, toMs: 2500
+    }).map(entry => entry.catalogNumber)).toEqual(['A', 'C'])
   })
 })
 

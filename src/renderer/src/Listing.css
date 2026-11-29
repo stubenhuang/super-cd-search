@@ -294,9 +294,7 @@
 .listing-detail-identity span { color: var(--text-muted); font-size: 12px; }
 
 .listing-copy-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
-.listing-copy-actions button,
-.listing-price-list button,
-.listing-image-list button {
+.listing-copy-actions button {
   padding: 6px 9px;
   border: 1px solid var(--border-medium);
   border-radius: 6px;
@@ -312,73 +310,21 @@
 .listing-detail-field span:first-child { color: var(--text-muted); }
 .listing-detail-field .missing { color: var(--text-muted); }
 
-.listing-detail-section-head { display: flex; align-items: center; justify-content: space-between; }
-.listing-currency-toggle { display: flex; border: 1px solid var(--border-medium); border-radius: 6px; overflow: hidden; }
-.listing-currency-toggle button {
-  padding: 4px 9px;
-  border: 0;
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-size: 11px;
-  cursor: pointer;
-}
-.listing-currency-toggle button.active { background: var(--accent-primary); color: var(--on-accent); }
-
-.listing-price-list, .listing-image-list { list-style: none; margin: 0; padding: 0; }
-.listing-price-list li { margin-bottom: 5px; }
-.listing-price-list button { width: 100%; display: flex; justify-content: space-between; gap: 8px; }
-
-/* 真实缩略图 + 悬浮半透明操作按钮 */
-.listing-image-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 8px;
-}
-.listing-image-thumb {
-  position: relative;
-  aspect-ratio: 1;
-  overflow: hidden;
+/* 两行固定的参考价格 */
+.listing-price-list { display: flex; flex-direction: column; gap: 6px; }
+.listing-price-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
   border: 1px solid var(--border-light);
-  border-radius: 8px;
-  background: var(--bg-tertiary);
-}
-.listing-image-thumb-inner { width: 100%; height: 100%; }
-.listing-image-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.listing-image-placeholder {
-  display: flex;
-  width: 100%;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-}
-.listing-image-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  opacity: 0;
-  background: rgba(0, 0, 0, .35);
-  transition: opacity .15s ease;
-}
-.listing-image-thumb:hover .listing-image-overlay,
-.listing-image-thumb:focus-within .listing-image-overlay { opacity: 1; }
-.listing-image-overlay button {
-  width: 74%;
-  padding: 5px 6px;
-  border: 1px solid rgba(255, 255, 255, .7);
   border-radius: 6px;
-  background: rgba(255, 255, 255, .18);
-  color: #fff;
-  font-size: 11px;
-  cursor: pointer;
-  backdrop-filter: blur(2px);
+  background: var(--bg-card);
+  font-size: 12px;
 }
-.listing-image-overlay button:hover { background: rgba(255, 255, 255, .34); color: #fff; }
-.listing-detail-empty { color: var(--text-muted); font-size: 12px; }
+.listing-price-row span:first-child { color: var(--text-muted); }
+.listing-price-row span:last-child { color: var(--text-primary); font-family: var(--font-mono); }
 
 /* 浏览器壳 */
 .listing-browser-bar {

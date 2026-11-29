@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import http from 'http'
 import type { AddressInfo } from 'net'
 import { app, nativeImage } from 'electron'
-import { mkdtempSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -14,7 +14,7 @@ vi.mock('../src/main/settings', () => ({
   getSetting: mockGetSetting
 }))
 
-import { downloadImage, clearImageCache, shouldSkipCertificateVerification } from '../src/main/image'
+import { downloadImage, fetchImageBuffer, clearImageCache, shouldSkipCertificateVerification } from '../src/main/image'
 
 let server: http.Server
 let baseUrl: string
@@ -268,5 +268,26 @@ describe('shouldSkipCertificateVerification', () => {
     expect(shouldSkipCertificateVerification('discogs.com')).toBe(false)
     expect(shouldSkipCertificateVerification('g.earch.alicdn.com.evil.com')).toBe(false)
     expect(shouldSkipCertificateVerification('fakesalicdn.com')).toBe(false)
+  })
+})
+
+describe('fetchImageBuffer', () => {
+  it('returns untouched original bytes without writing any disk cache', async () => {
+    handler = (_req, res) => {
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'image/png')
+      res.end(Buffer.from([9, 8, 7, 6, 5]))
+    }
+    // The local test server is a private-network host, so opt in explicitly.
+    const result = await fetchImageBuffer(`${baseUrl}/raw.png`, true)
+    expect(result?.mimeType).toBe('image/png')
+    expect(result?.buffer).toEqual(Buffer.from([9, 8, 7, 6, 5]))
+    // downloadImage would create userData/image-cache; the zero-disk path must not.
+    expect(existsSync(join(tempDir, 'image-cache'))).toBe(false)
+  })
+
+  it('rejects private-network URLs by default and non-http URLs', async () => {
+    expect(await fetchImageBuffer(`${baseUrl}/raw.png`)).toBeNull()
+    expect(await fetchImageBuffer('file:///etc/passwd')).toBeNull()
   })
 })

@@ -74,6 +74,8 @@ describe('setListingListed', () => {
     )
     expect(mockFindRecordIds).not.toHaveBeenCalled()
     expect(written()).toEqual([{ record_id: 'rec-1', fields: { [FEISHU_LISTED_FIELD]: true } }])
+    // A checkbox toggle must never refresh "last product-data update".
+    expect(written()[0]?.fields).not.toHaveProperty('最后更新时间')
   })
 
   it('looks the record id up when the renderer did not supply one', async () => {

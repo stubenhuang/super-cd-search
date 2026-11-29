@@ -10,8 +10,14 @@ export interface ArchivedListing {
   details: CDDetails
   /** Full platform results, restored from the resultsJson column. */
   results: QueryResult[]
-  /** Feishu record creation time (ms epoch); null for rows without automatic fields. */
+  /** Feishu record creation time (ms epoch); fallback for legacy rows. */
   createdAt: number | null
+  /** Manual 国内价格 (CNY) from the 入库 dialog. */
+  priceCNY: number | null
+  /** Manual 国际价格 (USD) from the 入库 dialog. */
+  priceUSD: number | null
+  /** App-stamped last product-data update (ms epoch); null for legacy rows. */
+  lastUpdated: number | null
   /** Value of the 已上架 checkbox in the 汇总表. */
   listed: boolean
   /** Feishu record id, reused when writing the listed state back. */
@@ -70,6 +76,18 @@ export interface ListingViewBounds {
   y: number
   width: number
   height: number
+}
+
+/**
+ * Cover image bound to the product currently open in the 上架 drawer. The
+ * main process uses it to fill a captured file chooser from memory, without
+ * writing any image file to disk. Null clears the binding (e.g. backToList).
+ */
+export interface ListingCoverContext {
+  catalogNumber: string
+  coverUrl: string | null
+  /** Tab that owns this context, when known. */
+  tabId?: string | null
 }
 
 export type ListingNavigateAction = 'back' | 'forward' | 'reload' | 'go'
@@ -341,7 +359,19 @@ export interface ListingFilters {
   toMs: number | null
 }
 
-/** Text + listed-state + creation-time filters, preserving the archive's order. */
+/**
+ * Effective time for every 上架 ordering/filtering/display decision: the
+ * app-stamped last update when present, otherwise the Feishu creation time.
+ * Toggling 已上架 never writes the timestamp, so it cannot move a row here.
+ */
+export function listingEffectiveTime(
+  item: Pick<ArchivedListing, 'lastUpdated' | 'createdAt'>
+): number | null {
+  if (typeof item.lastUpdated === 'number' && Number.isFinite(item.lastUpdated)) return item.lastUpdated
+  return item.createdAt
+}
+
+/** Text + listed-state + effective-time filters, preserving the archive's order. */
 export function filterArchivedListings(
   items: readonly ArchivedListing[],
   filters: ListingFilters
@@ -351,18 +381,19 @@ export function filterArchivedListings(
     if (filters.onlyUnlisted && item.listed) return false
     if (!listingMatchesQuery(item, filters.query)) return false
     if (!hasTimeRange) return true
-    if (item.createdAt === null) return false
-    if (filters.fromMs !== null && item.createdAt < filters.fromMs) return false
-    if (filters.toMs !== null && item.createdAt > filters.toMs) return false
+    const time = listingEffectiveTime(item)
+    if (time === null) return false
+    if (filters.fromMs !== null && time < filters.fromMs) return false
+    if (filters.toMs !== null && time > filters.toMs) return false
     return true
   })
 }
 
-/** Oldest first; rows without a creation time go last, ordered by catalog number. */
-export function sortArchivedByCreatedAt(items: readonly ArchivedListing[]): ArchivedListing[] {
+/** Oldest first by effective time; rows without one go last, ordered by catalog number. */
+export function sortArchivedByTime(items: readonly ArchivedListing[]): ArchivedListing[] {
   return [...items].sort((a, b) => {
-    const left = a.createdAt
-    const right = b.createdAt
+    const left = listingEffectiveTime(a)
+    const right = listingEffectiveTime(b)
     if (left === null && right === null) return a.catalogNumber.localeCompare(b.catalogNumber)
     if (left === null) return 1
     if (right === null) return -1
@@ -370,6 +401,9 @@ export function sortArchivedByCreatedAt(items: readonly ArchivedListing[]): Arch
     return a.catalogNumber.localeCompare(b.catalogNumber)
   })
 }
+
+/** @deprecated Legacy name kept for older callers; now sorts by effective time. */
+export const sortArchivedByCreatedAt = sortArchivedByTime
 
 /**
  * Parse a `datetime-local` value (local time, second precision) into an epoch

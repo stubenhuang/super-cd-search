@@ -15,9 +15,14 @@ import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
 import { platformLabel, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
 import { makeProgressKey, buildProgressByCatalog } from '../../shared/progress'
 import { QueryEvents } from '../../shared/events'
+import {
+  FEISHU_SYNC_PROGRESS_CHANNEL,
+  type FeishuSyncAck,
+  type FeishuSyncProgress
+} from '../../shared/feishu'
 import { useUpdateState } from './hooks/useUpdateState'
 import { UpdateBanner } from './UpdateBanner'
-import { useI18n } from './i18n'
+import { useI18n, type TranslationKey } from './i18n'
 import './App.css'
 
 /** Renderer-side cap on how many catalog numbers one search accepts. */
@@ -146,6 +151,11 @@ function App() {
     if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
     mobileNoticeTimerRef.current = setTimeout(() => setMobileNotice(null), 4000)
   }, [])
+
+  /** Live / recently finished background 入库 tasks, keyed by taskId. */
+  const [syncProgress, setSyncProgress] = useState<Map<string, FeishuSyncProgress>>(new Map())
+  /** Auto-hide timers for terminal rows, cleared on unmount. */
+  const syncHideTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set<ReturnType<typeof setTimeout>>())
 
   const [isLoading, setIsLoading] = useState(false)
   const [results, setResults] = useState<Map<string, QueryResult[]>>(new Map())
@@ -368,6 +378,8 @@ function App() {
   useEffect(() => {
     return () => {
       if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
+      for (const timer of syncHideTimersRef.current) clearTimeout(timer)
+      syncHideTimersRef.current.clear()
     }
   }, [])
 
@@ -572,14 +584,62 @@ function App() {
     })
   }, [])
 
+  // Background 入库 feed: the main process returns an ack immediately and
+  // pushes phase/terminal frames here, so searches and other UI stay usable.
+  useEffect(() => {
+    return window.electronAPI.receive(FEISHU_SYNC_PROGRESS_CHANNEL, (...args: unknown[]) => {
+      const progress = args[0] as FeishuSyncProgress | undefined
+      if (!progress || typeof progress.taskId !== 'string') return
+
+      setSyncProgress(prev => {
+        const next = new Map(prev)
+        next.set(progress.taskId, progress)
+        return next
+      })
+
+      if (progress.status === 'ok') {
+        showNotice('success', t('feishu.syncOk', {
+          created: progress.result?.created ?? 0,
+          updated: progress.result?.updated ?? 0
+        }))
+        if (progress.catalogNumber) {
+          const catalogNumber = progress.catalogNumber
+          setArchivedCatalogs(prev => new Set(prev).add(catalogNumber))
+        }
+      } else if (progress.status === 'error') {
+        showNotice('error', t('feishu.syncFailed', {
+          error: progress.message || progress.result?.message || ''
+        }))
+      } else if (progress.status === 'skipped') {
+        showNotice('error', t('archive.unconfigured'))
+      }
+
+      // Keep terminal rows briefly so the outcome (and retry button) is
+      // visible, then drop them. Timers are cleared on unmount.
+      if (progress.status !== 'running') {
+        const timer = setTimeout(() => {
+          syncHideTimersRef.current.delete(timer)
+          setSyncProgress(prev => {
+            if (!prev.has(progress.taskId)) return prev
+            const next = new Map(prev)
+            next.delete(progress.taskId)
+            return next
+          })
+        }, 6000)
+        syncHideTimersRef.current.add(timer)
+      }
+    })
+  }, [showNotice, t])
+
   const handleOpenArchive = useCallback((catalogNumber: string) => {
     window.electronAPI.log('debug', 'app.archive', 'archive dialog opened', { catalogNumber })
     setSelectedCatalog(catalogNumber)
     setShowArchiveModal(true)
   }, [])
 
-  /** Manual 入库: the only path that writes search data to Feishu. */
-  const handleArchive = useCallback(async (catalogNumber: string, manual: FeishuManualFields): Promise<boolean> => {
+  /** Manual 入库: fire-and-forget. The ack resolves immediately; the real
+   * outcome is delivered on the `feishu:progress` channel. */
+  const handleArchive = useCallback(async (catalogNumber: string, manual: FeishuManualFields): Promise<FeishuSyncAck | void> => {
     const enriched = enrichedDetails.get(catalogNumber)
     const row = {
       catalogNumber,
@@ -588,23 +648,26 @@ function App() {
       manual
     }
     try {
-      const result = await window.electronAPI.syncFeishu({ rows: [row] })
-      if (result.status === 'ok') {
-        showNotice('success', t('feishu.syncOk', { created: result.created, updated: result.updated }))
-        setArchivedCatalogs(prev => new Set(prev).add(catalogNumber))
-        return true
-      }
-      if (result.status === 'skipped') {
-        showNotice('error', t('archive.unconfigured'))
-        return false
-      }
-      showNotice('error', t('feishu.syncFailed', { error: result.message || '' }))
-      return false
+      // Nothing beyond the ack is awaited here — the sync runs in the background.
+      const ack = await window.electronAPI.syncFeishu({ rows: [row] })
+      return ack
     } catch (err) {
       showNotice('error', t('feishu.syncFailed', { error: errorMessage(err) }))
-      return false
     }
   }, [results, enrichedDetails, showNotice, t])
+
+  /** Retry a failed task from its progress row; it gets a fresh task id. */
+  const handleRetrySync = useCallback((taskId: string) => {
+    setSyncProgress(prev => {
+      if (!prev.has(taskId)) return prev
+      const next = new Map(prev)
+      next.delete(taskId)
+      return next
+    })
+    void window.electronAPI.retryFeishuSync(taskId).catch(err => {
+      showNotice('error', t('feishu.syncFailed', { error: errorMessage(err) }))
+    })
+  }, [showNotice, t])
 
   const handleCurrencyChange = useCallback((currency: DisplayCurrency) => {
     setDisplayCurrency(currency)
@@ -767,6 +830,42 @@ function App() {
                     )
                   })}
                 </div>
+              </div>
+            )}
+            {syncProgress.size > 0 && (
+              <div className="run-progress">
+                <div className="progress-summary">
+                  <span className="progress-label">{t('feishu.progress.title')}</span>
+                  {[...syncProgress.values()].some(p => p.status === 'running') && (
+                    <span className="run-progress-badge">{t('feishu.progress.background')}</span>
+                  )}
+                </div>
+                {[...syncProgress.values()].map(progress => (
+                  <div key={progress.taskId} style={{ marginTop: 12 }}>
+                    <div className="progress-summary" style={{ marginBottom: 6 }}>
+                      <span className="progress-label">
+                        {progress.status === 'skipped'
+                          ? t('archive.unconfigured')
+                          : t(`feishu.progress.phase.${progress.phase}` as TranslationKey)}
+                        {progress.catalogNumber ? ` · ${progress.catalogNumber}` : ''}
+                      </span>
+                      <span className="progress-percent">{progress.percent}%</span>
+                    </div>
+                    <div className="progress-bar-track">
+                      <div className="progress-bar-fill" style={{ width: `${progress.percent}%` }} />
+                    </div>
+                    {progress.status === 'error' && (
+                      <button
+                        type="button"
+                        className="archive-confirm-btn"
+                        style={{ marginTop: 8, padding: '4px 14px', fontSize: 12 }}
+                        onClick={() => handleRetrySync(progress.taskId)}
+                      >
+                        {t('feishu.progress.retry')}
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>

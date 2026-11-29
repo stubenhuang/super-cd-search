@@ -25,13 +25,22 @@ import type {
   ListingArchiveResult,
   ArchivedListing,
   ListingBrowserState,
+  ListingCoverContext,
   ListingTabView,
   ListingViewBounds,
   ListingNavigateAction,
   ListingActionResult
 } from '../../shared/listing'
 import type { UpdateState } from '../../shared/updater'
-import type { FeishuManualFields, FeishuRecordSnapshot, FeishuSyncPayload, FeishuSyncResult, FeishuTestResult } from '../../shared/feishu'
+import type {
+  FeishuManualFields,
+  FeishuRecordSnapshot,
+  FeishuSyncAck,
+  FeishuSyncPayload,
+  FeishuSyncProgress,
+  FeishuSyncResult,
+  FeishuTestResult
+} from '../../shared/feishu'
 
 export type {
   UpdateState,
@@ -55,6 +64,8 @@ export type {
   FeishuSettings,
   FeishuSyncPayload,
   FeishuSyncResult,
+  FeishuSyncAck,
+  FeishuSyncProgress,
   FeishuTestResult,
   FeishuManualFields,
   FeishuRecordSnapshot,
@@ -63,6 +74,7 @@ export type {
   ListingArchiveResult,
   ArchivedListing,
   ListingBrowserState,
+  ListingCoverContext,
   ListingTabView,
   ListingViewBounds,
   ListingNavigateAction,
@@ -115,10 +127,12 @@ export interface IElectronAPI {
   downloadUpdate: () => Promise<UpdateState>
   installUpdate: () => Promise<boolean>
   /**
-   * Archive one confirmed 入库 row into the configured Feishu Bitable table.
-   * Never rejects: disabled/incomplete config resolves as `status: 'skipped'`.
+   * Queue one confirmed 入库 row as a background task. Resolves immediately
+   * with a task id; the outcome is pushed on the `feishu:progress` channel.
    */
-  syncFeishu: (payload: FeishuSyncPayload) => Promise<FeishuSyncResult>
+  syncFeishu: (payload: FeishuSyncPayload) => Promise<FeishuSyncAck>
+  /** Re-run a failed background 入库 task using its stored payload. */
+  retryFeishuSync: (taskId: string) => Promise<FeishuSyncAck>
   /** Existing editable values for one catalog number (exists=false on any failure). */
   getFeishuRecord: (catalogNumber: string) => Promise<FeishuRecordSnapshot>
   /** Read-only credential/table probe against the current form values. */
@@ -134,6 +148,8 @@ export interface IElectronAPI {
   getListingAccounts: () => Promise<ListingAccount[]>
   setListingAccounts: (accounts: ListingAccount[]) => Promise<ListingAccount[]>
   clearListingSession: (accountId: string) => Promise<boolean>
+  /** Bind the cover image of the product currently open in the 上架 drawer. */
+  setListingCoverContext: (context: ListingCoverContext | null) => Promise<boolean>
   /** Open the right-hand drawer and load that account's publish page. */
   openListingBrowser: (accountId: string, url?: string) => Promise<ListingBrowserState>
   closeListingBrowser: () => Promise<ListingBrowserState>
@@ -143,8 +159,6 @@ export interface IElectronAPI {
   activateListingTab: (tabId: string) => Promise<ListingBrowserState>
   closeListingTab: (tabId: string) => Promise<ListingBrowserState>
   navigateListing: (action: ListingNavigateAction, value?: string) => Promise<ListingBrowserState>
-  copyListingImage: (url: string) => Promise<ListingActionResult>
-  saveListingImage: (url: string, name?: string) => Promise<ListingActionResult>
 }
 
 declare global {

@@ -39,7 +39,10 @@ export interface ListingPriceLine {
   priceMax: number | null
 }
 
-/** One line per platform that returned a usable price, in QueryResult order. */
+/**
+ * Legacy per-platform price lines. The 上架 drawer now shows the two manual
+ * reference prices instead, but this stays exported for other consumers/tests.
+ */
 export function buildListingPriceLines(results: readonly QueryResult[], currency: DisplayCurrency, rate: number | null): ListingPriceLine[] {
   const lines: ListingPriceLine[] = []
   for (const result of results) {
@@ -80,7 +83,6 @@ export function buildListingImageUrls(item: ArchivedListing): string[] {
 /**
  * Detail-only description: prices are deliberately excluded so the text can be
  * pasted into a marketplace form without exposing our reference price table.
- * Prices remain available through buildListingPriceText / the price buttons.
  */
 export function buildListingDetailText(context: ListingCopyContext): string {
   const { item } = context
@@ -92,9 +94,56 @@ export function buildListingDetailText(context: ListingCopyContext): string {
   })
 }
 
-/** Price-only copy, so a single price can be pasted without the description. */
+export type ListingReferencePriceKey = 'domestic' | 'international'
+
+export interface ListingReferencePrice {
+  key: ListingReferencePriceKey
+  label: string
+  value: number | null
+  /** Formatted value; `—` when the Feishu cell is empty. */
+  text: string
+}
+
+export const LISTING_PRICE_LABELS: Record<ListingReferencePriceKey, string> = {
+  domestic: '国内价格',
+  international: '国际价格'
+}
+
+/** Manual prices from the 入库 dialog, displayed as two fixed rows. */
+export function formatReferencePrice(value: number | null, currency: 'CNY' | 'USD'): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  return currency === 'CNY' ? `¥${value.toFixed(2)}` : `$${value.toFixed(2)}`
+}
+
+export function buildListingReferencePrices(
+  item: Pick<ArchivedListing, 'priceCNY' | 'priceUSD'>
+): ListingReferencePrice[] {
+  return [
+    {
+      key: 'domestic',
+      label: LISTING_PRICE_LABELS.domestic,
+      value: item.priceCNY,
+      text: formatReferencePrice(item.priceCNY, 'CNY')
+    },
+    {
+      key: 'international',
+      label: LISTING_PRICE_LABELS.international,
+      value: item.priceUSD,
+      text: formatReferencePrice(item.priceUSD, 'USD')
+    }
+  ]
+}
+
+/** Two-line copy text; `暂无价格` when both manual prices are missing. */
+export function buildListingReferencePriceText(
+  item: Pick<ArchivedListing, 'priceCNY' | 'priceUSD'>
+): string {
+  const prices = buildListingReferencePrices(item)
+  if (prices.every(price => price.value === null)) return '暂无价格'
+  return prices.map(price => `${price.label}: ${price.text}`).join('\n')
+}
+
+/** Price-only copy: 国内价格 / 国际价格, one per line. */
 export function buildListingPriceText(context: ListingCopyContext): string {
-  const lines = buildListingPriceLines(context.item.results, context.currency, context.rate)
-  if (lines.length === 0) return '暂无价格'
-  return lines.map(line => `${line.label}: ${line.text}`).join('\n')
+  return buildListingReferencePriceText(context.item)
 }

@@ -108,6 +108,29 @@ describe('syncToFeishu', () => {
     expect(mockEnsureFields).not.toHaveBeenCalled()
   })
 
+  it('streams monotonic progress phases without changing the outcome', async () => {
+    setSetting('feishu', CONFIG)
+    const phases: Array<[string, number]> = []
+    const result = await syncToFeishu({ rows: [oneRow('A')] }, (phase, percent) => {
+      phases.push([phase, percent])
+    })
+    expect(result.status).toBe('ok')
+    expect(phases[0]).toEqual(['validating', 10])
+    expect(phases.at(-1)).toEqual(['done', 100])
+    expect(phases.map(([, percent]) => percent)).toEqual(
+      [...phases].map(([, percent]) => percent).sort((a, b) => a - b)
+    )
+    expect(phases.some(([phase]) => phase === 'writing')).toBe(true)
+  })
+
+  it('ignores a throwing progress callback', async () => {
+    setSetting('feishu', CONFIG)
+    const result = await syncToFeishu({ rows: [oneRow('A')] }, () => {
+      throw new Error('progress listener failed')
+    })
+    expect(result.status).toBe('ok')
+  })
+
   it('creates new rows and updates existing ones, reporting counts', async () => {
     setSetting('feishu', CONFIG)
     mockFindRecordIds.mockResolvedValue(new Map([['X-2', 'rec-2']]))

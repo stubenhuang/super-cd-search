@@ -120,6 +120,19 @@ describe('parseArchiveRecords', () => {
     expect(rows[2]?.listed).toBe(false)
     expect(rows[2]?.recordId).toBe('LEGACY-1')
   })
+
+  it('reads manual prices and 最后更新时间, sorting by the effective time', () => {
+    const rows = parseArchiveRecords([
+      record('A', { '编号': 'A', priceCNY: '88.5', priceUSD: 12, '最后更新时间': '1700000000000' }, 1_600_000_000_000),
+      record('B', { '编号': 'B', priceCNY: [{ text: '99' }], priceUSD: 'bad', '最后更新时间': null }, 1_650_000_000_000),
+      record('C', { '编号': 'C', priceCNY: -1, priceUSD: Number.NaN, '最后更新时间': 'oops' }, 1_500_000_000_000)
+    ])
+    expect(rows.map(row => row.catalogNumber)).toEqual(['C', 'B', 'A'])
+    // A's stamped time (1700...) wins over its creation time (1600...).
+    expect(rows[2]).toMatchObject({ priceCNY: 88.5, priceUSD: 12, lastUpdated: 1_700_000_000_000 })
+    expect(rows[1]).toMatchObject({ priceCNY: 99, priceUSD: null, lastUpdated: null })
+    expect(rows[0]).toMatchObject({ priceCNY: null, priceUSD: null, lastUpdated: null })
+  })
 })
 
 describe('loadListingArchive', () => {

@@ -1,5 +1,5 @@
-import { memo, useState, useCallback, useEffect, useMemo } from 'react'
-import type { CDDetails, FeishuManualFields, QueryResult } from './electron-api'
+import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import type { CDDetails, FeishuManualFields, FeishuSyncAck, QueryResult } from './electron-api'
 import { DETAIL_KEYS, type DetailKey } from '../../shared/details'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
@@ -26,8 +26,9 @@ interface ArchiveModalProps {
   catalogNumber: string
   results: QueryResult[]
   enrichedDetails?: CDDetails | null
-  /** Returns true when the row was written to Feishu. */
-  onSubmit: (manual: FeishuManualFields) => Promise<boolean>
+  /** Fire-and-forget: resolves with the ack immediately; the real outcome is
+   * delivered later on the `feishu:progress` channel. */
+  onSubmit: (manual: FeishuManualFields) => Promise<FeishuSyncAck | void>
 }
 
 /** Hook-owning thumbnail so useCoverImage is never called inside a loop. */
@@ -60,6 +61,8 @@ export function ArchiveModal({ isOpen, onClose, catalogNumber, results, enriched
   const [form, setForm] = useState<ArchiveFormValues>(() => buildInitialForm(results, enrichedDetails, null))
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  /** Guards against a fast double-click before React commits the state above. */
+  const submittingRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
@@ -71,6 +74,7 @@ export function ArchiveModal({ isOpen, onClose, catalogNumber, results, enriched
     setForm(buildInitialForm(results, enrichedDetails, null))
     setLoading(true)
     setSubmitting(false)
+    submittingRef.current = false
     setError(null)
     setCopied(false)
     void window.electronAPI.getFeishuRecord(catalogNumber)
@@ -132,22 +136,24 @@ export function ArchiveModal({ isOpen, onClose, catalogNumber, results, enriched
   }, [copyText])
 
   const handleSubmit = useCallback(async () => {
+    if (submittingRef.current) return
     if (!validateArchiveForm(form)) {
       setError(t('archive.invalidPrice'))
       return
     }
+    submittingRef.current = true
     setError(null)
     setSubmitting(true)
     try {
-      const ok = await onSubmit(toManualFields(form))
-      if (ok) {
-        onClose()
-        return
-      }
-      setError(t('archive.failed'))
+      // onSubmit resolves with the ack right away. The actual result arrives
+      // on feishu:progress, so close the dialog immediately instead of making
+      // the user wait for an 'ok' that no longer comes back through onSubmit.
+      await onSubmit(toManualFields(form))
+      onClose()
     } catch {
       setError(t('archive.failed'))
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }, [form, onSubmit, onClose, t])

@@ -296,20 +296,36 @@ describe('registerLoggingIpc', () => {
 })
 
 describe('registerFeishuIpc', () => {
-  it('forwards sync payloads and returns the outcome', async () => {
+  it('queues sync payloads in the background and acknowledges immediately', async () => {
     const outcome = { status: 'ok', created: 1, updated: 0, failed: 0 }
     mockSyncToFeishu.mockResolvedValue(outcome)
     registerFeishuIpc()
 
     const payload = { rows: [{ catalogNumber: 'X-1', results: [] }] }
-    expect(await handler('feishu:sync')(null, payload)).toEqual(outcome)
-    expect(mockSyncToFeishu).toHaveBeenCalledWith(payload)
+    const ack = await handler('feishu:sync')(null, payload)
+    expect(ack).toMatchObject({ taskId: expect.any(String) })
+    await vi.waitFor(() => {
+      expect(mockSyncToFeishu).toHaveBeenCalledWith(payload, expect.any(Function))
+    })
   })
 
   it('skips malformed sync payloads without reaching the sync layer', async () => {
     registerFeishuIpc()
-    expect(await handler('feishu:sync')(null, null)).toMatchObject({ status: 'skipped' })
+    expect(await handler('feishu:sync')(null, null)).toMatchObject({ taskId: expect.any(String) })
     expect(mockSyncToFeishu).not.toHaveBeenCalled()
+  })
+
+  it('retries a stored task with its original payload', async () => {
+    mockSyncToFeishu.mockResolvedValue({ status: 'ok', created: 0, updated: 1, failed: 0 })
+    registerFeishuIpc()
+    const payload = { rows: [{ catalogNumber: 'X-2', results: [] }] }
+    const { taskId } = await handler('feishu:sync')(null, payload)
+    await vi.waitFor(() => expect(mockSyncToFeishu).toHaveBeenCalledTimes(1))
+
+    const retryAck = await handler('feishu:retry')(null, taskId)
+    expect(retryAck).toMatchObject({ taskId: expect.any(String) })
+    await vi.waitFor(() => expect(mockSyncToFeishu).toHaveBeenCalledTimes(2))
+    expect(mockSyncToFeishu).toHaveBeenLastCalledWith(payload, expect.any(Function))
   })
 
   it('never rejects from the connection probe', async () => {

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ArchivedListing, DisplayCurrency, ListingAccount, ListingBrowserState } from './electron-api'
+import type { ArchivedListing, ListingAccount, ListingBrowserState } from './electron-api'
 import {
   discogsReleaseUrl,
   emptyBrowserState,
   filterArchivedListings,
   formatListingTime,
+  listingEffectiveTime,
   parseListingTimeInput
 } from '../../shared/listing'
 import { useCoverImage } from './hooks/useCoverImage'
@@ -49,8 +50,6 @@ export function ListingPage() {
   const [activeAccount, setActiveAccount] = useState<ListingAccount | null>(null)
   const [showAccounts, setShowAccounts] = useState(false)
   const [browser, setBrowser] = useState<ListingBrowserState>(emptyBrowserState())
-  const [currency, setCurrency] = useState<DisplayCurrency>('CNY')
-  const [rate, setRate] = useState<number | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busyListed, setBusyListed] = useState(false)
   const [focusCatalog, setFocusCatalog] = useState<string | null>(null)
@@ -85,10 +84,6 @@ export function ListingPage() {
 
   useEffect(() => {
     void window.electronAPI.getListingAccounts().then(setAccounts).catch(() => {})
-    void window.electronAPI.getUsdToDisplayRate('CNY').then(setRate).catch(() => {})
-    void window.electronAPI.getSetting('displayCurrency')
-      .then(value => setCurrency(value === 'CNY' ? 'CNY' : 'USD'))
-      .catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -98,12 +93,37 @@ export function ListingPage() {
     })
   }, [])
 
+  /**
+   * Bind the product open in the drawer to the native file chooser. Primitive
+   * deps keep this off every render while still covering item, cover and tab
+   * changes; a null selection (backToList) clears the binding.
+   */
+  const selectedCatalog = selected?.catalogNumber ?? null
+  const selectedCoverUrl = selected?.coverUrl ?? null
+  const coverTabId = selected ? browser.activeTabId : null
+  useEffect(() => {
+    if (selectedCatalog === null) {
+      void window.electronAPI.setListingCoverContext(null).catch(() => {})
+      return
+    }
+    void window.electronAPI.setListingCoverContext({
+      catalogNumber: selectedCatalog,
+      coverUrl: selectedCoverUrl,
+      tabId: coverTabId ?? undefined
+    }).catch(() => {})
+  }, [selectedCatalog, selectedCoverUrl, coverTabId])
+
+  useEffect(() => () => {
+    void window.electronAPI.setListingCoverContext(null).catch(() => {})
+  }, [])
+
   /** Keep the native WebContentsView aligned with its DOM placeholder. */
   useEffect(() => {
     const element = viewSlotRef.current
     if (!element || !browser.open) return
     const send = () => {
       const rect = element.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
       void window.electronAPI.setListingBounds({
         x: rect.left,
         y: rect.top,
@@ -233,11 +253,6 @@ export function ListingPage() {
     showNotice(t('listing.accounts.saved'), true)
   }, [showNotice, t])
 
-  const handleCurrencyChange = useCallback((next: DisplayCurrency) => {
-    setCurrency(next)
-    void window.electronAPI.setSetting('displayCurrency', next).catch(() => {})
-  }, [])
-
   return (
     <div className="listing-page">
       <div className="listing-toolbar">
@@ -325,11 +340,8 @@ export function ListingPage() {
 
               <ListingDetailDrawer
                 item={selected}
-                currency={currency}
-                rate={rate}
                 busyListed={busyListed}
                 onSetListed={listed => void applyListed(listed)}
-                onCurrencyChange={handleCurrencyChange}
                 onNotice={showNotice}
               />
             </div>
@@ -374,7 +386,7 @@ export function ListingPage() {
                 <div className="listing-row-main">
                   <strong>{item.name || item.catalogNumber}</strong>
                   <span>{item.catalogNumber}{item.artist ? ` — ${item.artist}` : ''}</span>
-                  <span className="listing-row-time">{t('listing.time.title')} {formatListingTime(item.createdAt)}</span>
+                  <span className="listing-row-time">{t('listing.time.title')} {formatListingTime(listingEffectiveTime(item))}</span>
                 </div>
                 <span className="listing-listed-slot">
                   {item.listed && <span className="listing-listed-badge">{t('listing.listed.badge')}</span>}

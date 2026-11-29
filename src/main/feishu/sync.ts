@@ -13,6 +13,7 @@ import {
   FEISHU_RESULTS_FIELD,
   type FeishuRecordFields,
   type FeishuSyncPayload,
+  type FeishuSyncPhase,
   type FeishuSyncResult,
   type FeishuSyncRow,
   type FeishuTestResult
@@ -106,11 +107,35 @@ export function rememberCreatedIds(settings: FeishuSettings, keys: string[], ids
   }
 }
 
-export function syncToFeishu(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
-  return enqueueFeishu(() => doSync(payload))
+/** Optional phase feed used by background tasks. One-shot callers pass nothing,
+ * so progress is a pure no-op for them and the legacy behaviour is unchanged. */
+export type SyncProgressCallback = (phase: FeishuSyncPhase, percent: number) => void
+
+export function syncToFeishu(
+  payload: FeishuSyncPayload,
+  onProgress?: SyncProgressCallback
+): Promise<FeishuSyncResult> {
+  return enqueueFeishu(() => doSync(payload, onProgress))
 }
 
-async function doSync(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
+/** Exported so a background task can stream phases directly if needed; all
+ * callers still ride the shared enqueueFeishu serialization queue. */
+export async function doSync(
+  payload: FeishuSyncPayload,
+  onProgress?: SyncProgressCallback
+): Promise<FeishuSyncResult> {
+  // Progress is strictly advisory: an absent or throwing callback must never
+  // change the result of the sync itself.
+  const report = (phase: FeishuSyncPhase, percent: number): void => {
+    if (!onProgress) return
+    try {
+      onProgress(phase, percent)
+    } catch {
+      // progress reporting is best-effort
+    }
+  }
+
+  report('validating', 10)
   const raw = readFeishuSettings()
   if (!raw.enabled || !isFeishuConfigured(raw) || !Array.isArray(payload?.rows) || payload.rows.length === 0) {
     return emptySyncResult('skipped')
@@ -129,12 +154,14 @@ async function doSync(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
     // Images are always uploaded as attachments, price columns are numbers and
     // 已上架 is a checkbox. Existing columns are read as-is, so a text coverUrl
     // falls back to a URL string.
+    report('fields', 25)
     const types = await ensureFields(settings, [...FEISHU_AUTO_FIELDS, FEISHU_LISTED_FIELD], {
       fieldTypes: {
         [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX,
         ...aggregateFieldTypes()
       }
     })
+    report('lookup', 45)
     const catalogNumbers = list.map(row => row.catalogNumber)
     const ids = await findRecordIds(settings, catalogNumbers)
     // Read back the previous archive so resultsJson can be merged by platform:
@@ -169,6 +196,8 @@ async function doSync(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
 
     const creates: FeishuRecordFields[] = []
     const updates: Array<{ record_id: string; fields: FeishuRecordFields }> = []
+    report('cover', 65)
+    let covered = 0
     for (const row of list) {
       const archived = parseArchivedResults(archivedTexts.get(row.catalogNumber.toUpperCase()) ?? '')
       const base = buildFeishuFields(row, archived)
@@ -190,8 +219,13 @@ async function doSync(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
       if (!archiveReadOk && recordId) delete fields[FEISHU_RESULTS_FIELD]
       if (recordId) updates.push({ record_id: recordId, fields })
       else creates.push(fields)
+      covered++
+      // With several rows, walk the cover phase from 65 up to 80 so the bar
+      // keeps moving while covers are uploaded one at a time.
+      if (list.length > 1) report('cover', 65 + Math.round((15 * covered) / list.length))
     }
 
+    report('writing', 85)
     const createdRecordIds = creates.length > 0 ? await batchCreate(settings, creates) : []
     const updated = updates.length > 0 ? await batchUpdate(settings, updates) : 0
     for (let i = 0; i < createdRecordIds.length; i++) {
@@ -204,6 +238,7 @@ async function doSync(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
     const created = createdRecordIds.length
     const failed = Math.max(0, list.length - created - updated)
     logger.debug('feishu', 'sync completed', { total: list.length, created, updated, failed })
+    report('done', 100)
     return { status: 'ok', created, updated, failed }
   } catch (err) {
     const message = errorMessage(err)

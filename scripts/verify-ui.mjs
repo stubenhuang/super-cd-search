@@ -311,7 +311,7 @@ try {
     (await window.locator('.listing-toolbar button', { hasText: '刷新' }).count()) === 1 &&
     (await window.locator('.listing-toolbar button', { hasText: '账号管理' }).count()) === 1)
   const timeInputs = window.locator('.listing-time-range input[type="datetime-local"]')
-  check('上架页提供精确到秒的落库时间范围',
+  check('上架页提供精确到秒的最后更新时间范围',
     (await timeInputs.count()) === 2 &&
     (await timeInputs.first().getAttribute('step')) === '1' &&
     (await timeInputs.last().getAttribute('step')) === '1')

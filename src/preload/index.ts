@@ -14,11 +14,12 @@ import type {
   SettingsTransferResult
 } from '../shared/types'
 import type { UpdateState } from '../shared/updater'
-import type { FeishuRecordSnapshot, FeishuSyncPayload, FeishuSyncResult, FeishuTestResult } from '../shared/feishu'
+import type { FeishuRecordSnapshot, FeishuSyncAck, FeishuSyncPayload, FeishuTestResult } from '../shared/feishu'
 import type { FeishuSettings, ListingAccount } from '../shared/types'
 import type {
   ListingArchiveResult,
   ListingBrowserState,
+  ListingCoverContext,
   ListingViewBounds,
   ListingNavigateAction,
   ListingActionResult
@@ -34,7 +35,8 @@ const validReceiveChannels = [
   'lan:search-requested',
   'lan:flow-close',
   'updater:state',
-  'listing:tabs'
+  'listing:tabs',
+  'feishu:progress'
 ] as const
 
 const validLogLevels = new Set(['debug', 'info', 'warn', 'error'])
@@ -106,8 +108,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('lan:setCatalogCount', count),
   setLanSearchState: (state: LanSearchState): Promise<void> =>
     ipcRenderer.invoke('lan:setSearchState', state),
-  syncFeishu: (payload: FeishuSyncPayload): Promise<FeishuSyncResult> =>
+  /** Queue a background 入库 task; the outcome arrives on the feishu:progress channel. */
+  syncFeishu: (payload: FeishuSyncPayload): Promise<FeishuSyncAck> =>
     ipcRenderer.invoke('feishu:sync', payload),
+  retryFeishuSync: (taskId: string): Promise<FeishuSyncAck> =>
+    ipcRenderer.invoke('feishu:retry', taskId),
   getFeishuRecord: (catalogNumber: string): Promise<FeishuRecordSnapshot> =>
     ipcRenderer.invoke('feishu:record', catalogNumber),
   testFeishu: (settings: FeishuSettings): Promise<FeishuTestResult> =>
@@ -134,6 +139,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('listing:set-accounts', accounts),
   clearListingSession: (accountId: string): Promise<boolean> =>
     ipcRenderer.invoke('listing:clear-session', accountId),
+  /** Tell the main process which product's cover should fill a captured file chooser. */
+  setListingCoverContext: (context: ListingCoverContext | null): Promise<boolean> =>
+    ipcRenderer.invoke('listing:set-cover-context', context),
   openListingBrowser: (accountId: string, url?: string): Promise<ListingBrowserState> =>
     ipcRenderer.invoke('listing:open', accountId, url),
   closeListingBrowser: (): Promise<ListingBrowserState> =>
@@ -149,9 +157,5 @@ contextBridge.exposeInMainWorld('electronAPI', {
   closeListingTab: (tabId: string): Promise<ListingBrowserState> =>
     ipcRenderer.invoke('listing:close-tab', tabId),
   navigateListing: (action: ListingNavigateAction, value?: string): Promise<ListingBrowserState> =>
-    ipcRenderer.invoke('listing:navigate', action, value),
-  copyListingImage: (url: string): Promise<ListingActionResult> =>
-    ipcRenderer.invoke('listing:copy-image', url),
-  saveListingImage: (url: string, name?: string): Promise<ListingActionResult> =>
-    ipcRenderer.invoke('listing:save-image', url, name)
+    ipcRenderer.invoke('listing:navigate', action, value)
 })

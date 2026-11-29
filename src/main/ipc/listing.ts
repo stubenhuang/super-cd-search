@@ -1,17 +1,31 @@
-import { clipboard, dialog, ipcMain, nativeImage } from 'electron'
-import { writeFile } from 'fs/promises'
-import { isAllowedListingUrl, type ListingActionResult, type ListingViewBounds } from '../../shared/listing'
-import { errorMessage } from '../../shared/utils'
+import { ipcMain } from 'electron'
+import {
+  isAllowedListingUrl,
+  type ListingActionResult,
+  type ListingCoverContext,
+  type ListingViewBounds
+} from '../../shared/listing'
 import { loadListingArchive } from '../feishu/archive-list'
 import { setListingListed } from '../feishu/listed'
-import { downloadImage } from '../image'
 import * as browser from '../listing/browser-shell'
 import { logger } from '../logger'
 
-/** Only public product images; loopback/private hosts are rejected downstream. */
-async function fetchListingImage(url: string, size = 1000) {
-  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null
-  return downloadImage(url, size, false)
+/**
+ * Cover of the product currently open in the 上架 drawer. A tab-specific entry
+ * wins; a context posted without a tabId becomes the default used by every tab
+ * (and clears stale per-tab entries so an old cover cannot leak to a new
+ * product). Kept in main memory only — nothing is ever written to disk.
+ */
+const coverContextByTab = new Map<string, ListingCoverContext>()
+let defaultCoverContext: ListingCoverContext | null = null
+
+/** Read by browser-shell and handed to the per-tab cover injector. */
+export function getListingCoverContext(tabId: string | null): ListingCoverContext | null {
+  if (typeof tabId === 'string' && tabId) {
+    const specific = coverContextByTab.get(tabId)
+    if (specific) return specific
+  }
+  return defaultCoverContext
 }
 
 export function registerListingIpc(): void {
@@ -39,6 +53,54 @@ export function registerListingIpc(): void {
     browser.openListingBrowser(String(accountId ?? ''), url))
   ipcMain.handle('listing:close', () => browser.closeListingBrowser())
   ipcMain.handle('listing:state', () => browser.getListingBrowserState())
+
+  // Bind / clear the cover used to fill a captured file chooser from memory.
+  // Always returns true: a bad renderer payload must never break the drawer.
+  ipcMain.handle('listing:set-cover-context', (
+    _event,
+    context: ListingCoverContext | null
+  ): boolean => {
+    if (context === null || context === undefined) {
+      coverContextByTab.clear()
+      defaultCoverContext = null
+      logger.debug('listing.cover', 'cover context cleared')
+      return true
+    }
+    if (typeof context !== 'object' || Array.isArray(context)) {
+      logger.warn('listing.cover', 'invalid cover context payload ignored')
+      return true
+    }
+
+    // Defensive normalization: the payload crosses the preload boundary. Keep
+    // only public http(s) image URLs so a tampered value cannot steer the
+    // network fetch (which additionally rejects private networks).
+    const rawCatalog = typeof context.catalogNumber === 'string' ? context.catalogNumber : ''
+    const rawUrl = typeof context.coverUrl === 'string' ? context.coverUrl.trim() : ''
+    const rawTabId = typeof context.tabId === 'string' ? context.tabId.trim() : ''
+    const normalized: ListingCoverContext = {
+      catalogNumber: rawCatalog.trim().slice(0, 200),
+      coverUrl: /^https?:\/\//i.test(rawUrl) ? rawUrl.slice(0, 2048) : null,
+      tabId: rawTabId.slice(0, 120) || null
+    }
+
+    if (normalized.tabId) {
+      coverContextByTab.set(normalized.tabId, normalized)
+    } else {
+      // No tabId means a product-wide context: drop stale per-tab bindings so
+      // an older product's cover can never win in another tab.
+      coverContextByTab.clear()
+    }
+    // Always refresh the fallback so a tab without its own binding still gets
+    // the most recently selected product instead of an empty context.
+    defaultCoverContext = normalized
+    // Host/catalog number are not secrets; the full signed URL never reaches logs.
+    logger.debug('listing.cover', 'cover context updated', {
+      tabId: normalized.tabId ?? null,
+      hasCover: Boolean(normalized.coverUrl)
+    })
+    return true
+  })
+
   ipcMain.handle('listing:bounds', (_event, bounds: ListingViewBounds) => {
     browser.setListingBounds(bounds)
     return true
@@ -52,38 +114,6 @@ export function registerListingIpc(): void {
   ipcMain.handle('listing:navigate', (_event, action: string, value?: string) => {
     if (!['back', 'forward', 'reload', 'go'].includes(action)) return browser.getListingBrowserState()
     return browser.navigateListing(action as 'back' | 'forward' | 'reload' | 'go', value)
-  })
-
-  ipcMain.handle('listing:copy-image', async (_event, url: string): Promise<ListingActionResult> => {
-    try {
-      const image = await fetchListingImage(url)
-      if (!image) return { ok: false, message: '图片下载失败或链接已失效' }
-      const native = nativeImage.createFromDataURL(`data:${image.mimeType};base64,${image.base64}`)
-      if (native.isEmpty()) return { ok: false, message: '图片格式无法识别' }
-      clipboard.writeImage(native)
-      return { ok: true }
-    } catch (err) {
-      logger.warn('listing.image', 'failed to copy image', { error: errorMessage(err) })
-      return { ok: false, message: errorMessage(err) }
-    }
-  })
-
-  ipcMain.handle('listing:save-image', async (_event, url: string, name?: string): Promise<ListingActionResult> => {
-    try {
-      const image = await fetchListingImage(url)
-      if (!image) return { ok: false, message: '图片下载失败或链接已失效' }
-      const result = await dialog.showSaveDialog({
-        title: '保存商品图片',
-        defaultPath: typeof name === 'string' && name.trim() ? name.trim() : 'cover.jpg',
-        filters: [{ name: 'Images', extensions: ['jpg', 'png', 'webp'] }]
-      })
-      if (result.canceled || !result.filePath) return { ok: false, message: '已取消' }
-      await writeFile(result.filePath, Buffer.from(image.base64, 'base64'))
-      return { ok: true, path: result.filePath }
-    } catch (err) {
-      logger.warn('listing.image', 'failed to save image', { error: errorMessage(err) })
-      return { ok: false, message: errorMessage(err) }
-    }
   })
 
   // Guard against a renderer trying to open an arbitrary URL through the view.

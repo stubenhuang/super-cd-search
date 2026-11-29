@@ -6,6 +6,7 @@ import {
   FEISHU_PRICE_CNY_FIELD,
   FEISHU_PRICE_USD_FIELD,
   FEISHU_STOCK_LOCATION_FIELD,
+  FEISHU_LAST_UPDATED_FIELD,
   type FeishuRecordFields,
   type FeishuRecordSnapshot,
   type FeishuRecordSnapshotFields,
@@ -156,5 +157,14 @@ export function buildFeishuFields(
     putNumberField(fields, FEISHU_PRICE_USD_FIELD, manual.priceUSD)
     putField(fields, FEISHU_STOCK_LOCATION_FIELD, manual.stockLocation)
   }
+
+  // 最后更新时间 = "商品数据最后一次更新" (ms epoch, numeric column). This
+  // builder is the only path that writes a whole 入库 row (syncToFeishu), so
+  // stamping it here — and only here — keeps the timestamp scoped to product
+  // data changes. Toggling 已上架 builds its own single-column payload
+  // (see listed.ts) and must never refresh it. Date.now() is always finite, so
+  // the existing "omit empty values / keep stored values" rule stays intact:
+  // every 入库 overwrites this cell on purpose, and nothing else is touched.
+  putNumberField(fields, FEISHU_LAST_UPDATED_FIELD, Date.now())
   return fields
 }

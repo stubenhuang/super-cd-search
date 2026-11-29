@@ -33,6 +33,8 @@ interface CacheEntry extends DownloadImageResult {
 const lruCache = new Map<string, CacheEntry>()
 const inflight = new Map<string, Promise<DownloadImageResult | null>>()
 const rawInflight = new Map<string, Promise<{ buffer: Buffer; mimeType: string } | null>>()
+/** In-flight dedupe for the zero-disk original-byte fetch (kept separate from downloadImage). */
+const imageBufferInflight = new Map<string, Promise<{ buffer: Buffer; mimeType: string } | null>>()
 const networkWaiters: Array<() => void> = []
 let activeNetworkRequests = 0
 let diskPruneRunning = false
@@ -413,5 +415,50 @@ export function downloadImage(url: string, size: number = DEFAULT_SIZE, allowPri
     inflight.delete(key)
   })
 
+  return promise
+}
+
+/**
+ * Fetch the ORIGINAL bytes of a remote image for the zero-disk cover injection
+ * path. It deliberately reuses the private `fetchBuffer` (and the shared
+ * network slot) so every safety constraint stays in force: 8MB cap, 15s
+ * timeout, redirect cap, http/https + Content-Type validation, private-network
+ * SSRF guard, alicdn TLS handling, referer spoofing and the optional SOCKS
+ * proxy.
+ *
+ * Unlike `downloadImage` it does NOT call `processImage` (nativeImage.resize +
+ * toJPEG would return a lossy thumbnail) and does NOT read or write the
+ * userData/image-cache disk cache. The caller gets the untouched bytes so it
+ * can construct a `File` in the page context without ever touching disk.
+ *
+ * Defaults to rejecting private-network URLs (public product images only).
+ * `downloadImage` behaviour is intentionally left untouched.
+ */
+export function fetchImageBuffer(
+  url: string,
+  allowPrivateNetwork = false
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  let host = ''
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return Promise.resolve(null)
+    if (!allowPrivateNetwork && isPrivateNetworkUrl(url)) return Promise.resolve(null)
+    host = parsed.hostname
+  } catch {
+    return Promise.resolve(null)
+  }
+
+  // Host only: never log a full product image URL (they can carry signed tokens).
+  logger.debug('image', 'fetchImageBuffer start', { host })
+  const key = `${allowPrivateNetwork ? 'internal' : 'restricted'}:${url}`
+  const existing = imageBufferInflight.get(key)
+  if (existing) return existing
+
+  const promise = withNetworkSlot(() => fetchBuffer(url, 0, allowPrivateNetwork))
+  imageBufferInflight.set(key, promise)
+  // `.then(onFulfilled, onRejected)` keeps the cleanup branch from ever producing
+  // an unhandled rejection, while the returned promise stays intact for callers.
+  const cleanup = () => { imageBufferInflight.delete(key) }
+  void promise.then(cleanup, cleanup)
   return promise
 }

@@ -35,7 +35,8 @@ export const SUMMARY_COLUMN_LABEL_KEYS: Record<FeishuFieldName, TranslationKey> 
   resultsJson: 'summary.results',
   priceCNY: 'summary.priceCNY',
   priceUSD: 'summary.priceUSD',
-  '库存位置': 'summary.stockLocation'
+  '库存位置': 'summary.stockLocation',
+  '最后更新时间': 'listing.time.title'
 }
 
 /** Exhaustive over all four QueryStatus values, including `challenge`. */

@@ -65,6 +65,17 @@ describe('buildFeishuFields', () => {
     expect(JSON.parse(fields.priceAll)).toEqual({ discogs: { priceMin: 10, priceMax: 20 } })
   })
 
+  it('stamps 最后更新时间 as a finite ms epoch on every 入库 row', () => {
+    const before = Date.now()
+    const fields = buildFeishuFields({ catalogNumber: 'X-1', results: [found] })
+    const after = Date.now()
+    const stamped = Number(fields['最后更新时间'])
+    expect(Number.isFinite(stamped)).toBe(true)
+    expect(stamped).toBeGreaterThanOrEqual(before)
+    expect(stamped).toBeLessThanOrEqual(after)
+    expect(FEISHU_FIELDS).toContain('最后更新时间')
+  })
+
   it('omits null / empty fields instead of clearing an existing value', () => {
     const fields = buildFeishuFields({
       catalogNumber: 'X-1',
