@@ -59,8 +59,9 @@ interface InjectorState {
   dbg: DebuggerLike
   disposed: boolean
   handling: boolean
-  /** A chooser arrived while one was being handled; settle it afterwards. */
-  deferredSettle: boolean
+  /** A chooser that arrived while another was being handled (publish pages
+   * often fire two in quick succession). Processed after the first finishes. */
+  pendingChooser: { params: ChooserParams; sessionId: string | undefined } | null
   listenersReady: boolean
   interceptEnabled: boolean
   /** `cancel` is experimental; remember once a target rejects it. */
@@ -108,7 +109,14 @@ async function cdp(
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => reject(new Error(`CDP ${method} timed out`)), CDP_TIMEOUT_MS)
     })
-    return await Promise.race([dbg.sendCommand(method, params, sessionId), timeout])
+    // Chromium rejects a falsy session id with "Empty session id is not
+    // allowed" (production logs from the 闲鱼 publish page). Electron reports
+    // the root target's sessionId as undefined or '', so forward the third
+    // argument only for a real flattened (OOPIF) session.
+    const command = sessionId
+      ? dbg.sendCommand(method, params, sessionId)
+      : dbg.sendCommand(method, params)
+    return await Promise.race([command, timeout])
   } finally {
     if (timer !== undefined) clearTimeout(timer)
   }
@@ -469,11 +477,11 @@ async function handleChooser(
 ): Promise<void> {
   if (state.disposed || !isAlive(state.wc)) return
   if (state.handling) {
-    // A second chooser while one is in flight: remember it so the finally
-    // block runs one extra disable/enable cycle. Otherwise its listener could
-    // stay held forever and the next chooser would be silently swallowed.
-    state.deferredSettle = true
-    logger.warn(TAG, 'concurrent file chooser deferred', { tabId: state.tabId })
+    // Publish pages frequently fire two choosers in quick succession (visible
+    // button + hidden input). Queue the latest one instead of dropping it —
+    // dropping used to leave the second upload control empty.
+    state.pendingChooser = { params: chooser, sessionId }
+    logger.debug(TAG, 'concurrent file chooser queued', { tabId: state.tabId })
     return
   }
   state.handling = true
@@ -530,15 +538,17 @@ async function handleChooser(
       // If everything failed, leave interception off so the native dialog can
       // appear; otherwise do the brief disable -> re-enable cycle.
       await settlePendingChooser(state, handled)
-      if (state.deferredSettle) {
-        state.deferredSettle = false
-        await settlePendingChooser(state, handled)
-      }
     } catch (err) {
       logger.warn(TAG, 'pending chooser cleanup failed', { tabId: state.tabId, error: errorMessage(err) })
     } finally {
       state.handling = false
-      state.deferredSettle = false
+      const pending = state.pendingChooser
+      state.pendingChooser = null
+      if (pending) {
+        void handleChooser(state, pending.params, pending.sessionId).catch((err: unknown) => {
+          logger.warn(TAG, 'queued chooser failed', { tabId: state.tabId, error: errorMessage(err) })
+        })
+      }
     }
   }
 }
@@ -589,7 +599,7 @@ export function attachCoverInjector(
       dbg,
       disposed: false,
       handling: false,
-      deferredSettle: false,
+      pendingChooser: null,
       listenersReady: false,
       interceptEnabled: false,
       cancelSupported: true,
@@ -602,7 +612,13 @@ export function attachCoverInjector(
       const method = typeof args[1] === 'string' ? args[1] : ''
       if (method !== 'Page.fileChooserOpened') return
       const params = (args[2] && typeof args[2] === 'object' ? args[2] : {}) as ChooserParams
-      const sessionId = typeof args[3] === 'string' ? args[3] : undefined
+      // Electron reports the root target's sessionId as `undefined` or an
+      // EMPTY STRING. Forwarding either makes Chromium reject the command with
+      // "Empty session id is not allowed" (seen on the 闲鱼 publish page).
+      const rawSessionId = args[3]
+      const sessionId = typeof rawSessionId === 'string' && rawSessionId.length > 0
+        ? rawSessionId
+        : undefined
       void handleChooser(state, params, sessionId).catch((err: unknown) => {
         logger.warn(TAG, 'unexpected chooser handler error', {
           tabId,

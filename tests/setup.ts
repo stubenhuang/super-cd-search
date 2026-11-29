@@ -31,6 +31,35 @@ vi.mock('electron', () => {
         isEmpty: () => true,
         resize: vi.fn(() => ({ toJPEG: vi.fn(() => Buffer.alloc(0)) }))
       }))
+    },
+    session: {
+      fromPartition: vi.fn(() => ({ setUserAgent: vi.fn() }))
+    },
+    // Minimal native view so the browser shell can be exercised under Node.
+    // Each instance exposes its own webContents mock for assertions.
+    WebContentsView: class MockWebContentsView {
+      private zoomValue = 1
+      webContents = {
+        loadURL: vi.fn(() => Promise.resolve()),
+        getURL: vi.fn(() => 'https://www.goofish.com/'),
+        on: vi.fn(),
+        isDestroyed: vi.fn(() => false),
+        destroy: vi.fn(),
+        setZoomFactor: vi.fn((value: number) => { this.zoomValue = value }),
+        getZoomFactor: vi.fn(() => this.zoomValue),
+        setWindowOpenHandler: vi.fn(),
+        reload: vi.fn(),
+        navigationHistory: { goBack: vi.fn(), goForward: vi.fn() },
+        debugger: {
+          attach: vi.fn(),
+          detach: vi.fn(),
+          isAttached: vi.fn(() => false),
+          sendCommand: vi.fn(() => Promise.resolve({})),
+          on: vi.fn(),
+          removeListener: vi.fn()
+        }
+      }
+      setBounds = vi.fn()
     }
   }
 })

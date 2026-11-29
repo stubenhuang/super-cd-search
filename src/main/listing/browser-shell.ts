@@ -112,6 +112,48 @@ function isUsableBounds(bounds: ListingViewBounds | null): bounds is ListingView
   return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0
 }
 
+/**
+ * Seller back-ends (淘宝 / 闲鱼 / Discogs) are laid out for a desktop viewport
+ * of about 1280 CSS px. The right-hand slot is usually much narrower, so the
+ * page used to be clipped behind a horizontal scrollbar. Scaling the whole
+ * page down makes it fit instead. Adjust this constant if a site needs more.
+ */
+export const LISTING_DESIGN_WIDTH = 1280
+const MIN_LISTING_ZOOM = 0.5
+const MAX_LISTING_ZOOM = 1
+
+/** Pure scale-to-fit helper: never zoom past 100%, never below 50%. */
+export function listingZoomFactor(slotWidth: number): number {
+  if (!Number.isFinite(slotWidth) || slotWidth <= 0) return 1
+  const raw = Math.min(MAX_LISTING_ZOOM, slotWidth / LISTING_DESIGN_WIDTH)
+  const clamped = Math.max(MIN_LISTING_ZOOM, raw)
+  return Math.round(clamped * 100) / 100
+}
+
+/** Apply the scale-to-fit zoom to one tab's WebContents. Never throws. */
+function applyResponsiveZoom(entry: TabEntry, slotWidth: number): void {
+  const factor = listingZoomFactor(slotWidth)
+  try {
+    const wc = entry.wc as unknown as {
+      setZoomFactor?: (value: number) => void
+      getZoomFactor?: () => number
+    }
+    if (typeof wc.setZoomFactor !== 'function') return
+    const current = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1
+    // Avoid churn on every resize tick, and keep a manual Ctrl +/- zoom until
+    // the slot size actually changes again.
+    if (Number.isFinite(current) && Math.abs(current - factor) < 0.005) return
+    wc.setZoomFactor(factor)
+    logger.debug('listing.view', 'responsive zoom applied', {
+      tabId: entry.tabId, slotWidth, factor
+    })
+  } catch (err) {
+    logger.warn('listing.view', 'failed to apply responsive zoom', {
+      tabId: entry.tabId, error: errorMessage(err)
+    })
+  }
+}
+
 let resizeBoundWindow: BrowserWindow | null = null
 
 function onWindowResize(): void {
@@ -149,7 +191,10 @@ function applyBounds(): void {
   const win = getMainWindow()
   const entry = attachedTabId ? tabs.get(attachedTabId) : null
   if (!win || !entry || entry.wc.isDestroyed()) return
-  const bounds = isUsableBounds(lastBounds) ? lastBounds : hiddenBounds()
+  const usable = isUsableBounds(lastBounds)
+  // Narrow inline: `lastBounds` is mutable, so a boolean alias does not keep
+  // the type guard alive for TypeScript.
+  const bounds: ListingViewBounds = isUsableBounds(lastBounds) ? lastBounds : hiddenBounds()
   try {
     entry.view.setBounds({
       x: Math.max(0, Math.round(bounds.x)),
@@ -157,6 +202,9 @@ function applyBounds(): void {
       width: Math.max(1, Math.round(bounds.width)),
       height: Math.max(1, Math.round(bounds.height))
     })
+    // Fit the whole desktop-width page into the slot; skipping the 1x1 hidden
+    // state avoids shrinking the page to the 50% floor before it is visible.
+    if (usable) applyResponsiveZoom(entry, bounds.width)
   } catch (err) {
     logger.warn('listing.view', 'failed to apply view bounds', { error: errorMessage(err) })
   }
@@ -277,6 +325,8 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
     entry.url = nextUrl
     // A navigation swaps the page target: re-send Page.enable + interception.
     refreshIntercept(wc)
+    // Chromium resets the zoom factor on navigation; re-apply scale-to-fit.
+    applyBounds()
     broadcast()
   })
   wc.on('page-title-updated', (_event, title) => {
@@ -287,6 +337,8 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
     entry.url = wc.getURL()
     stateError = null
     refreshIntercept(wc)
+    // Re-apply scale-to-fit once the real page (not about:blank) has loaded.
+    applyBounds()
     broadcast()
   })
   wc.on('did-fail-load', (_event, code, description) => {

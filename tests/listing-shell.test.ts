@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { ipcMain } from 'electron'
+import { ipcMain, type BrowserWindow } from 'electron'
 import { registeredHandler } from './helpers/ipc'
 import { deleteSetting } from '../src/main/settings'
 import {
@@ -10,7 +10,9 @@ import {
   navigateListing,
   openListingBrowser,
   setListingAccounts,
-  setListingBounds
+  setListingBounds,
+  listingZoomFactor,
+  LISTING_DESIGN_WIDTH
 } from '../src/main/listing/browser-shell'
 import { readListingTabs, writeListingTabs } from '../src/main/listing/tabs-store'
 import { getMainWindow, setMainWindow } from '../src/main/window-ref'
@@ -92,5 +94,44 @@ describe('listing IPC', () => {
   it('returns an unconfigured archive status without credentials', async () => {
     const result = await handler('listing:archive')(null) as { status: string }
     expect(result.status).toBe('unconfigured')
+  })
+})
+
+describe('listing view adaptive zoom', () => {
+  it('scales a desktop-width page to the slot, never above 100% or below 50%', () => {
+    expect(listingZoomFactor(LISTING_DESIGN_WIDTH)).toBe(1)
+    expect(listingZoomFactor(700)).toBe(0.55)
+    expect(listingZoomFactor(300)).toBe(0.5)
+    expect(listingZoomFactor(2000)).toBe(1)
+    expect(listingZoomFactor(0)).toBe(1)
+    expect(listingZoomFactor(Number.NaN)).toBe(1)
+  })
+
+  it('applies the zoom to the attached view when bounds arrive, and follows resize', () => {
+    const win = {
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+      on: vi.fn(),
+      removeListener: vi.fn(),
+      isDestroyed: vi.fn(() => false)
+    }
+    disposeListingViews()
+    setMainWindow(win as unknown as BrowserWindow)
+    setListingAccounts(ACCOUNTS)
+
+    expect(openListingBrowser('xy-shop').open).toBe(true)
+    const added = win.contentView.addChildView.mock.calls.at(-1)?.[0] as {
+      webContents: { setZoomFactor: ReturnType<typeof vi.fn> }
+    }
+    expect(added).toBeDefined()
+
+    setListingBounds({ x: 400, y: 100, width: 700, height: 600 })
+    expect(added.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.55)
+
+    // A wider slot must grow back to 100% instead of staying shrunk.
+    setListingBounds({ x: 300, y: 100, width: 1400, height: 600 })
+    expect(added.webContents.setZoomFactor).toHaveBeenLastCalledWith(1)
+
+    disposeListingViews()
+    setMainWindow(null)
   })
 })

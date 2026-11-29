@@ -158,8 +158,7 @@ describe('zero-disk cover injection', () => {
     expect(dialog.showOpenDialog).toHaveBeenCalledTimes(1)
     expect(dbg.sendCommand).toHaveBeenCalledWith(
       'DOM.setFileInputFiles',
-      { files: ['/tmp/manual.jpg'], backendNodeId: 43 },
-      undefined
+      { files: ['/tmp/manual.jpg'], backendNodeId: 43 }
     )
     detachCoverInjector(wc)
   })
@@ -176,8 +175,7 @@ describe('zero-disk cover injection', () => {
     expect(dialog.showOpenDialog).toHaveBeenCalledTimes(1)
     expect(dbg.sendCommand).toHaveBeenCalledWith(
       'DOM.setFileInputFiles',
-      expect.objectContaining({ files: ['/tmp/manual.jpg'] }),
-      undefined
+      expect.objectContaining({ files: ['/tmp/manual.jpg'] })
     )
     detachCoverInjector(wc)
   })
@@ -200,5 +198,34 @@ describe('zero-disk cover injection', () => {
     expect(dbg.removeListener).toHaveBeenCalledWith('detach', expect.any(Function))
     expect(dbg.detach).toHaveBeenCalledTimes(1)
     expect(listeners.size).toBe(0)
+  })
+
+  it('never passes an empty session id to Electron debugger.sendCommand', async () => {
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => context)
+    await flush()
+    // Electron passes '' for the root target's sessionId on real pages.
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 45 }, '')
+    await flush()
+    // Regression: forwarding '' (or undefined) as the third argument makes
+    // Chromium reject the command with "Empty session id is not allowed",
+    // which silently broke injection on the real 闲鱼 publish page even
+    // though interception itself worked fine.
+    const oversized = dbg.sendCommand.mock.calls.filter(call => call.length > 2)
+    expect(oversized).toEqual([])
+    detachCoverInjector(wc)
+  })
+
+  it('processes a chooser that arrives while another is in flight', async () => {
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => context)
+    await flush()
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 46 })
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 47 })
+    await vi.waitFor(() => {
+      const resolved = dbg.sendCommand.mock.calls.filter(([method]) => method === 'DOM.resolveNode')
+      expect(resolved.length).toBeGreaterThanOrEqual(2)
+    }, { timeout: 2000 })
+    detachCoverInjector(wc)
   })
 })
