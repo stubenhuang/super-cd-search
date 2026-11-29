@@ -1,0 +1,140 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { QueryResult } from '../src/shared/types'
+
+const { mockListRecords, mockReadSettings } = vi.hoisted(() => ({
+  mockListRecords: vi.fn(),
+  mockReadSettings: vi.fn()
+}))
+
+vi.mock('../src/main/feishu/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/main/feishu/client')>()
+  return { ...actual, listRecords: mockListRecords, readFeishuSettings: mockReadSettings }
+})
+
+import { loadListingArchive, parseArchiveRecords } from '../src/main/feishu/archive-list'
+
+const CONFIGured = {
+  enabled: true,
+  appId: 'cli_a1',
+  appSecret: 'secret',
+  appToken: 'appTOKEN',
+  tableId: 'tblXYZ',
+  mappingTableId: '',
+  syncImages: false
+}
+
+function queryResult(extra: Partial<QueryResult> = {}): QueryResult {
+  return {
+    platform: 'discogs',
+    name: 'Animals',
+    artist: 'Pink Floyd',
+    priceMin: 10,
+    priceMax: 20,
+    coverUrl: 'https://img.example/cover.jpg',
+    link: 'https://example.com/item',
+    status: 'found',
+    details: { label: 'EMI', format: 'CD', country: 'Japan', released: '1977', genre: 'Rock' },
+    ...extra
+  }
+}
+
+function record(catalog: string, fields: Record<string, unknown>) {
+  return { record_id: catalog, fields }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
+
+describe('parseArchiveRecords', () => {
+  it('restores resultsJson as the source of truth', () => {
+    const results = [queryResult(), queryResult({ platform: 'ebay' })]
+    const rows = parseArchiveRecords([
+      record('SICP-6480', {
+        '编号': 'SICP-6480',
+        name: '过时标题',
+        coverUrl: [{ file_token: 'attachment-token' }],
+        resultsJson: JSON.stringify(results)
+      })
+    ])
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.catalogNumber).toBe('SICP-6480')
+    expect(rows[0]?.name).toBe('Animals')
+    expect(rows[0]?.coverUrl).toBe('https://img.example/cover.jpg')
+    expect(rows[0]?.results).toHaveLength(2)
+    expect(rows[0]?.details.label).toBe('EMI')
+    expect(rows[0]?.status).toBe('found')
+  })
+
+  it('falls back to readable columns for legacy rows', () => {
+    const rows = parseArchiveRecords([
+      record('TOCP-1', {
+        '编号': [{ text: 'TOCP-1', type: 'text' }],
+        name: 'Legacy Album',
+        artist: 'Legacy Artist',
+        status: 'not_found',
+        label: 'Legacy Label',
+        released: '1999'
+      })
+    ])
+    expect(rows[0]).toMatchObject({
+      catalogNumber: 'TOCP-1',
+      name: 'Legacy Album',
+      artist: 'Legacy Artist',
+      status: 'not_found'
+    })
+    expect(rows[0]?.details.label).toBe('Legacy Label')
+    expect(rows[0]?.details.released).toBe('1999')
+    expect(rows[0]?.details.format).toBeNull()
+    expect(rows[0]?.results).toEqual([])
+    expect(rows[0]?.coverUrl).toBeNull()
+  })
+
+  it('skips rows without a catalog number and deduplicates', () => {
+    const rows = parseArchiveRecords([
+      record('empty', { name: 'No catalog' }),
+      record('dup', { '编号': 'SICP-1', name: 'First' }),
+      record('dup2', { '编号': 'SICP-1', name: 'Second' }),
+      record('other', { '编号': 'SICP-2', name: 'Second catalog' })
+    ])
+    expect(rows.map(row => row.catalogNumber)).toEqual(['SICP-1', 'SICP-2'])
+    expect(rows[0]?.name).toBe('First')
+  })
+
+  it('ignores malformed resultsJson without throwing', () => {
+    const rows = parseArchiveRecords([
+      record('BAD-1', { '编号': 'BAD-1', resultsJson: '{not json', name: 'Fallback' })
+    ])
+    expect(rows[0]?.name).toBe('Fallback')
+    expect(rows[0]?.results).toEqual([])
+  })
+})
+
+describe('loadListingArchive', () => {
+  it('reports an unconfigured Feishu sink', async () => {
+    mockReadSettings.mockReturnValue({ ...CONFIGured, enabled: false })
+    const result = await loadListingArchive()
+    expect(result.status).toBe('unconfigured')
+    expect(result.items).toEqual([])
+    expect(mockListRecords).not.toHaveBeenCalled()
+  })
+
+  it('lists archive rows', async () => {
+    mockReadSettings.mockReturnValue(CONFIGured)
+    mockListRecords.mockResolvedValue([
+      record('SICP-1', { '编号': 'SICP-1', resultsJson: JSON.stringify([queryResult()]) })
+    ])
+    const result = await loadListingArchive()
+    expect(result.status).toBe('ok')
+    expect(result.items[0]?.name).toBe('Animals')
+  })
+
+  it('degrades to an error status when the API fails', async () => {
+    mockReadSettings.mockReturnValue(CONFIGured)
+    mockListRecords.mockRejectedValue(new Error('offline'))
+    const result = await loadListingArchive()
+    expect(result.status).toBe('error')
+    expect(result.message).toContain('offline')
+    expect(result.items).toEqual([])
+  })
+})

@@ -17,8 +17,19 @@ import type {
   LanSearchState,
   BarcodeProvider,
   SettingsTransferResult,
-  FeishuSettings
+  FeishuSettings,
+  ListingAccount,
+  ListingPlatform
 } from '../../shared/types'
+import type {
+  ListingArchiveResult,
+  ArchivedListing,
+  ListingBrowserState,
+  ListingTabView,
+  ListingViewBounds,
+  ListingNavigateAction,
+  ListingActionResult
+} from '../../shared/listing'
 import type { UpdateState } from '../../shared/updater'
 import type { FeishuSyncPayload, FeishuSyncResult, FeishuTestResult } from '../../shared/feishu'
 
@@ -44,7 +55,16 @@ export type {
   FeishuSettings,
   FeishuSyncPayload,
   FeishuSyncResult,
-  FeishuTestResult
+  FeishuTestResult,
+  ListingAccount,
+  ListingPlatform,
+  ListingArchiveResult,
+  ArchivedListing,
+  ListingBrowserState,
+  ListingTabView,
+  ListingViewBounds,
+  ListingNavigateAction,
+  ListingActionResult
 }
 
 // Extended progress type for received messages (includes event)
@@ -99,6 +119,22 @@ export interface IElectronAPI {
   syncFeishu: (payload: FeishuSyncPayload) => Promise<FeishuSyncResult>
   /** Read-only credential/table probe against the current form values. */
   testFeishu: (settings: FeishuSettings) => Promise<FeishuTestResult>
+  /** Archived catalog numbers from the configured Feishu 汇总表. */
+  listListingArchive: () => Promise<ListingArchiveResult>
+  getListingAccounts: () => Promise<ListingAccount[]>
+  setListingAccounts: (accounts: ListingAccount[]) => Promise<ListingAccount[]>
+  clearListingSession: (accountId: string) => Promise<boolean>
+  /** Open the right-hand drawer and load that account's publish page. */
+  openListingBrowser: (accountId: string, url?: string) => Promise<ListingBrowserState>
+  closeListingBrowser: () => Promise<ListingBrowserState>
+  getListingBrowserState: () => Promise<ListingBrowserState>
+  setListingBounds: (bounds: ListingViewBounds) => Promise<boolean>
+  newListingTab: (accountId: string, url?: string) => Promise<ListingBrowserState>
+  activateListingTab: (tabId: string) => Promise<ListingBrowserState>
+  closeListingTab: (tabId: string) => Promise<ListingBrowserState>
+  navigateListing: (action: ListingNavigateAction, value?: string) => Promise<ListingBrowserState>
+  copyListingImage: (url: string) => Promise<ListingActionResult>
+  saveListingImage: (url: string, name?: string) => Promise<ListingActionResult>
 }
 
 declare global {

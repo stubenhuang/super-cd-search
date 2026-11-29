@@ -7,6 +7,7 @@ import { LanPanel } from './LanPanel'
 import { DetailModal } from './DetailModal'
 import { PlatformDetailPanel } from './PlatformDetailPanel'
 import { ResultsHead, SummaryRow } from './ResultsTable'
+import { ListingPage } from './ListingPage'
 import { FlowDialog, type AutoFlowState } from './FlowDialog'
 import { aggregateDetails, missingDetailKeys } from '../../shared/details'
 import { isLlmConfigured } from '../../shared/llm'
@@ -184,6 +185,14 @@ function App() {
   const [progressStatus, setProgressStatus] = useState<Map<string, string>>(new Map())
   const [completedCatalogs, setCompletedCatalogs] = useState<Set<string>>(new Set())
   const [showSettings, setShowSettings] = useState(false)
+  /** Top-level page: the existing search view or the new listing view. */
+  const [activeTab, setActiveTab] = useState<'search' | 'listing'>('search')
+  const handleTabChange = useCallback((tab: 'search' | 'listing') => {
+    setActiveTab(tab)
+    // A native WebContentsView always paints above the renderer, so detach it
+    // before the search page becomes visible again.
+    if (tab === 'search') void window.electronAPI.closeListingBrowser().catch(() => {})
+  }, [])
   /** Section the settings panel jumps to when it opens (deep links). */
   const [settingsSection, setSettingsSection] = useState<SectionKey>('api')
   const [showLanPanel, setShowLanPanel] = useState(false)
@@ -649,7 +658,27 @@ function App() {
           </button>
         </div>
       </header>
+      <nav className="app-tabs" aria-label="主导航">
+        <button
+          type="button"
+          className={activeTab === 'search' ? 'active' : ''}
+          onClick={() => handleTabChange('search')}
+        >
+          {t('tab.search')}
+        </button>
+        <button
+          type="button"
+          className={activeTab === 'listing' ? 'active' : ''}
+          onClick={() => handleTabChange('listing')}
+        >
+          {t('tab.listing')}
+        </button>
+      </nav>
       <main className="app-main">
+        {activeTab === 'listing' ? (
+          <ListingPage />
+        ) : (
+          <>
         <aside className="left-panel">
           <div className="panel-header">
             <h2>{t('panel.input')}</h2>
@@ -811,6 +840,8 @@ function App() {
             )}
           </div>
         </section>
+          </>
+        )}
       </main>
       <UpdateBanner state={updateState} onInstall={() => void installUpdate()} />
       <LanPanel isOpen={showLanPanel} onClose={() => setShowLanPanel(false)} />

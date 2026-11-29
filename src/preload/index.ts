@@ -15,7 +15,14 @@ import type {
 } from '../shared/types'
 import type { UpdateState } from '../shared/updater'
 import type { FeishuSyncPayload, FeishuSyncResult, FeishuTestResult } from '../shared/feishu'
-import type { FeishuSettings } from '../shared/types'
+import type { FeishuSettings, ListingAccount } from '../shared/types'
+import type {
+  ListingArchiveResult,
+  ListingBrowserState,
+  ListingViewBounds,
+  ListingNavigateAction,
+  ListingActionResult
+} from '../shared/listing'
 
 const validSendChannels = ['toMain', 'renderer:log'] as const
 const validReceiveChannels = [
@@ -26,7 +33,8 @@ const validReceiveChannels = [
   'lan:input-changed',
   'lan:search-requested',
   'lan:flow-close',
-  'updater:state'
+  'updater:state',
+  'listing:tabs'
 ] as const
 
 const validLogLevels = new Set(['debug', 'info', 'warn', 'error'])
@@ -109,5 +117,33 @@ contextBridge.exposeInMainWorld('electronAPI', {
   downloadUpdate: (): Promise<UpdateState> =>
     ipcRenderer.invoke('updater:download'),
   installUpdate: (): Promise<boolean> =>
-    ipcRenderer.invoke('updater:install')
+    ipcRenderer.invoke('updater:install'),
+  listListingArchive: (): Promise<ListingArchiveResult> =>
+    ipcRenderer.invoke('listing:archive'),
+  getListingAccounts: (): Promise<ListingAccount[]> =>
+    ipcRenderer.invoke('listing:accounts'),
+  setListingAccounts: (accounts: ListingAccount[]): Promise<ListingAccount[]> =>
+    ipcRenderer.invoke('listing:set-accounts', accounts),
+  clearListingSession: (accountId: string): Promise<boolean> =>
+    ipcRenderer.invoke('listing:clear-session', accountId),
+  openListingBrowser: (accountId: string, url?: string): Promise<ListingBrowserState> =>
+    ipcRenderer.invoke('listing:open', accountId, url),
+  closeListingBrowser: (): Promise<ListingBrowserState> =>
+    ipcRenderer.invoke('listing:close'),
+  getListingBrowserState: (): Promise<ListingBrowserState> =>
+    ipcRenderer.invoke('listing:state'),
+  setListingBounds: (bounds: ListingViewBounds): Promise<boolean> =>
+    ipcRenderer.invoke('listing:bounds', bounds),
+  newListingTab: (accountId: string, url?: string): Promise<ListingBrowserState> =>
+    ipcRenderer.invoke('listing:new-tab', accountId, url),
+  activateListingTab: (tabId: string): Promise<ListingBrowserState> =>
+    ipcRenderer.invoke('listing:activate-tab', tabId),
+  closeListingTab: (tabId: string): Promise<ListingBrowserState> =>
+    ipcRenderer.invoke('listing:close-tab', tabId),
+  navigateListing: (action: ListingNavigateAction, value?: string): Promise<ListingBrowserState> =>
+    ipcRenderer.invoke('listing:navigate', action, value),
+  copyListingImage: (url: string): Promise<ListingActionResult> =>
+    ipcRenderer.invoke('listing:copy-image', url),
+  saveListingImage: (url: string, name?: string): Promise<ListingActionResult> =>
+    ipcRenderer.invoke('listing:save-image', url, name)
 })

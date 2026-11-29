@@ -1,0 +1,169 @@
+import { describe, it, expect } from 'vitest'
+import type { ArchivedListing, ListingTabSnapshot } from '../src/shared/listing'
+import {
+  accountPartition,
+  emptyBrowserState,
+  isAllowedListingUrl,
+  listingMatchesQuery,
+  mergeAccountTabs,
+  normalizeListingAccounts,
+  normalizeTabState,
+  sanitizeAccountId
+} from '../src/shared/listing'
+import {
+  buildListingDetailText,
+  buildListingImageUrls,
+  buildListingPriceLines,
+  buildListingPriceText,
+  buildListingTitleText,
+  formatListingPrice
+} from '../src/shared/listing-copy'
+import type { QueryResult } from '../src/shared/types'
+
+function result(platform: QueryResult['platform'], extra: Partial<QueryResult> = {}): QueryResult {
+  return {
+    platform,
+    name: 'Animals',
+    artist: 'Pink Floyd',
+    priceMin: 10,
+    priceMax: 20,
+    coverUrl: 'https://img.example/cover.jpg',
+    link: 'https://example.com/item',
+    status: 'found',
+    ...extra
+  }
+}
+
+function item(extra: Partial<ArchivedListing> = {}): ArchivedListing {
+  return {
+    catalogNumber: 'SICP-6480',
+    name: 'Animals',
+    artist: 'Pink Floyd',
+    coverUrl: 'https://img.example/cover.jpg',
+    status: 'found',
+    details: {
+      label: 'EMI', format: 'CD', country: 'Japan', released: '1977', genre: 'Rock'
+    },
+    results: [result('discogs'), result('ebay', { priceMin: 30, priceMax: 40 })],
+    ...extra
+  }
+}
+
+describe('listing shared helpers', () => {
+  it('creates filesystem-safe partition ids', () => {
+    expect(sanitizeAccountId(' 淘宝 主店 A ')).toBe('a')
+    expect(sanitizeAccountId('Taobao-Main_01')).toBe('taobao-main_01')
+    expect(sanitizeAccountId('!!')).toBe('')
+    expect(accountPartition('taobao-a')).toBe('persist:listing-taobao-a')
+  })
+
+  it('allows only marketplace-owned hosts', () => {
+    expect(isAllowedListingUrl('https://seller.taobao.com/')).toBe(true)
+    expect(isAllowedListingUrl('https://login.taobao.com/member/login.jhtml')).toBe(true)
+    expect(isAllowedListingUrl('https://www.goofish.com/publish')).toBe(true)
+    expect(isAllowedListingUrl('https://g.earch.alicdn.com/a.jpg')).toBe(true)
+    expect(isAllowedListingUrl('about:blank')).toBe(true)
+    expect(isAllowedListingUrl('https://evil.com/')).toBe(false)
+    expect(isAllowedListingUrl('javascript:alert(1)')).toBe(false)
+    expect(isAllowedListingUrl('not a url')).toBe(false)
+    expect(isAllowedListingUrl('https://nottaobao.com/')).toBe(false)
+  })
+
+  it('normalizes accounts defensively', () => {
+    expect(normalizeListingAccounts(undefined)).toEqual([])
+    expect(normalizeListingAccounts('nope')).toEqual([])
+    const accounts = normalizeListingAccounts([
+      { id: 'TB Main', platform: 'taobao', label: '主店', publishUrl: 'https://seller.taobao.com/' },
+      { id: 'tb-main', platform: 'xianyu', label: '重复 id', publishUrl: 'https://www.goofish.com/' },
+      { id: 'shop-2', platform: 'xianyu', label: '闲鱼号', publishUrl: 'javascript:alert(1)' },
+      { id: 'shop-3', platform: 'unknown', label: '非法平台', publishUrl: '' },
+      null
+    ])
+    expect(accounts).toHaveLength(2)
+    expect(accounts[0]).toEqual({
+      id: 'tb-main', platform: 'taobao', label: '主店', publishUrl: 'https://seller.taobao.com/'
+    })
+    expect(accounts[1]?.publishUrl).toBe('https://www.goofish.com/')
+  })
+
+  it('normalizes persisted tabs and fixes stale active ids', () => {
+    expect(normalizeTabState(null)).toEqual({ version: 1, accounts: {} })
+    const raw = {
+      version: 1,
+      accounts: {
+        'tb-a': {
+          tabs: [
+            { id: 't1', accountId: 'tb-a', url: 'https://seller.taobao.com/', title: '卖家中心' },
+            { id: 't2', accountId: 'tb-a', url: 'https://evil.com/', title: 'bad' },
+            { id: 't2', accountId: 'tb-a', url: 'https://www.goofish.com/', title: 'dup' }
+          ],
+          activeTabId: 'missing'
+        }
+      }
+    }
+    const state = normalizeTabState(raw)
+    const account = state.accounts['tb-a']
+    expect(account?.tabs).toHaveLength(2)
+    expect(account?.activeTabId).toBe('t1')
+    expect(account?.tabs[0]?.title).toBe('卖家中心')
+  })
+
+  it('merges tab snapshots without mutating the input', () => {
+    const base = normalizeTabState(null)
+    const snapshots: ListingTabSnapshot[] = [
+      { id: 'a', accountId: 'tb-a', url: 'https://seller.taobao.com/', title: 'A' }
+    ]
+    const merged = mergeAccountTabs(base, 'tb-a', snapshots, 'a')
+    expect(merged.accounts['tb-a']?.activeTabId).toBe('a')
+    expect(base.accounts['tb-a']).toBeUndefined()
+    expect(mergeAccountTabs(base, '', snapshots, null).accounts['']).toBeUndefined()
+  })
+
+  it('builds an empty browser state and filters listings', () => {
+    expect(emptyBrowserState().open).toBe(false)
+    expect(listingMatchesQuery(item(), 'animals')).toBe(true)
+    expect(listingMatchesQuery(item(), 'SICP')).toBe(true)
+    expect(listingMatchesQuery(item(), '  ')).toBe(true)
+    expect(listingMatchesQuery(item(), 'nothing')).toBe(false)
+  })
+})
+
+describe('listing copy helpers', () => {
+  it('formats prices with both currencies', () => {
+    expect(formatListingPrice(10, 10, 'USD', null)).toBe('$10.00')
+    expect(formatListingPrice(10, 20, 'USD', null)).toBe('$10.00 - $20.00')
+    expect(formatListingPrice(null, 12, 'USD', null)).toBe('$12.00')
+    expect(formatListingPrice(null, null, 'USD', null)).toBe('—')
+    expect(formatListingPrice(10, 10, 'CNY', 7)).toBe('¥70.00')
+    expect(formatListingPrice(10, 10, 'CNY', null)).toBe('$10.00')
+    expect(formatListingPrice(Number.NaN, Infinity, 'USD', null)).toBe('—')
+  })
+
+  it('builds only usable price lines', () => {
+    const lines = buildListingPriceLines([
+      result('discogs'),
+      result('ebay', { priceMin: null, priceMax: null }),
+      result('tower', { status: 'not_found' })
+    ], 'CNY', 7)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({ platform: 'discogs', label: 'Discogs', text: '¥70.00 - ¥140.00' })
+  })
+
+  it('builds title, image list, detail and price copy', () => {
+    const target = item()
+    expect(buildListingTitleText(target)).toBe('SICP-6480 Animals Pink Floyd')
+    expect(buildListingImageUrls(target)).toEqual(['https://img.example/cover.jpg'])
+    expect(buildListingImageUrls(item({ coverUrl: null, results: [] }))).toEqual([])
+
+    const detail = buildListingDetailText({ item: target, currency: 'CNY', rate: 7 })
+    expect(detail).toContain('目录号: SICP-6480')
+    expect(detail).toContain('厂牌: EMI')
+    expect(detail).toContain('参考价格（CNY）')
+    expect(detail).toContain('¥70.00 - ¥140.00')
+
+    const price = buildListingPriceText({ item: target, currency: 'USD', rate: null })
+    expect(price).toContain('Discogs: $10.00 - $20.00')
+    expect(price).toContain('eBay: $30.00 - $40.00')
+    expect(buildListingPriceText({ item: item({ results: [] }), currency: 'USD', rate: null })).toBe('暂无价格')
+  })
+})

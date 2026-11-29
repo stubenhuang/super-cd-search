@@ -8,6 +8,8 @@
  * look at:
  *
  *   artifacts/ui/shot-1-search.png   desktop search tab
+ *   artifacts/ui/shot-2-listing.png   上架页（飞书未配置空态）
+ *   artifacts/ui/shot-2b-listing-accounts.png  账号管理弹窗
  *   artifacts/ui/shot-3-mobile.png   LAN phone search page (rendered in a
  *                                    throwaway hidden Electron window)
  *   artifacts/ui/shot-3b-lan-panel.png  LAN panel (header button; must not
@@ -294,6 +296,35 @@ try {
       ),
     JSON.stringify(headerButtons)
   )
+
+  // 4. The 上架 page is a peer of 搜索: archive list, account manager, and a
+  //    graceful empty state when the throwaway profile has no Feishu config.
+  const listingTab = window.locator('.app-tabs button', { hasText: '上架' })
+  check('顶部导航出现「上架」标签', (await listingTab.count()) === 1)
+  await listingTab.click()
+  await window.waitForSelector('.listing-page', { timeout: 10000 })
+  check('上架页渲染（搜索框 / 刷新 / 账号管理）',
+    (await window.locator('.listing-search').count()) === 1 &&
+    (await window.locator('.listing-toolbar button', { hasText: '刷新' }).count()) === 1 &&
+    (await window.locator('.listing-toolbar button', { hasText: '账号管理' }).count()) === 1)
+  await window.waitForSelector('.listing-state-box', { timeout: 15000 })
+  const listingState = await window.locator('.listing-state-box').innerText()
+  check('上架页展示飞书未配置的可解释空态', listingState.includes('飞书'), listingState.slice(0, 80))
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-2-listing.png') })
+  checkScreenshot('上架页', join(ARTIFACTS, 'shot-2-listing.png'))
+
+  await window.locator('.listing-toolbar button', { hasText: '账号管理' }).click()
+  await window.waitForSelector('.listing-modal', { timeout: 5000 })
+  check('账号管理弹窗提供平台 / 备注名 / 发布页地址',
+    (await window.locator('.listing-account-form select').count()) === 1 &&
+    (await window.locator('.listing-account-form input').count()) === 2)
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-2b-listing-accounts.png') })
+  checkScreenshot('账号管理弹窗', join(ARTIFACTS, 'shot-2b-listing-accounts.png'))
+  await window.locator('.listing-modal-footer button', { hasText: '关闭' }).click()
+  check('关闭账号管理弹窗', (await window.locator('.listing-modal').count()) === 0)
+
+  await window.locator('.app-tabs button', { hasText: '搜索' }).click()
+  check('切回搜索页后输入区仍可见', await window.locator('.left-panel .catalog-input').isVisible())
 
   // 5. The LAN phone page. Electron is itself a Chromium, so the page is
   //    rendered in a throwaway hidden window instead of requiring a separate

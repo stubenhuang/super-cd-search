@@ -253,6 +253,32 @@ html[data-platform='win32'] .app-header {
   color: var(--text-primary);
 }
 
+/* === Top-level tabs (搜索 / 上架) === */
+.app-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border-light);
+  background: var(--bg-secondary);
+}
+
+.app-tabs button {
+  padding: 9px 20px 8px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.app-tabs button:hover { color: var(--text-primary); }
+.app-tabs button.active { color: var(--accent-primary); border-bottom-color: var(--accent-primary); }
+
 /* === Main Layout === */
 .app-main {
   display: flex;

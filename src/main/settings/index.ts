@@ -8,6 +8,7 @@ import type { Settings, LLMSettings, ApifySettings, FeishuSettings, Platform, Di
 import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
+import { normalizeListingAccounts } from '../../shared/listing'
 import { logger } from '../logger'
 
 export type { Settings, LLMSettings }
@@ -30,6 +31,8 @@ const schema = {
   barcodeProviders: { type: 'array' as const, default: DEFAULT_BARCODE_PROVIDERS },
   lastExportDirectory: { type: 'string' as const, default: '' },
   autoUpdateEnabled: { type: 'boolean' as const, default: true },
+  /** Seller accounts for the 上架 page; no credentials are stored here. */
+  listingAccounts: { type: 'array' as const, default: [] },
   llm: {
     type: 'object' as const,
     properties: {
@@ -275,7 +278,8 @@ export function getSettings(): Settings {
     lanPort: store.get('lanPort') as number || undefined,
     barcodeProviders: store.get('barcodeProviders') as BarcodeProvider[] || DEFAULT_BARCODE_PROVIDERS,
     lastExportDirectory: store.get('lastExportDirectory') as string || undefined,
-    autoUpdateEnabled: store.get('autoUpdateEnabled') !== false
+    autoUpdateEnabled: store.get('autoUpdateEnabled') !== false,
+    listingAccounts: normalizeListingAccounts(store.get('listingAccounts'))
   }
 }
 
@@ -302,7 +306,7 @@ export const PUBLIC_SETTING_KEYS = new Set<keyof Settings>([
   'proxyEnabled', 'proxyHost', 'proxyPort', 'llm', 'apify', 'feishu',
   'searchPlatforms', 'autoSmartGenerate', 'displayCurrency',
   'lanEnabled', 'lanHost', 'lanPort',
-  'barcodeProviders', 'lastExportDirectory', 'autoUpdateEnabled'
+  'barcodeProviders', 'lastExportDirectory', 'autoUpdateEnabled', 'listingAccounts'
 ])
 
 export function deleteSetting<K extends keyof Settings>(key: K): void {

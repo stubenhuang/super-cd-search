@@ -7,6 +7,10 @@ import { registerCurrencyIpc } from './ipc/currency'
 import { registerEnrichmentIpc } from './ipc/enrich'
 import { registerLoggingIpc } from './ipc/log'
 import { registerFeishuIpc } from './ipc/feishu'
+import { registerListingIpc } from './ipc/listing'
+import { initListingTabsStore } from './listing/tabs-store'
+import { disposeListingViews } from './listing/browser-shell'
+import { setMainWindow } from './window-ref'
 import { registerUpdaterIpc } from './ipc/updater'
 import { initUpdater, disposeUpdater } from './updater'
 import { initLogger, getLogLevel, logger, type LogLevel } from './logger'
@@ -72,6 +76,9 @@ function createWindow() {
     return { action: 'deny' }
   })
 
+  // The listing browser shell needs the main window to attach its native views.
+  setMainWindow(mainWindow)
+
   if (VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(VITE_DEV_SERVER_URL)
     mainWindow.webContents.openDevTools()
@@ -97,8 +104,10 @@ app.whenReady().then(async () => {
   logger.info('main', 'application ready', { logLevel: getLogLevel() })
 
   initCachePersistence(app.getPath('userData'))
+  initListingTabsStore(app.getPath('userData'))
   prewarmExchangeRates()
   registerSettingsIpc()
+  registerListingIpc()
   registerOrchestratorIpc()
   registerEnrichmentIpc()
   registerLoggingIpc()
@@ -155,6 +164,8 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => {
   logger.debug('main', 'all windows closed, tearing down browser/session resources')
+  disposeListingViews()
+  setMainWindow(null)
   browserPool.closeAll()
   destroyProxyAgents()
   if (process.platform !== 'darwin') {

@@ -2,6 +2,23 @@ export type QueryStatus = 'found' | 'not_found' | 'error' | 'challenge'
 
 export type DisplayCurrency = 'USD' | 'CNY'
 
+/** Platforms supported by the 上架 (listing) page. */
+export type ListingPlatform = 'taobao' | 'xianyu'
+
+/**
+ * One seller account. Credentials are never stored: the login session lives in
+ * a dedicated `persist:listing-<id>` Electron partition instead.
+ */
+export interface ListingAccount {
+  /** Stable id, also used as the session partition name. */
+  id: string
+  platform: ListingPlatform
+  /** Human-readable alias shown in the account picker. */
+  label: string
+  /** Publish page URL, editable because marketplace entry points change. */
+  publishUrl: string
+}
+
 export type Platform =
   | 'discogs'
   | 'ebay'
@@ -246,6 +263,8 @@ export interface Settings {
    * background. Defaults to true when unset.
    */
   autoUpdateEnabled?: boolean
+  /** Seller accounts used by the 上架 page; login state is kept in session partitions. */
+  listingAccounts?: ListingAccount[]
 }
 
 /**
