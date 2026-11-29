@@ -1,16 +1,14 @@
 import React, { useEffect } from 'react'
 import type { DetailEnrichProgressStatus, Platform } from './electron-api'
-import { platformLabel, summarizePlatformNames } from '../../shared/platforms'
+import { platformLabel } from '../../shared/platforms'
 import { useI18n } from './i18n'
 import type { TranslationKey } from './i18n'
 
 /**
- * Post-search auto flow: prompts that guide the user through deep dig and
- * smart generation once a search run has finished.
+ * Post-search auto flow: progress and result dialogs for the optional LLM
+ * detail generation that can follow a search run.
  */
 export type AutoFlowState =
-  | { kind: 'deep-dig-prompt'; catalogs: string[]; platforms: Platform[] }
-  | { kind: 'smart-prompt'; catalogs: string[] }
   | {
       kind: 'smart-running'
       current: number
@@ -26,10 +24,6 @@ export type AutoFlowState =
 
 interface FlowDialogProps {
   flow: AutoFlowState
-  onDeepDigConfirm: () => void
-  onDeepDigSkip: () => void
-  onSmartConfirm: () => void
-  onSmartSkip: () => void
   onSmartCancel: () => void
   onClose: () => void
 }
@@ -49,23 +43,17 @@ function smartPhaseText(
 
 export function FlowDialog({
   flow,
-  onDeepDigConfirm,
-  onDeepDigSkip,
-  onSmartConfirm,
-  onSmartSkip,
   onSmartCancel,
   onClose
 }: FlowDialogProps) {
   const { t } = useI18n()
   const busy = flow?.kind === 'smart-running'
 
-  // Dismissing (overlay click / Escape) follows the same path as the
-  // secondary button of the current step; it never interrupts a running job.
+  // Dismissing (overlay click / Escape) closes a finished dialog; it never
+  // interrupts a running job.
   const dismiss = () => {
     if (!flow || busy) return
-    if (flow.kind === 'deep-dig-prompt') onDeepDigSkip()
-    else if (flow.kind === 'smart-prompt') onSmartSkip()
-    else onClose()
+    onClose()
   }
 
   useEffect(() => {
@@ -84,43 +72,7 @@ export function FlowDialog({
   let body: React.ReactNode
   let actions: React.ReactNode = null
 
-  if (flow.kind === 'deep-dig-prompt') {
-    const labels: Partial<Record<Platform, string>> = {}
-    for (const platform of flow.platforms) labels[platform] = platformLabel(platform)
-    const { shown, rest } = summarizePlatformNames(flow.platforms, labels)
-    const platformNames = rest > 0 ? `${shown} ${t('autoFlow.platformsMore', { count: rest })}` : shown
-    title = t('autoFlow.deepDigTitle')
-    body = (
-      <p className="flow-modal-text">
-        {t('autoFlow.deepDigBody', { count: flow.catalogs.length, platforms: platformNames })}
-      </p>
-    )
-    actions = (
-      <>
-        <button type="button" className="flow-modal-secondary-btn" onClick={onDeepDigSkip}>
-          {t('autoFlow.skip')}
-        </button>
-        <button type="button" className="flow-modal-primary-btn" onClick={onDeepDigConfirm}>
-          {t('autoFlow.deepDigRun')}
-        </button>
-      </>
-    )
-  } else if (flow.kind === 'smart-prompt') {
-    title = t('autoFlow.smartTitle')
-    body = (
-      <p className="flow-modal-text">{t('autoFlow.smartBody', { count: flow.catalogs.length })}</p>
-    )
-    actions = (
-      <>
-        <button type="button" className="flow-modal-secondary-btn" onClick={onSmartSkip}>
-          {t('autoFlow.skip')}
-        </button>
-        <button type="button" className="flow-modal-primary-btn" onClick={onSmartConfirm}>
-          {t('autoFlow.smartRun')}
-        </button>
-      </>
-    )
-  } else if (flow.kind === 'smart-running') {
+  if (flow.kind === 'smart-running') {
     title = t('autoFlow.smartTitle')
     body = (
       <>

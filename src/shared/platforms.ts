@@ -45,19 +45,11 @@ export function platformLabel(platform: Platform): string {
   return PLATFORM_LABELS[platform] ?? platform
 }
 
-/** Default platform set for the standard search mode. */
-export const DEFAULT_STANDARD_PLATFORMS: Platform[] = ['discogs', 'ebay']
-
-/** Default platform set for deep search mode (all free text platforms). */
-export const DEFAULT_DEEP_PLATFORMS: Platform[] = [
-  'discogs',
-  'ebay',
-  'kojima',
-  'hmv',
-  'yahoo',
-  'cdjapan',
-  'tower'
-]
+/**
+ * Platforms selected by default in the search-page source picker. Paid Apify
+ * sources (Taobao / Xianyu) stay opt-in.
+ */
+export const DEFAULT_SEARCH_PLATFORMS: Platform[] = ['discogs', 'ebay']
 
 /** All barcode -> catalog-number providers in their default priority order. */
 export const BARCODE_PROVIDERS: BarcodeProvider[] = [
@@ -76,32 +68,3 @@ export const BARCODE_PROVIDER_LABELS: Record<BarcodeProvider, string> = {
   yahoo: 'Yahoo Shopping'
 }
 
-/**
- * Platforms offered for the deep-dig pass after a standard search. Deep dig
- * widens coverage to the deep-mode platform set instead of re-querying the
- * (already exhausted) standard set. Falls back to the deep defaults when the
- * setting is missing, and is deduplicated and ordered by the canonical
- * PLATFORMS list so the progress column matches result/export ordering.
- */
-export function resolveDeepDigPlatforms(
-  settings?: { deepPlatforms?: Platform[] } | null
-): Platform[] {
-  const configured = settings?.deepPlatforms ?? DEFAULT_DEEP_PLATFORMS
-  const selected = new Set<Platform>(configured)
-  return PLATFORMS.filter(p => selected.has(p))
-}
-
-/**
- * Collapse a platform list into a readable, shortened label for dialogs. When
- * the list is longer than `max`, only the first `max` names are shown and the
- * remainder is returned as a count so long lists don't stretch the modal.
- */
-export function summarizePlatformNames(
-  platforms: readonly Platform[],
-  labels: Readonly<Partial<Record<Platform, string>>>,
-  max = 4
-): { shown: string; rest: number } {
-  const shownPlatforms = platforms.slice(0, max)
-  const shown = shownPlatforms.map(p => labels[p] ?? p).join(' / ')
-  return { shown, rest: platforms.length - shownPlatforms.length }
-}

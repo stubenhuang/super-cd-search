@@ -15,7 +15,6 @@ import {
   getLanSearchState,
   handleLanFlowAction,
   handleLanSearchInput,
-  handleLanSearchMode,
   handleLanSearchRun,
   setLanSearchAvailability,
   setLanSearchCatalogCount,
@@ -133,58 +132,25 @@ describe('handleLanSearchRun', () => {
   })
 })
 
-describe('handleLanSearchMode', () => {
-  it('rejects invalid modes', async () => {
-    await applyLanServer()
-    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow() as never])
-    setLanSearchAvailability(true)
-
-    expect(handleLanSearchMode('bogus')).toMatchObject({ status: 'error' })
-  })
-
-  it('rejects mode switches while the desktop is busy', async () => {
-    await applyLanServer()
-    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow() as never])
-
-    expect(handleLanSearchMode('deep')).toMatchObject({
-      status: 'unavailable',
-      message: expect.stringContaining('搜索')
-    })
-  })
-
-  it('forwards the mode to every desktop window', async () => {
-    await applyLanServer()
-    const send = vi.fn()
-    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow(send) as never])
-    setLanSearchAvailability(true)
-
-    expect(handleLanSearchMode('deep')).toEqual({ status: 'ok' })
-    expect(send).toHaveBeenCalledWith('lan:mode-changed', 'deep')
-  })
-})
-
 describe('handleLanFlowAction', () => {
-  it('rejects flow actions while the desktop is busy', async () => {
+  it('rejects while the desktop is busy', async () => {
     await applyLanServer()
     vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow() as never])
 
-    expect(handleLanFlowAction('confirm')).toMatchObject({
+    expect(handleLanFlowAction()).toMatchObject({
       status: 'unavailable',
       message: expect.stringContaining('搜索')
     })
   })
 
-  it('forwards confirm / skip / close to the matching channels', async () => {
+  it('broadcasts the close channel to every desktop window', async () => {
     await applyLanServer()
     const send = vi.fn()
     vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow(send) as never])
     setLanSearchAvailability(true)
 
-    expect(handleLanFlowAction('confirm')).toEqual({ status: 'ok' })
-    expect(handleLanFlowAction('skip')).toEqual({ status: 'ok' })
-    expect(handleLanFlowAction('close')).toEqual({ status: 'ok' })
-    expect(send).toHaveBeenNthCalledWith(1, 'lan:flow-confirm')
-    expect(send).toHaveBeenNthCalledWith(2, 'lan:flow-skip')
-    expect(send).toHaveBeenNthCalledWith(3, 'lan:flow-close')
+    expect(handleLanFlowAction()).toEqual({ status: 'ok' })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith('lan:flow-close')
   })
 })

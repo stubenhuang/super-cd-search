@@ -151,7 +151,9 @@ describe('createLanRequestHandler', () => {
     expect(page.body).toContain('远程搜索')
     expect(page.body).toContain('search-input')
     expect(page.body).toContain('panel-search')
-    expect(page.body).toContain('mode-standard')
+    // Standard/deep mode switching was removed from the phone page.
+    expect(page.body).not.toContain('mode-standard')
+    expect(page.body).not.toContain('mode-deep')
     expect(page.body).toContain('flow-dialog')
     expect(page.body).toContain('file-input')
     // Manual barcode entry was removed; only camera scanning remains.
@@ -167,7 +169,7 @@ describe('createLanRequestHandler', () => {
     expect(app.body).toContain('decodeBarcodeFile')
     expect(app.body).toContain('/api/search/input')
     expect(app.body).toContain('/api/search/state')
-    expect(app.body).toContain('/api/search/mode')
+    expect(app.body).not.toContain('/api/search/mode')
     expect(app.body).toContain('/api/search/flow/')
     expect(app.body).not.toContain('barcode-input')
   })
@@ -278,7 +280,6 @@ function mockSearchState(overrides: Partial<LanSearchState> = {}): LanSearchStat
     phase: 'idle',
     input: '',
     busy: false,
-    searchMode: 'standard',
     catalogs: [],
     platforms: [],
     total: 0,
@@ -305,9 +306,6 @@ describe('createLanRequestHandler search routes', () => {
     expect(callHandler(handler, '192.168.1.5', '/api/search/state').statusCode).toBe(401)
     expect(callHandler(handler, '192.168.1.5', '/api/search/input').statusCode).toBe(401)
     expect(callHandler(handler, '192.168.1.5', '/api/search/run').statusCode).toBe(401)
-    expect(callHandler(handler, '192.168.1.5', '/api/search/mode').statusCode).toBe(401)
-    expect(callHandler(handler, '192.168.1.5', '/api/search/flow/confirm').statusCode).toBe(401)
-    expect(callHandler(handler, '192.168.1.5', '/api/search/flow/skip').statusCode).toBe(401)
     expect(callHandler(handler, '192.168.1.5', '/api/search/flow/close').statusCode).toBe(401)
   })
 
@@ -316,8 +314,7 @@ describe('createLanRequestHandler search routes', () => {
     expect(callHandler(handler, '192.168.1.5', '/api/search/state?token=token').statusCode).toBe(404)
     expect((await callPostHandler(handler, JSON.stringify({ text: 'x' }), undefined, undefined, '/api/search/input')).statusCode).toBe(404)
     expect((await callPostHandler(handler, null, undefined, undefined, '/api/search/run')).statusCode).toBe(404)
-    expect((await callPostHandler(handler, JSON.stringify({ mode: 'deep' }), undefined, undefined, '/api/search/mode')).statusCode).toBe(404)
-    expect((await callPostHandler(handler, null, undefined, undefined, '/api/search/flow/confirm')).statusCode).toBe(404)
+    expect((await callPostHandler(handler, null, undefined, undefined, '/api/search/flow/close')).statusCode).toBe(404)
   })
 
   it('serves the stored search state snapshot', async () => {
@@ -409,52 +406,34 @@ describe('createLanRequestHandler search routes', () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  it('validates search-mode bodies and forwards the mode', async () => {
-    const calls: string[] = []
-    const handler = createLanRequestHandler(
-      '192.168.1.5',
-      'token',
-      undefined,
-      undefined,
-      mockSearchHandlers({
-        setMode: async (mode: string) => {
-          calls.push(mode)
-          return { status: 'ok' }
-        }
-      })
-    )
+  it('no longer exposes the removed mode and confirm/skip endpoints', async () => {
+    const handler = createLanRequestHandler('192.168.1.5', 'token', undefined, undefined, mockSearchHandlers())
 
-    const ok = await callPostHandler(handler, JSON.stringify({ mode: 'deep' }), undefined, undefined, '/api/search/mode')
-    expect(ok.statusCode).toBe(200)
-    expect(JSON.parse(ok.body).status).toBe('ok')
-    expect(calls).toEqual(['deep'])
-
-    expect((await callPostHandler(handler, JSON.stringify({}), undefined, undefined, '/api/search/mode')).statusCode).toBe(400)
-    expect((await callPostHandler(handler, JSON.stringify({ mode: 'bogus' }), undefined, undefined, '/api/search/mode')).statusCode).toBe(400)
-    expect((await callPostHandler(handler, JSON.stringify({ mode: 1 }), undefined, undefined, '/api/search/mode')).statusCode).toBe(400)
+    for (const path of [
+      '/api/search/mode',
+      '/api/search/flow/confirm',
+      '/api/search/flow/skip'
+    ]) {
+      const res = await callPostHandler(handler, null, undefined, undefined, path)
+      expect(res.statusCode).toBe(404)
+    }
   })
 
-  it('drives post-search flow actions', async () => {
-    const actions: string[] = []
+  it('closes the post-search flow dialog', async () => {
+    const flow = vi.fn(async () => ({ status: 'ok' as const }))
     const handler = createLanRequestHandler(
       '192.168.1.5',
       'token',
       undefined,
       undefined,
-      mockSearchHandlers({
-        flow: async (action: 'confirm' | 'skip' | 'close') => {
-          actions.push(action)
-          return { status: 'ok' }
-        }
-      })
+      mockSearchHandlers({ flow })
     )
 
-    for (const action of ['confirm', 'skip', 'close']) {
-      const res = await callPostHandler(handler, null, undefined, undefined, '/api/search/flow/' + action)
-      expect(res.statusCode).toBe(200)
-      expect(JSON.parse(res.body).status).toBe('ok')
-    }
-    expect(actions).toEqual(['confirm', 'skip', 'close'])
+    const res = await callPostHandler(handler, null, undefined, undefined, '/api/search/flow/close')
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).status).toBe('ok')
+    expect(flow).toHaveBeenCalledTimes(1)
+    expect(flow).toHaveBeenCalledWith()
   })
 
   it('maps unavailable search-control rejections to 409', async () => {
@@ -464,16 +443,11 @@ describe('createLanRequestHandler search routes', () => {
       undefined,
       undefined,
       mockSearchHandlers({
-        setMode: async () => ({ status: 'unavailable', message: 'busy' }),
         flow: async () => ({ status: 'unavailable', message: 'busy' })
       })
     )
 
-    const mode = await callPostHandler(handler, JSON.stringify({ mode: 'deep' }), undefined, undefined, '/api/search/mode')
-    expect(mode.statusCode).toBe(409)
-    expect(JSON.parse(mode.body)).toEqual({ status: 'unavailable', message: 'busy' })
-
-    const flow = await callPostHandler(handler, null, undefined, undefined, '/api/search/flow/confirm')
+    const flow = await callPostHandler(handler, null, undefined, undefined, '/api/search/flow/close')
     expect(flow.statusCode).toBe(409)
     expect(JSON.parse(flow.body)).toEqual({ status: 'unavailable', message: 'busy' })
   })

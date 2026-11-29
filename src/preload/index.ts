@@ -25,9 +25,6 @@ const validReceiveChannels = [
   'lan:catalog-added',
   'lan:input-changed',
   'lan:search-requested',
-  'lan:mode-changed',
-  'lan:flow-confirm',
-  'lan:flow-skip',
   'lan:flow-close',
   'updater:state'
 ] as const

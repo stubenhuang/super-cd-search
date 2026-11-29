@@ -1,7 +1,6 @@
 import { EN_ACCEPT_LANGUAGE } from '../browser/headers'
 import { detailsOrUndefined } from '../../shared/details'
 import { errorMessage, normalizeCoverUrl, normalizeUrl } from '../../shared/utils'
-import { getSetting } from '../settings'
 import { browserPool } from '../browser'
 import { gotoWithAbort, throwIfAborted } from '../browser/abort'
 import type { QueryResult, CDDetails } from './types'
@@ -208,9 +207,8 @@ async function queryHmvWeb(catalogNumber: string, signal?: AbortSignal): Promise
       }
     }
 
-    // Navigate to product page for price (if not found) and details. In fast
-    // mode we skip this second navigation to keep traffic and latency low.
-    if (link && !getSetting('fastMode')) {
+    // Navigate to product page for price (if not found) and details.
+    if (link) {
       logger.debug('queries.hmv', 'fetch product detail page', { catalogNumber, link })
       const productData = await getHmvProductDetails(page, link, signal)
       if (priceMin === null && productData.price !== null) {
@@ -240,7 +238,7 @@ export function queryHmv(catalogNumber: string, signal?: AbortSignal): Promise<Q
   return runPlatformQuery(catalogNumber, signal, {
     platform: 'hmv',
     tag: 'queries.hmv',
-    cacheContext: getSetting('fastMode') ? 'fast' : 'full',
+    cacheContext: 'full',
     run: (runSignal) => queryHmvWeb(catalogNumber, runSignal)
   })
 }

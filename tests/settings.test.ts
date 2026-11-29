@@ -8,7 +8,7 @@ import {
   setLanToken,
   PUBLIC_SETTING_KEYS
 } from '../src/main/settings'
-import { DEFAULT_STANDARD_PLATFORMS, DEFAULT_DEEP_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../src/shared/platforms'
+import { DEFAULT_SEARCH_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../src/shared/platforms'
 import { DEFAULT_APIFY_SETTINGS } from '../src/shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../src/shared/feishu'
 
@@ -31,9 +31,8 @@ describe('settings', () => {
       llm: undefined,
       apify: DEFAULT_APIFY_SETTINGS,
       feishu: DEFAULT_FEISHU_SETTINGS,
-      standardPlatforms: DEFAULT_STANDARD_PLATFORMS,
-      deepPlatforms: DEFAULT_DEEP_PLATFORMS,
-      fastMode: undefined,
+      searchPlatforms: DEFAULT_SEARCH_PLATFORMS,
+      autoSmartGenerate: false,
       displayCurrency: 'USD',
       lanEnabled: undefined,
       lanHost: undefined,
@@ -45,14 +44,14 @@ describe('settings', () => {
     expect(getSetting('discogsToken')).toBeUndefined()
   })
 
-  it('round-trips search platform lists', () => {
-    setSetting('standardPlatforms', ['discogs', 'tower'])
-    setSetting('deepPlatforms', ['discogs', 'ebay', 'hmv'])
+  it('round-trips the selected search platforms and auto-generate switch', () => {
+    setSetting('searchPlatforms', ['discogs', 'tower'])
+    setSetting('autoSmartGenerate', true)
 
-    expect(getSetting('standardPlatforms')).toEqual(['discogs', 'tower'])
-    expect(getSetting('deepPlatforms')).toEqual(['discogs', 'ebay', 'hmv'])
-    expect(getSettings().standardPlatforms).toEqual(['discogs', 'tower'])
-    expect(getSettings().deepPlatforms).toEqual(['discogs', 'ebay', 'hmv'])
+    expect(getSetting('searchPlatforms')).toEqual(['discogs', 'tower'])
+    expect(getSetting('autoSmartGenerate')).toBe(true)
+    expect(getSettings().searchPlatforms).toEqual(['discogs', 'tower'])
+    expect(getSettings().autoSmartGenerate).toBe(true)
   })
 
   it('round-trips scalar settings', () => {

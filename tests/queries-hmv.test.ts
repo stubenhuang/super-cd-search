@@ -252,21 +252,23 @@ describe('queryHmv', () => {
     expect(second.details).toMatchObject({ format: 'CD', country: 'Japan' })
   })
 
-  it('skips the product page navigation in fast mode', async () => {
+  it('always navigates to the product page (legacy fast mode key is ignored)', async () => {
+    // A leftover `fastMode` value from an older install must not skip details.
     mockGetSetting.mockImplementation((key: string) => {
       if (key === 'fastMode') return true
       return undefined
     })
     const { page, browser } = createHmvPage()
+    page.evaluate = createDomEvaluate([
+      '<table class="productSpec"><tr><th>Format</th><td>CD</td></tr></table>'
+    ])
     mockBrowserPool.acquire.mockResolvedValue({ browser, page })
 
     const result = await runWithFakeTimers(() => queryHmv('ABC-123'))
 
     expect(result.status).toBe('found')
-    expect(result.priceMin).toBe(14.74)
-    expect(result.details).toBeUndefined()
-    // Only the search page is loaded; no product page navigation happens.
-    expect(page.goto).toHaveBeenCalledTimes(1)
-    expect(page.goto).toHaveBeenCalledWith(expect.stringContaining('/search/'), expect.anything())
+    expect(result.details).toMatchObject({ format: 'CD' })
+    // Search page + product page: the detail navigation is unconditional.
+    expect(page.goto).toHaveBeenCalledTimes(2)
   })
 })

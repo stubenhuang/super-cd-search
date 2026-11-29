@@ -35,7 +35,6 @@ export function mockSearchState(overrides: Partial<LanSearchState> = {}): LanSea
     phase: 'idle',
     input: '',
     busy: false,
-    searchMode: 'standard',
     catalogs: [],
     platforms: [],
     total: 0,

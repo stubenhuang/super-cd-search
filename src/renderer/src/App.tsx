@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useEffect, useId, useMemo, useRef } from 'react'
-import type { BatchQueryProgressEvent, QueryResult, Platform, Settings, DisplayCurrency, CDDetails, BatchQueryResult, LanCatalogAddedEvent, LanSearchState, LanSearchPhase, DetailEnrichProgress } from './electron-api'
+import type { BatchQueryProgressEvent, QueryResult, Platform, DisplayCurrency, CDDetails, BatchQueryResult, LanCatalogAddedEvent, LanSearchState, LanSearchPhase, DetailEnrichProgress } from './electron-api'
+import { SearchSourceSelect } from './SearchSourceSelect'
 import { SettingsPanel } from './Settings'
 import type { SectionKey } from './Settings'
 import { LanPanel } from './LanPanel'
@@ -10,15 +11,13 @@ import { FlowDialog, type AutoFlowState } from './FlowDialog'
 import { aggregateDetails, missingDetailKeys } from '../../shared/details'
 import { isLlmConfigured } from '../../shared/llm'
 import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
-import { platformLabel, DEFAULT_STANDARD_PLATFORMS, DEFAULT_DEEP_PLATFORMS, resolveDeepDigPlatforms } from '../../shared/platforms'
-import { makeProgressKey, buildProgressByCatalog, clearProgressEntries, countCompletedCatalogs } from '../../shared/progress'
+import { platformLabel, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
+import { makeProgressKey, buildProgressByCatalog } from '../../shared/progress'
 import { QueryEvents } from '../../shared/events'
 import { useUpdateState } from './hooks/useUpdateState'
 import { UpdateBanner } from './UpdateBanner'
 import { useI18n } from './i18n'
 import './App.css'
-
-type SearchMode = 'standard' | 'deep'
 
 /** Renderer-side cap on how many catalog numbers one search accepts. */
 const MAX_SEARCH_INPUT_CATALOGS = 10
@@ -192,15 +191,11 @@ function App() {
   const smartCancelRef = useRef(false)
   const smartCurrentCatalogRef = useRef<string | null>(null)
   const [isCancelling, setIsCancelling] = useState(false)
-  const [searchMode, setSearchMode] = useState<SearchMode>('standard')
-  const [isDeepSearching, setIsDeepSearching] = useState(false)
-  const [deepSearchTargets, setDeepSearchTargets] = useState<string[]>([])
-  const [deepSearchPlatforms, setDeepSearchPlatforms] = useState<Platform[]>([])
+  const [searchPlatforms, setSearchPlatforms] = useState<Platform[]>(DEFAULT_SEARCH_PLATFORMS)
+  const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
   const [showDetailModal, setShowDetailModal] = useState(false)
   const [selectedCatalog, setSelectedCatalog] = useState<string | null>(null)
   const prevIsLoadingRef = useRef(false)
-  const prevIsDeepSearchingRef = useRef(false)
-  const deepSearchSucceededRef = useRef(false)
   const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>('USD')
   const [usdToCnyRate, setUsdToCnyRate] = useState<number | null>(null)
   const [autoFlow, setAutoFlow] = useState<AutoFlowState>(null)
@@ -208,411 +203,41 @@ function App() {
   // a newer build is being pulled in or is ready to install).
   const { state: updateState, install: installUpdate } = useUpdateState()
 
-  // Platforms queried by the currently running search. Resolved from the
-  // latest settings each time a search starts (see handleSearch).
-  const [activePlatforms, setActivePlatforms] = useState<Platform[]>(DEFAULT_STANDARD_PLATFORMS)
+  // Platforms queried by the currently running/last search. Snapshotted at
+  // search start so the progress panel stays stable during a run.
+  const [activePlatforms, setActivePlatforms] = useState<Platform[]>(DEFAULT_SEARCH_PLATFORMS)
+
+  // Restore the persisted source selection and auto-generate preference once.
+  useEffect(() => {
+    let cancelled = false
+    void window.electronAPI.getSettings().then(settings => {
+      if (cancelled) return
+      setSearchPlatforms(settings.searchPlatforms ?? DEFAULT_SEARCH_PLATFORMS)
+      setAutoSmartGenerate(settings.autoSmartGenerate ?? false)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+
+  const handleSearchPlatformsChange = useCallback((platforms: Platform[]) => {
+    setSearchPlatforms(platforms)
+    void window.electronAPI.setSetting('searchPlatforms', platforms).catch(() => {})
+  }, [])
 
   const parseCatalogNumbers = useCallback((input: string): string[] => {
     const lines = input.split(/[\n,]+/).map(s => s.trim()).filter(s => s.length > 0)
     return lines.map(normalizeCatalogNumber)
   }, [])
 
-  // After the search pipeline settles, offer LLM smart generation for any
-  // catalog whose detail fields are still incomplete. Stays silent when the
-  // LLM is not configured — there is nothing to ask for in that case.
-  // Returns whether the smart-generate dialog was opened.
-  const maybePromptSmartGenerate = useCallback(async (
+  /**
+   * Run LLM detail generation over the given targets. Progress / result
+   * dialogs stay visible on both desktop and phone; there is no confirmation
+   * step any more — the LLM settings switch is the opt-in.
+   */
+  const runSmartGeneration = useCallback(async (
     targets: string[],
     workingResults: Map<string, QueryResult[]>,
     workingEnriched: Map<string, CDDetails>
-  ): Promise<boolean> => {
-    const incompleteCatalogs = targets.filter(catalogNumber =>
-      !hasCompleteDetails(workingResults.get(catalogNumber) || [], workingEnriched.get(catalogNumber))
-    )
-    if (incompleteCatalogs.length === 0) return false
-    try {
-      const llm = await window.electronAPI.getSetting('llm')
-      if (!isLlmConfigured(llm)) return false
-    } catch {
-      return false
-    }
-    setAutoFlow({ kind: 'smart-prompt', catalogs: incompleteCatalogs })
-    return true
-  }, [])
-
-  const handleInputChange = useCallback((nextInput: string) => {
-    const nextCount = parseCatalogNumbers(nextInput).length
-    if (nextCount > MAX_SEARCH_INPUT_CATALOGS) {
-      setError(t('error.maxCatalog'))
-      return
-    }
-    setInput(nextInput)
-    if (error === t('error.maxCatalog')) setError(null)
-  }, [error, parseCatalogNumbers, t])
-
-  const handleSearch = useCallback(async () => {
-    const catalogNumbers = parseCatalogNumbers(input)
-
-    if (catalogNumbers.length === 0) {
-      setError(t('error.noCatalog'))
-      return
-    }
-
-    if (catalogNumbers.length > MAX_SEARCH_INPUT_CATALOGS) {
-      setError(t('error.maxCatalog'))
-      return
-    }
-
-    // Resolve the platform list for this search mode from the latest settings,
-    // so changes made in the settings panel apply on the next search.
-    let settings: Settings | undefined
-    try {
-      settings = await window.electronAPI.getSettings()
-    } catch {
-      settings = undefined
-    }
-    const modePlatforms = searchMode === 'standard'
-      ? (settings?.standardPlatforms ?? DEFAULT_STANDARD_PLATFORMS)
-      : (settings?.deepPlatforms ?? DEFAULT_DEEP_PLATFORMS)
-    const platforms = modePlatforms
-
-    if (platforms.length === 0) {
-      setError(t('error.noPlatforms'))
-      return
-    }
-
-    setError(null)
-    void window.electronAPI.setLanSearchAvailability(false).catch(() => {})
-    setAutoFlow(null)
-    setIsLoading(true)
-    setProgressStatus(new Map())
-    setCompletedCatalogs(new Set())
-    setResults(new Map())
-    setEnrichedDetails(new Map())
-    setCatalogOrder(catalogNumbers)
-    setIsCancelling(false)
-    cancelledRef.current = false
-    setActivePlatforms(platforms)
-    window.electronAPI.log('debug', 'app.search', 'search started', { catalogNumbers, platforms, mode: searchMode })
-
-    try {
-      const batchResults = await window.electronAPI.executeBatchQuery(catalogNumbers, platforms)
-      window.electronAPI.log('debug', 'app.search', 'search finished', { resultCount: batchResults.length })
-      const completedResults = applyBatchResults(new Map(), batchResults)
-      setResults(prev => applyBatchResults(prev, batchResults))
-      syncResultsToFeishu(completedResults, new Map())
-      // Standard-search runs that left numbers unfound are offered a deep dig
-      // pass (deep mode already queries every platform). Otherwise go straight
-      // to the completeness check for smart generation.
-      if (!cancelledRef.current) {
-        const digPlatforms = searchMode === 'standard' ? resolveDeepDigPlatforms(settings) : []
-        const emptyTargets = digPlatforms.length > 0
-          ? catalogNumbers.filter(cn => {
-              const rs = completedResults.get(cn)
-              return !rs || rs.length === 0 || !rs.some(r => r.status === 'found')
-            })
-          : []
-        if (emptyTargets.length > 0) {
-          setAutoFlow({ kind: 'deep-dig-prompt', catalogs: emptyTargets, platforms: digPlatforms })
-        } else {
-          await maybePromptSmartGenerate(catalogNumbers, completedResults, new Map())
-        }
-      }
-    } catch (err) {
-      if (!cancelledRef.current) {
-        window.electronAPI.log('warn', 'app.search', 'search failed', { error: errorMessage(err) })
-        setError(err instanceof Error ? err.message : t('error.queryFailed'))
-      }
-    } finally {
-      setIsLoading(false)
-      setIsCancelling(false)
-    }
-  }, [input, maybePromptSmartGenerate, parseCatalogNumbers, searchMode, syncResultsToFeishu, t])
-
-  const handleCancel = useCallback(async () => {
-    window.electronAPI.log('debug', 'app.search', 'cancel requested')
-    cancelledRef.current = true
-    setIsCancelling(true)
-    await window.electronAPI.cancelBatchQuery()
-  }, [])
-
-  useEffect(() => {
-    return () => {
-      if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
-    }
-  }, [])
-
-  // Report whether the desktop search controls are idle to the LAN server.
-  // Phone barcode submissions are rejected while any search or smart
-  // generation work is in progress (checked again in the main process right
-  // before writing).
-  useEffect(() => {
-    const available = !isLoading && !isCancelling && !isDeepSearching && autoFlow?.kind !== 'smart-running'
-    void window.electronAPI.setLanSearchAvailability(available).catch(() => {})
-    return () => {
-      void window.electronAPI.setLanSearchAvailability(false).catch(() => {})
-    }
-  }, [isLoading, isCancelling, isDeepSearching, autoFlow])
-
-  // Numbers added from the phone are appended to the search box (deduplicated).
-  useEffect(() => {
-    const handleCatalogAdded = (...args: unknown[]) => {
-      const data = args[0] as LanCatalogAddedEvent
-      const catalogNumber = normalizeCatalogNumber(data?.catalogNumber || '')
-      if (!catalogNumber) return
-
-      setInput(prev => {
-        const existing = parseCatalogNumbers(prev)
-        if (existing.includes(catalogNumber)) return prev
-        if (existing.length >= MAX_SEARCH_INPUT_CATALOGS) return prev
-        const base = prev.trimEnd()
-        return base ? `${base}\n${catalogNumber}` : catalogNumber
-      })
-      setMobileNotice({ kind: 'success', text: t('mobile.addedToast', { catalogNumber }) })
-      if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
-      mobileNoticeTimerRef.current = setTimeout(() => setMobileNotice(null), 4000)
-    }
-
-    return window.electronAPI.receive('lan:catalog-added', handleCatalogAdded)
-  }, [parseCatalogNumbers, t])
-
-  // Phone edits to the search box replace the desktop input. The desktop keeps
-  // owning validation (10-catalog limit, error text); the outcome is reflected
-  // back to the phone through the search state snapshot.
-  useEffect(() => {
-    return window.electronAPI.receive('lan:input-changed', (...args: unknown[]) => {
-      const text = typeof args[0] === 'string' ? args[0] : ''
-      handleInputChange(text)
-    })
-  }, [handleInputChange])
-
-  // Phone-triggered remote search runs the exact same pipeline as the desktop
-  // search button (state machine and progress included).
-  useEffect(() => {
-    return window.electronAPI.receive('lan:search-requested', () => {
-      void handleSearch()
-    })
-  }, [handleSearch])
-
-  // Phone-driven search mode switch (标准 / 深度), mirroring the desktop
-  // selector. The snapshot echoes the mode back to the phone.
-  useEffect(() => {
-    return window.electronAPI.receive('lan:mode-changed', (...args: unknown[]) => {
-      const mode = typeof args[0] === 'string' ? args[0] : 'standard'
-      setSearchMode(mode === 'deep' ? 'deep' : 'standard')
-    })
-  }, [])
-
-  useEffect(() => {
-    const handleProgress = (...args: unknown[]) => {
-      const data = args[0] as BatchQueryProgressEvent
-
-      if (data.event === QueryEvents.RESULT && data.results) {
-        const incomingResults = data.results
-        setResults(prev => {
-          const newMap = new Map(prev)
-          const existing = newMap.get(data.catalogNumber) || []
-          newMap.set(data.catalogNumber, mergePlatformResults(existing, incomingResults))
-          return newMap
-        })
-      }
-
-      if (data.event === QueryEvents.COMPLETE) {
-        setCompletedCatalogs(prev => {
-          const next = new Set(prev)
-          next.add(data.catalogNumber)
-          return next
-        })
-      } else if (data.event !== QueryEvents.START && data.platform !== 'all') {
-        setProgressStatus(prev => {
-          const next = new Map(prev)
-          next.set(makeProgressKey(data.catalogNumber, data.platform), data.status)
-          return next
-        })
-      }
-
-      if (data.event === QueryEvents.BATCH_CANCELLED) {
-        setIsCancelling(false)
-        setIsLoading(false)
-      }
-    }
-
-    return window.electronAPI.receive('query:progress', handleProgress)
-  }, [])
-
-  // Play completion sound when search finishes
-  useEffect(() => {
-    if (prevIsLoadingRef.current && !isLoading && !cancelledRef.current && results.size > 0) {
-      playCompletionSound()
-    }
-    prevIsLoadingRef.current = isLoading
-  }, [isLoading, results.size])
-
-  // Deep-search runs use `isDeepSearching` rather than `isLoading`, so it needs
-  // its own completion edge detector.
-  useEffect(() => {
-    if (
-      prevIsDeepSearchingRef.current &&
-      !isDeepSearching &&
-      !cancelledRef.current &&
-      deepSearchSucceededRef.current
-    ) {
-      playCompletionSound()
-    }
-    prevIsDeepSearchingRef.current = isDeepSearching
-  }, [isDeepSearching])
-
-  const hasProgress = completedCatalogs.size > 0 || progressStatus.size > 0
-  const catalogNumbers = useMemo(() => parseCatalogNumbers(input), [input, parseCatalogNumbers])
-
-  // Keep the LAN barcode service aware of how many numbers are already in the
-  // input so phone scans are rejected when the 10-number limit is reached.
-  useEffect(() => {
-    void window.electronAPI.setLanSearchCatalogCount(catalogNumbers.length).catch(() => {})
-  }, [catalogNumbers.length])
-
-  // During a deep-search pass, the progress panel switches to show the deep
-  // targets and their deep platform set instead of the main search context.
-  const isDeepProgress = isDeepSearching && deepSearchTargets.length > 0
-  const progressPlatforms = isDeepProgress ? deepSearchPlatforms : activePlatforms
-  const progressCatalogs = isDeepProgress ? deepSearchTargets : catalogNumbers
-  const totalCount = isDeepProgress
-    ? deepSearchTargets.length
-    : (catalogOrder.length || catalogNumbers.length || 0)
-
-  const progressByCatalog = useMemo(() => {
-    return buildProgressByCatalog(progressStatus, progressPlatforms)
-  }, [progressStatus, progressPlatforms])
-
-  const completedCount = useMemo(() => {
-    if (isDeepProgress) {
-      return countCompletedCatalogs(progressByCatalog, deepSearchTargets, progressPlatforms)
-    }
-    return completedCatalogs.size
-  }, [isDeepProgress, deepSearchTargets, progressByCatalog, progressPlatforms, completedCatalogs])
-
-  const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
-
-  // Snapshot of the desktop search state machine, pushed to the LAN server so
-  // the phone can mirror the search box and follow a remotely triggered run.
-  const lanSearchState = useMemo<LanSearchState>(() => {
-    let phase: LanSearchPhase = 'idle'
-    if (autoFlow?.kind === 'deep-dig-prompt') phase = 'deep-dig-prompt'
-    else if (isDeepSearching) phase = 'deep-search'
-    else if (autoFlow?.kind === 'smart-prompt') phase = 'smart-prompt'
-    else if (autoFlow?.kind === 'smart-running') phase = 'smart-running'
-    else if (autoFlow?.kind === 'smart-cancelled') phase = 'smart-cancelled'
-    else if (autoFlow?.kind === 'smart-done') phase = 'smart-done'
-    else if (isLoading || isCancelling) phase = 'searching'
-    else if (results.size > 0) phase = 'done'
-
-    const progress = progressCatalogs.map(catalogNumber => ({
-      catalogNumber,
-      platforms: progressPlatforms.map(platform => ({
-        platform,
-        status: progressByCatalog.get(catalogNumber)?.get(platform) ?? 'pending'
-      }))
-    }))
-
-    return {
-      phase,
-      input,
-      busy: isLoading || isCancelling || isDeepSearching,
-      searchMode,
-      catalogs: progressCatalogs,
-      platforms: progressPlatforms,
-      total: totalCount,
-      completed: completedCount,
-      percent: progressPercent,
-      progress,
-      error,
-      stageIndex: autoFlow?.kind === 'smart-running' ? autoFlow.current : undefined,
-      stageTotal: autoFlow?.kind === 'smart-running' ? autoFlow.total : undefined,
-      stageCatalog: autoFlow?.kind === 'smart-running' ? autoFlow.catalogNumber : undefined,
-      flowCount: autoFlow && (autoFlow.kind === 'deep-dig-prompt' || autoFlow.kind === 'smart-prompt')
-        ? autoFlow.catalogs.length
-        : undefined,
-      flowPlatforms: autoFlow?.kind === 'deep-dig-prompt' ? autoFlow.platforms : undefined,
-      flowFailed: autoFlow?.kind === 'smart-done' ? autoFlow.failed : undefined
-    }
-  }, [
-    autoFlow, isDeepSearching, isLoading, isCancelling, input, searchMode, results.size,
-    progressCatalogs, progressPlatforms, progressByCatalog, totalCount,
-    completedCount, progressPercent, error
-  ])
-
-  // Mirror the snapshot to the main process. Debounced so bursts of progress
-  // events coalesce into one push.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void window.electronAPI.setLanSearchState(lanSearchState).catch(() => {})
-    }, 150)
-    return () => clearTimeout(timer)
-  }, [lanSearchState])
-
-  // Deep dig pass over catalogs that produced no "found" result. Merges the
-  // extra platform results into the given working copies (state updates race
-  // with query:progress events otherwise) and returns the merged map, or null
-  // when the dig never ran / failed.
-  const runDeepDig = useCallback(async (
-    targets: string[],
-    platforms: Platform[],
-    workingResults: Map<string, QueryResult[]>
-  ): Promise<Map<string, QueryResult[]> | null> => {
-    if (targets.length === 0 || platforms.length === 0 || isDeepSearching) return null
-
-    setError(null)
-    void window.electronAPI.setLanSearchAvailability(false).catch(() => {})
-    cancelledRef.current = false
-    deepSearchSucceededRef.current = false
-    // Clear leftover terminal statuses for the dig targets so the bar starts
-    // at 0% instead of flashing 100% from the standard-search pass. The rest
-    // of the map and completedCatalogs are left intact for the full view that
-    // returns once the dig finishes.
-    setProgressStatus(prev => clearProgressEntries(prev, targets, platforms))
-    setDeepSearchTargets(targets)
-    setDeepSearchPlatforms(platforms)
-    setIsDeepSearching(true)
-    window.electronAPI.log('debug', 'app.deepSearch', 'deep search started', { targets, platforms })
-    try {
-      const batchResults = await window.electronAPI.executeBatchQuery(targets, platforms)
-      window.electronAPI.log('debug', 'app.deepSearch', 'deep search finished', { resultCount: batchResults.length })
-      const merged = applyBatchResults(workingResults, batchResults)
-      setResults(merged)
-      deepSearchSucceededRef.current = true
-      return merged
-    } catch (err) {
-      window.electronAPI.log('warn', 'app.deepSearch', 'deep search failed', { error: errorMessage(err) })
-      setError(err instanceof Error ? err.message : t('error.queryFailed'))
-      return null
-    } finally {
-      setIsDeepSearching(false)
-      setDeepSearchTargets([])
-      setDeepSearchPlatforms([])
-    }
-  }, [isDeepSearching, t])
-
-  const handleDeepDigConfirm = useCallback(async () => {
-    if (autoFlow?.kind !== 'deep-dig-prompt') return
-    const { catalogs, platforms } = autoFlow
-    setAutoFlow(null)
-    const merged = await runDeepDig(catalogs, platforms, results)
-    if (cancelledRef.current) return
-    syncResultsToFeishu(merged ?? results, enrichedDetails)
-    await maybePromptSmartGenerate(catalogOrder, merged ?? results, enrichedDetails)
-  }, [autoFlow, catalogOrder, enrichedDetails, maybePromptSmartGenerate, results, runDeepDig, syncResultsToFeishu])
-
-  const handleDeepDigSkip = useCallback(async () => {
-    if (autoFlow?.kind !== 'deep-dig-prompt') return
-    setAutoFlow(null)
-    await maybePromptSmartGenerate(catalogOrder, results, enrichedDetails)
-  }, [autoFlow, catalogOrder, enrichedDetails, maybePromptSmartGenerate, results])
-
-  const handleSmartConfirm = useCallback(async () => {
-    if (autoFlow?.kind !== 'smart-prompt') return
-    const targets = autoFlow.catalogs
-    const workingResults = new Map(results)
-    const workingEnriched = new Map(enrichedDetails)
+  ): Promise<void> => {
     const completedCatalogs: string[] = []
     let failed = 0
     let cancelled = false
@@ -661,9 +286,278 @@ function App() {
       setAutoFlow({ kind: 'smart-cancelled', completed: completedCatalogs.length, total: targets.length })
       return
     }
-
     setAutoFlow({ kind: 'smart-done', failed })
-  }, [autoFlow, enrichedDetails, results, syncResultsToFeishu])
+  }, [syncResultsToFeishu])
+
+  /**
+   * After a search settles, automatically enrich catalogs with incomplete
+   * detail fields when the LLM settings switch is on. Stays silent when the
+   * switch is off or the LLM is not configured.
+   */
+  const maybeRunSmartGenerate = useCallback(async (
+    targets: string[],
+    workingResults: Map<string, QueryResult[]>,
+    workingEnriched: Map<string, CDDetails>
+  ): Promise<void> => {
+    if (!autoSmartGenerate) return
+    const incompleteCatalogs = targets.filter(catalogNumber =>
+      !hasCompleteDetails(workingResults.get(catalogNumber) || [], workingEnriched.get(catalogNumber))
+    )
+    if (incompleteCatalogs.length === 0) return
+    try {
+      const llm = await window.electronAPI.getSetting('llm')
+      if (!isLlmConfigured(llm)) return
+    } catch {
+      return
+    }
+    await runSmartGeneration(incompleteCatalogs, workingResults, workingEnriched)
+  }, [autoSmartGenerate, runSmartGeneration])
+
+  const handleInputChange = useCallback((nextInput: string) => {
+    const nextCount = parseCatalogNumbers(nextInput).length
+    if (nextCount > MAX_SEARCH_INPUT_CATALOGS) {
+      setError(t('error.maxCatalog'))
+      return
+    }
+    setInput(nextInput)
+    if (error === t('error.maxCatalog')) setError(null)
+  }, [error, parseCatalogNumbers, t])
+
+  const handleSearch = useCallback(async () => {
+    const catalogNumbers = parseCatalogNumbers(input)
+
+    if (catalogNumbers.length === 0) {
+      setError(t('error.noCatalog'))
+      return
+    }
+
+    if (catalogNumbers.length > MAX_SEARCH_INPUT_CATALOGS) {
+      setError(t('error.maxCatalog'))
+      return
+    }
+
+    // Whatever is checked in the search-page picker is exactly what runs.
+    const platforms = searchPlatforms
+
+    if (platforms.length === 0) {
+      setError(t('error.noPlatforms'))
+      return
+    }
+
+    setError(null)
+    void window.electronAPI.setLanSearchAvailability(false).catch(() => {})
+    setAutoFlow(null)
+    setIsLoading(true)
+    setProgressStatus(new Map())
+    setCompletedCatalogs(new Set())
+    setResults(new Map())
+    setEnrichedDetails(new Map())
+    setCatalogOrder(catalogNumbers)
+    setIsCancelling(false)
+    cancelledRef.current = false
+    setActivePlatforms(platforms)
+    window.electronAPI.log('debug', 'app.search', 'search started', { catalogNumbers, platforms })
+
+    try {
+      const batchResults = await window.electronAPI.executeBatchQuery(catalogNumbers, platforms)
+      window.electronAPI.log('debug', 'app.search', 'search finished', { resultCount: batchResults.length })
+      const completedResults = applyBatchResults(new Map(), batchResults)
+      setResults(prev => applyBatchResults(prev, batchResults))
+      syncResultsToFeishu(completedResults, new Map())
+      // Optional LLM enrichment runs without blocking the search state.
+      if (!cancelledRef.current) {
+        void maybeRunSmartGenerate(catalogNumbers, completedResults, new Map()).catch(() => {})
+      }
+    } catch (err) {
+      if (!cancelledRef.current) {
+        window.electronAPI.log('warn', 'app.search', 'search failed', { error: errorMessage(err) })
+        setError(err instanceof Error ? err.message : t('error.queryFailed'))
+      }
+    } finally {
+      setIsLoading(false)
+      setIsCancelling(false)
+    }
+  }, [input, maybeRunSmartGenerate, parseCatalogNumbers, searchPlatforms, syncResultsToFeishu, t])
+
+  const handleCancel = useCallback(async () => {
+    window.electronAPI.log('debug', 'app.search', 'cancel requested')
+    cancelledRef.current = true
+    setIsCancelling(true)
+    await window.electronAPI.cancelBatchQuery()
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
+    }
+  }, [])
+
+  // Report whether the desktop search controls are idle to the LAN server.
+  // Phone barcode submissions are rejected while any search or smart
+  // generation work is in progress (checked again in the main process right
+  // before writing).
+  useEffect(() => {
+    const available = !isLoading && !isCancelling && autoFlow?.kind !== 'smart-running'
+    void window.electronAPI.setLanSearchAvailability(available).catch(() => {})
+    return () => {
+      void window.electronAPI.setLanSearchAvailability(false).catch(() => {})
+    }
+  }, [isLoading, isCancelling, autoFlow])
+
+  // Numbers added from the phone are appended to the search box (deduplicated).
+  useEffect(() => {
+    const handleCatalogAdded = (...args: unknown[]) => {
+      const data = args[0] as LanCatalogAddedEvent
+      const catalogNumber = normalizeCatalogNumber(data?.catalogNumber || '')
+      if (!catalogNumber) return
+
+      setInput(prev => {
+        const existing = parseCatalogNumbers(prev)
+        if (existing.includes(catalogNumber)) return prev
+        if (existing.length >= MAX_SEARCH_INPUT_CATALOGS) return prev
+        const base = prev.trimEnd()
+        return base ? `${base}\n${catalogNumber}` : catalogNumber
+      })
+      setMobileNotice({ kind: 'success', text: t('mobile.addedToast', { catalogNumber }) })
+      if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
+      mobileNoticeTimerRef.current = setTimeout(() => setMobileNotice(null), 4000)
+    }
+
+    return window.electronAPI.receive('lan:catalog-added', handleCatalogAdded)
+  }, [parseCatalogNumbers, t])
+
+  // Phone edits to the search box replace the desktop input. The desktop keeps
+  // owning validation (10-catalog limit, error text); the outcome is reflected
+  // back to the phone through the search state snapshot.
+  useEffect(() => {
+    return window.electronAPI.receive('lan:input-changed', (...args: unknown[]) => {
+      const text = typeof args[0] === 'string' ? args[0] : ''
+      handleInputChange(text)
+    })
+  }, [handleInputChange])
+
+  // Phone-triggered remote search runs the exact same pipeline as the desktop
+  // search button (state machine and progress included).
+  useEffect(() => {
+    return window.electronAPI.receive('lan:search-requested', () => {
+      void handleSearch()
+    })
+  }, [handleSearch])
+
+  useEffect(() => {
+    const handleProgress = (...args: unknown[]) => {
+      const data = args[0] as BatchQueryProgressEvent
+
+      if (data.event === QueryEvents.RESULT && data.results) {
+        const incomingResults = data.results
+        setResults(prev => {
+          const newMap = new Map(prev)
+          const existing = newMap.get(data.catalogNumber) || []
+          newMap.set(data.catalogNumber, mergePlatformResults(existing, incomingResults))
+          return newMap
+        })
+      }
+
+      if (data.event === QueryEvents.COMPLETE) {
+        setCompletedCatalogs(prev => {
+          const next = new Set(prev)
+          next.add(data.catalogNumber)
+          return next
+        })
+      } else if (data.event !== QueryEvents.START && data.platform !== 'all') {
+        setProgressStatus(prev => {
+          const next = new Map(prev)
+          next.set(makeProgressKey(data.catalogNumber, data.platform), data.status)
+          return next
+        })
+      }
+
+      if (data.event === QueryEvents.BATCH_CANCELLED) {
+        setIsCancelling(false)
+        setIsLoading(false)
+      }
+    }
+
+    return window.electronAPI.receive('query:progress', handleProgress)
+  }, [])
+
+  // Play completion sound when search finishes
+  useEffect(() => {
+    if (prevIsLoadingRef.current && !isLoading && !cancelledRef.current && results.size > 0) {
+      playCompletionSound()
+    }
+    prevIsLoadingRef.current = isLoading
+  }, [isLoading, results.size])
+
+  const hasProgress = completedCatalogs.size > 0 || progressStatus.size > 0
+  const catalogNumbers = useMemo(() => parseCatalogNumbers(input), [input, parseCatalogNumbers])
+
+  // Keep the LAN barcode service aware of how many numbers are already in the
+  // input so phone scans are rejected when the 10-number limit is reached.
+  useEffect(() => {
+    void window.electronAPI.setLanSearchCatalogCount(catalogNumbers.length).catch(() => {})
+  }, [catalogNumbers.length])
+
+  const progressPlatforms = activePlatforms
+  const progressCatalogs = catalogNumbers
+  const totalCount = catalogOrder.length || catalogNumbers.length || 0
+
+  const progressByCatalog = useMemo(() => {
+    return buildProgressByCatalog(progressStatus, progressPlatforms)
+  }, [progressStatus, progressPlatforms])
+
+  const completedCount = completedCatalogs.size
+
+  const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
+
+  // Snapshot of the desktop search state machine, pushed to the LAN server so
+  // the phone can mirror the search box and follow a remotely triggered run.
+  const lanSearchState = useMemo<LanSearchState>(() => {
+    let phase: LanSearchPhase = 'idle'
+    if (autoFlow?.kind === 'smart-running') phase = 'smart-running'
+    else if (autoFlow?.kind === 'smart-cancelled') phase = 'smart-cancelled'
+    else if (autoFlow?.kind === 'smart-done') phase = 'smart-done'
+    else if (isLoading || isCancelling) phase = 'searching'
+    else if (results.size > 0) phase = 'done'
+
+    const progress = progressCatalogs.map(catalogNumber => ({
+      catalogNumber,
+      platforms: progressPlatforms.map(platform => ({
+        platform,
+        status: progressByCatalog.get(catalogNumber)?.get(platform) ?? 'pending'
+      }))
+    }))
+
+    return {
+      phase,
+      input,
+      busy: isLoading || isCancelling || autoFlow?.kind === 'smart-running',
+      catalogs: progressCatalogs,
+      platforms: progressPlatforms,
+      total: totalCount,
+      completed: completedCount,
+      percent: progressPercent,
+      progress,
+      error,
+      stageIndex: autoFlow?.kind === 'smart-running' ? autoFlow.current : undefined,
+      stageTotal: autoFlow?.kind === 'smart-running' ? autoFlow.total : undefined,
+      stageCatalog: autoFlow?.kind === 'smart-running' ? autoFlow.catalogNumber : undefined,
+      flowFailed: autoFlow?.kind === 'smart-done' ? autoFlow.failed : undefined
+    }
+  }, [
+    autoFlow, isLoading, isCancelling, input, results.size,
+    progressCatalogs, progressPlatforms, progressByCatalog, totalCount,
+    completedCount, progressPercent, error
+  ])
+
+  // Mirror the snapshot to the main process. Debounced so bursts of progress
+  // events coalesce into one push.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void window.electronAPI.setLanSearchState(lanSearchState).catch(() => {})
+    }, 150)
+    return () => clearTimeout(timer)
+  }, [lanSearchState])
 
   const handleSmartCancel = useCallback(() => {
     if (autoFlow?.kind !== 'smart-running') return
@@ -672,33 +566,13 @@ function App() {
     void window.electronAPI.cancelEnrichDetails()
   }, [autoFlow])
 
-  const handleSmartSkip = useCallback(() => {
-    if (autoFlow?.kind !== 'smart-prompt') return
-    setAutoFlow(null)
-  }, [autoFlow])
-
   const handleFlowClose = useCallback(() => {
     if (autoFlow?.kind !== 'smart-done' && autoFlow?.kind !== 'smart-cancelled') return
     setAutoFlow(null)
   }, [autoFlow])
 
-  // Remote actions on the post-search dialogs (deep dig / smart generation).
-  // Each handler re-checks the current dialog kind, so stale actions from a
-  // phone that is behind on snapshots are safe no-ops.
-  useEffect(() => {
-    return window.electronAPI.receive('lan:flow-confirm', () => {
-      void handleDeepDigConfirm()
-      void handleSmartConfirm()
-    })
-  }, [handleDeepDigConfirm, handleSmartConfirm])
-
-  useEffect(() => {
-    return window.electronAPI.receive('lan:flow-skip', () => {
-      void handleDeepDigSkip()
-      void handleSmartSkip()
-    })
-  }, [handleDeepDigSkip, handleSmartSkip])
-
+  // Phone-side close button on the smart-generation result dialog. The
+  // handler re-checks the dialog kind, so a stale action is a safe no-op.
   useEffect(() => {
     return window.electronAPI.receive('lan:flow-close', () => {
       handleFlowClose()
@@ -786,48 +660,25 @@ function App() {
               placeholder={t('input.placeholder')}
               value={input}
               onChange={e => handleInputChange(e.target.value)}
-              disabled={isLoading || isCancelling || isDeepSearching}
+              disabled={isLoading || isCancelling}
               rows={10}
             />
             {error && <div className="error-message">{error}</div>}
             {mobileNotice && <div className={`mobile-notice ${mobileNotice.kind}`}>{mobileNotice.text}</div>}
-            <div className="search-mode-selector">
-              <label className="search-mode-label" htmlFor="search-mode">{t('input.searchMode')}</label>
-              <div className="search-mode-field">
-                <select
-                  id="search-mode"
-                  className="search-mode-select"
-                  value={searchMode}
-                  onChange={e => setSearchMode(e.target.value as SearchMode)}
-                  disabled={isLoading || isCancelling || isDeepSearching}
-                >
-                  <option value="standard">{t('searchMode.standard')}</option>
-                  <option value="deep">{t('searchMode.deep')}</option>
-                </select>
-                <svg className="search-mode-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
-              </div>
-              {searchMode === 'deep' && (
-                <span className="search-mode-warning" role="img" aria-label={t('searchMode.deepWarningShort')}>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                    <line x1="12" y1="9" x2="12" y2="13" />
-                    <line x1="12" y1="17" x2="12.01" y2="17" />
-                  </svg>
-                  <span className="search-mode-warning-tooltip">{t('searchMode.deepWarning')}</span>
-                </span>
-              )}
-            </div>
+            <SearchSourceSelect
+              selected={searchPlatforms}
+              onChange={handleSearchPlatformsChange}
+              disabled={isLoading || isCancelling}
+            />
             <div className="search-actions">
               <button
                 className="search-button"
                 onClick={handleSearch}
-                disabled={isLoading || isCancelling || isDeepSearching}
+                disabled={isLoading || isCancelling}
               >
-                {isCancelling ? t('search.cancelling') : isDeepSearching ? t('search.deepDigging') : isLoading ? t('search.searching') : t('search.button')}
+                {isCancelling ? t('search.cancelling') : isLoading ? t('search.searching') : t('search.button')}
               </button>
-              {(isLoading || isDeepSearching) && (
+              {isLoading && (
                 <button
                   className="cancel-button-icon"
                   onClick={handleCancel}
@@ -841,10 +692,9 @@ function App() {
                 </button>
               )}
             </div>
-            {(isLoading || isDeepSearching || hasProgress) && (
+            {(isLoading || hasProgress) && (
               <div className="run-progress">
                 <div className="progress-summary">
-                  {isDeepProgress && <span className="run-progress-badge">{t('progress.deepDig')}</span>}
                   <span className="progress-label">{t('progress.done', { done: completedCount, total: totalCount })}</span>
                   <span className="progress-percent">{progressPercent}%</span>
                 </div>
@@ -967,10 +817,6 @@ function App() {
       <SettingsPanel isOpen={showSettings} onClose={() => setShowSettings(false)} section={settingsSection} />
       <FlowDialog
         flow={autoFlow}
-        onDeepDigConfirm={handleDeepDigConfirm}
-        onDeepDigSkip={handleDeepDigSkip}
-        onSmartConfirm={handleSmartConfirm}
-        onSmartSkip={handleSmartSkip}
         onSmartCancel={handleSmartCancel}
         onClose={handleFlowClose}
       />

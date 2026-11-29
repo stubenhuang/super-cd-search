@@ -4,7 +4,7 @@ import type { ApifySettings } from './types'
  * Defaults for the Apify search sources. Actor ids use the `~` form accepted by
  * the Apify REST API; slash-form ids entered in settings are normalized before
  * use. The sources stay disabled by default (they are not in
- * DEFAULT_STANDARD_PLATFORMS / DEFAULT_DEEP_PLATFORMS) and require a token.
+ * DEFAULT_SEARCH_PLATFORMS) and require a token.
  *
  * Taobao is a keyword/catalog-number source (zen-studio~taobao-search-scraper,
  * Limited permissions); Xianyu is a reverse-image source. Both are paid.

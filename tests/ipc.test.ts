@@ -150,8 +150,8 @@ describe('registerSettingsIpc', () => {
     await handler('setSetting')(null, 'discogsToken', 'abc')
     expect(mockSetSetting).toHaveBeenCalledWith('discogsToken', 'abc')
 
-    await handler('updateSettings')(null, { discogsToken: 'new', fastMode: true })
-    expect(mockUpdateSettings).toHaveBeenCalledWith({ discogsToken: 'new', fastMode: true })
+    await handler('updateSettings')(null, { discogsToken: 'new', autoSmartGenerate: true })
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ discogsToken: 'new', autoSmartGenerate: true })
 
     await handler('deleteSetting')(null, 'discogsToken')
     expect(mockDeleteSetting).toHaveBeenCalledWith('discogsToken')

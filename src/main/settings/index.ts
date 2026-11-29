@@ -5,7 +5,7 @@ import { join } from 'path'
 import { hostname, userInfo } from 'os'
 import electronStore from 'electron-store'
 import type { Settings, LLMSettings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
-import { PLATFORMS, DEFAULT_STANDARD_PLATFORMS, DEFAULT_DEEP_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
+import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { logger } from '../logger'
@@ -19,9 +19,8 @@ const schema = {
   proxyEnabled: { type: 'boolean' as const, default: false },
   proxyHost: { type: 'string' as const, default: '' },
   proxyPort: { type: 'number' as const, default: 1080 },
-  standardPlatforms: { type: 'array' as const, default: DEFAULT_STANDARD_PLATFORMS },
-  deepPlatforms: { type: 'array' as const, default: DEFAULT_DEEP_PLATFORMS },
-  fastMode: { type: 'boolean' as const, default: false },
+  searchPlatforms: { type: 'array' as const, default: DEFAULT_SEARCH_PLATFORMS },
+  autoSmartGenerate: { type: 'boolean' as const, default: false },
   displayCurrency: { type: 'string' as const, default: 'USD' },
   lanEnabled: { type: 'boolean' as const, default: false },
   lanHost: { type: 'string' as const, default: '' },
@@ -268,9 +267,8 @@ export function getSettings(): Settings {
     // Drop platform ids from older versions that no longer exist (e.g. the
     // removed marketplace channels) so a stale settings file never leaks an
     // unknown platform into a search run.
-    standardPlatforms: ((store.get('standardPlatforms') as Platform[]) || DEFAULT_STANDARD_PLATFORMS).filter(p => PLATFORMS.includes(p)),
-    deepPlatforms: ((store.get('deepPlatforms') as Platform[]) || DEFAULT_DEEP_PLATFORMS).filter(p => PLATFORMS.includes(p)),
-    fastMode: store.get('fastMode') as boolean || undefined,
+    searchPlatforms: ((store.get('searchPlatforms') as Platform[]) || DEFAULT_SEARCH_PLATFORMS).filter(p => PLATFORMS.includes(p)),
+    autoSmartGenerate: (store.get('autoSmartGenerate') as boolean) || false,
     displayCurrency: (store.get('displayCurrency') as DisplayCurrency) || 'USD',
     lanEnabled: store.get('lanEnabled') as boolean || undefined,
     lanHost: store.get('lanHost') as string || undefined,
@@ -302,7 +300,7 @@ export function updateSettings(values: Partial<Settings>): void {
 export const PUBLIC_SETTING_KEYS = new Set<keyof Settings>([
   'discogsToken', 'ebayClientId', 'ebayClientSecret',
   'proxyEnabled', 'proxyHost', 'proxyPort', 'llm', 'apify', 'feishu',
-  'standardPlatforms', 'deepPlatforms', 'fastMode', 'displayCurrency',
+  'searchPlatforms', 'autoSmartGenerate', 'displayCurrency',
   'lanEnabled', 'lanHost', 'lanPort',
   'barcodeProviders', 'lastExportDirectory', 'autoUpdateEnabled'
 ])

@@ -1,7 +1,6 @@
 import { JA_ACCEPT_LANGUAGE } from '../browser/headers'
 import { detailsOrUndefined } from '../../shared/details'
 import { errorMessage } from '../../shared/utils'
-import { getSetting } from '../settings'
 import { browserPool } from '../browser'
 import { gotoWithAbort, throwIfAborted } from '../browser/abort'
 import type { QueryResult, CDDetails } from './types'
@@ -147,10 +146,9 @@ async function queryYahooWeb(catalogNumber: string, signal?: AbortSignal): Promi
       return notFound('yahoo')
     }
 
-    // Try to get details from product page. In fast mode we skip this second
-    // navigation to keep traffic and latency low.
+    // Try to get details from the product page.
     let details: CDDetails | undefined
-    if (link && !getSetting('fastMode')) {
+    if (link) {
       logger.debug('queries.yahoo', 'fetch product detail page', { catalogNumber, link })
       details = detailsOrUndefined(await getYahooProductDetails(page, link, signal))
     }
@@ -175,7 +173,7 @@ export function queryYahoo(catalogNumber: string, signal?: AbortSignal): Promise
   return runPlatformQuery(catalogNumber, signal, {
     platform: 'yahoo',
     tag: 'queries.yahoo',
-    cacheContext: getSetting('fastMode') ? 'fast' : 'full',
+    cacheContext: 'full',
     run: (runSignal) => queryYahooWeb(catalogNumber, runSignal)
   })
 }

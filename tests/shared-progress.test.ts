@@ -3,9 +3,7 @@ import {
   makeProgressKey,
   parseProgressKey,
   isTerminalStatus,
-  buildProgressByCatalog,
-  clearProgressEntries,
-  countCompletedCatalogs
+  buildProgressByCatalog
 } from '../src/shared/progress'
 
 describe('makeProgressKey / parseProgressKey', () => {
@@ -82,89 +80,5 @@ describe('buildProgressByCatalog', () => {
       ['empty-platform:', 'complete']
     ])
     expect(buildProgressByCatalog(statuses, ['discogs']).size).toBe(0)
-  })
-})
-
-describe('clearProgressEntries', () => {
-  it('removes only the catalogs × platforms cross entries', () => {
-    const statuses = new Map<string, string>([
-      ['A:discogs', 'complete'],
-      ['A:ebay', 'not_found'],
-      ['A:hmv', 'complete'],
-      ['B:discogs', 'complete'],
-      ['B:ebay', 'complete']
-    ])
-    const result = clearProgressEntries(statuses, ['A'], ['discogs', 'ebay'])
-    expect(result.has('A:discogs')).toBe(false)
-    expect(result.has('A:ebay')).toBe(false)
-    expect(result.get('A:hmv')).toBe('complete')
-    expect(result.get('B:discogs')).toBe('complete')
-    expect(result.get('B:ebay')).toBe('complete')
-  })
-
-  it('does not mutate the input map', () => {
-    const statuses = new Map<string, string>([['A:discogs', 'complete']])
-    clearProgressEntries(statuses, ['A'], ['discogs'])
-    expect(statuses.get('A:discogs')).toBe('complete')
-  })
-
-  it('returns the same reference when nothing is removed', () => {
-    const statuses = new Map<string, string>([['A:discogs', 'complete']])
-    expect(clearProgressEntries(statuses, ['A'], ['ebay'])).toBe(statuses)
-  })
-
-  it('returns a new map when at least one entry is removed', () => {
-    const statuses = new Map<string, string>([['A:discogs', 'complete']])
-    const result = clearProgressEntries(statuses, ['A'], ['discogs'])
-    expect(result).not.toBe(statuses)
-    expect(result.size).toBe(0)
-  })
-
-  it('ignores malformed keys without touching them', () => {
-    const statuses = new Map<string, string>([
-      ['no-separator', 'complete'],
-      ['A:discogs', 'complete']
-    ])
-    const result = clearProgressEntries(statuses, ['A'], ['discogs'])
-    expect(result.has('A:discogs')).toBe(false)
-    expect(result.get('no-separator')).toBe('complete')
-  })
-})
-
-describe('countCompletedCatalogs', () => {
-  const platforms = ['discogs', 'ebay']
-
-  it('counts a catalog whose platforms are all terminal', () => {
-    const byCatalog = new Map([
-      ['A', new Map([['discogs', 'complete'], ['ebay', 'not_found']])]
-    ])
-    expect(countCompletedCatalogs(byCatalog, ['A'], platforms)).toBe(1)
-  })
-
-  it('does not count a catalog with a non-terminal status', () => {
-    const byCatalog = new Map([
-      ['A', new Map([['discogs', 'complete'], ['ebay', 'loading']])]
-    ])
-    expect(countCompletedCatalogs(byCatalog, ['A'], platforms)).toBe(0)
-  })
-
-  it('does not count a catalog missing a platform row', () => {
-    const byCatalog = new Map([
-      ['A', new Map([['discogs', 'complete']])]
-    ])
-    expect(countCompletedCatalogs(byCatalog, ['A'], platforms)).toBe(0)
-  })
-
-  it('does not count a catalog absent from the map', () => {
-    expect(countCompletedCatalogs(new Map(), ['A'], platforms)).toBe(0)
-  })
-
-  it('sums across multiple catalogs', () => {
-    const byCatalog = new Map([
-      ['A', new Map([['discogs', 'complete'], ['ebay', 'complete']])],
-      ['B', new Map([['discogs', 'error'], ['ebay', 'challenge']])],
-      ['C', new Map([['discogs', 'loading'], ['ebay', 'loading']])]
-    ])
-    expect(countCompletedCatalogs(byCatalog, ['A', 'B', 'C'], platforms)).toBe(2)
   })
 })

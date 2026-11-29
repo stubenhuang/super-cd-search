@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
-import type { Settings, Platform, BarcodeProvider, SettingsTransferResult } from './electron-api'
+import type { Settings, BarcodeProvider, SettingsTransferResult } from './electron-api'
 import type { ApifySettings, FeishuSettings } from '../../shared/types'
 import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
-import { PLATFORMS, platformLabel, DEFAULT_STANDARD_PLATFORMS, DEFAULT_DEEP_PLATFORMS, BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
+import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { useI18n } from './i18n'
 import { useUpdateState } from './hooks/useUpdateState'
 import { GITHUB_REPO_URL } from '../../shared/updater'
@@ -16,7 +16,7 @@ interface SettingsPanelProps {
   section?: SectionKey
 }
 
-export type SectionKey = 'api' | 'proxy' | 'barcode' | 'sources' | 'apify' | 'feishu' | 'llm' | 'backup' | 'about'
+export type SectionKey = 'api' | 'proxy' | 'barcode' | 'apify' | 'feishu' | 'llm' | 'backup' | 'about'
 
 export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) {
   const { t } = useI18n()
@@ -39,9 +39,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
   const [llmPlatformYahoo, setLlmPlatformYahoo] = useState(true)
   const [llmPlatformCdjapan, setLlmPlatformCdjapan] = useState(true)
   const [llmPlatformTower, setLlmPlatformTower] = useState(true)
-  const [standardPlatforms, setStandardPlatforms] = useState<Platform[]>(DEFAULT_STANDARD_PLATFORMS)
-  const [deepPlatforms, setDeepPlatforms] = useState<Platform[]>(DEFAULT_DEEP_PLATFORMS)
-  const [fastMode, setFastMode] = useState(false)
+  const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
   const [apify, setApify] = useState<ApifySettings>(DEFAULT_APIFY_SETTINGS)
   const [feishu, setFeishu] = useState<FeishuSettings>(DEFAULT_FEISHU_SETTINGS)
   const [feishuTesting, setFeishuTesting] = useState(false)
@@ -95,9 +93,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
     setLlmPlatformYahoo(llm?.platformEnabled?.yahoo ?? true)
     setLlmPlatformCdjapan(llm?.platformEnabled?.cdjapan ?? true)
     setLlmPlatformTower(llm?.platformEnabled?.tower ?? true)
-    setStandardPlatforms(settings.standardPlatforms ?? DEFAULT_STANDARD_PLATFORMS)
-    setDeepPlatforms(settings.deepPlatforms ?? DEFAULT_DEEP_PLATFORMS)
-    setFastMode(settings.fastMode || false)
+    setAutoSmartGenerate(settings.autoSmartGenerate ?? false)
     setApify({ ...DEFAULT_APIFY_SETTINGS, ...settings.apify })
     setFeishu({ ...DEFAULT_FEISHU_SETTINGS, ...settings.feishu })
     setAutoUpdateEnabled(settings.autoUpdateEnabled !== false)
@@ -166,9 +162,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
         proxyHost,
         proxyPort,
         barcodeProviders,
-        standardPlatforms,
-        deepPlatforms,
-        fastMode,
+        autoSmartGenerate,
         apify,
         feishu,
         llm: {
@@ -221,36 +215,12 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
     })
   }
 
-  const togglePlatform = (list: Platform[], platform: Platform): Platform[] => {
-    if (list.includes(platform)) {
-      return list.filter(p => p !== platform)
-    }
-    // Keep the canonical platform order when adding a platform back.
-    return PLATFORMS.filter(p => list.includes(p) || p === platform)
-  }
-
-  // One checkbox cell for the standard/deep platform grids.
-  const platformCheckItem = (p: Platform, checked: boolean, onToggle: () => void) => {
-    return (
-      <label key={p} className={`st-check-item ${checked ? 'checked' : ''}`}>
-        <input
-          type="checkbox"
-          checked={checked}
-          onChange={onToggle}
-        />
-        <span className="st-check-box"></span>
-        <span className="st-check-name">{platformLabel(p)}</span>
-      </label>
-    )
-  }
-
   if (!isOpen) return null
 
   const navItems: { key: SectionKey; icon: string; label: string }[] = [
     { key: 'api', icon: '◆', label: t('nav.api') },
     { key: 'proxy', icon: '◉', label: t('nav.proxy') },
     { key: 'barcode', icon: '▣', label: t('nav.barcodeProviders') },
-    { key: 'sources', icon: '◎', label: t('nav.sources') },
     { key: 'apify', icon: '▧', label: t('nav.apify') },
     { key: 'feishu', icon: '▤', label: t('nav.feishu') },
     { key: 'llm', icon: '◇', label: t('nav.llm') },
@@ -489,64 +459,6 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
                   </div>
                 </div>
               )}
-            </div>
-          </div>
-        )
-
-      case 'sources':
-        return (
-          <div className="st-section-content">
-            <div className="st-section-desc">
-              {t('sources.desc')}
-            </div>
-            <div className="st-toggle-row">
-              <div className="st-toggle-info">
-                <span className="st-toggle-title">{t('sources.fastMode')}</span>
-                <span className="st-toggle-desc">{t('sources.fastModeDesc')}</span>
-              </div>
-              <label className="st-switch">
-                <input
-                  type="checkbox"
-                  checked={fastMode}
-                  onChange={e => setFastMode(e.target.checked)}
-                />
-                <span className="st-slider"></span>
-              </label>
-            </div>
-            <div className="st-field-group">
-              <div className="st-field-group-title">
-                <span className="st-icon">◆</span> {t('sources.standard')}
-              </div>
-              <div className="st-platform-grid">
-                {PLATFORMS.map(p => platformCheckItem(
-                  p,
-                  standardPlatforms.includes(p),
-                  () => setStandardPlatforms(togglePlatform(standardPlatforms, p))
-                ))}
-              </div>
-            </div>
-            <div className="st-field-group">
-              <div className="st-field-group-title">
-                <span className="st-icon">◆</span> {t('sources.deep')}
-              </div>
-              <div className="st-platform-grid">
-                {PLATFORMS.map(p => platformCheckItem(
-                  p,
-                  deepPlatforms.includes(p),
-                  () => setDeepPlatforms(togglePlatform(deepPlatforms, p))
-                ))}
-              </div>
-            </div>
-            <div className="st-field-group">
-              <div className="st-field-group-title">
-                <span className="st-icon">◈</span> {t('cache.label')}
-              </div>
-              <div className="st-section-desc">{t('cache.desc')}</div>
-              <div className="st-cf-actions">
-                <button type="button" className="st-btn-cancel" onClick={() => void handleClearCache()}>
-                  {t('cache.clear')}
-                </button>
-              </div>
             </div>
           </div>
         )
@@ -805,6 +717,22 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
                   type="checkbox"
                   checked={llmEnabled}
                   onChange={e => setLlmEnabled(e.target.checked)}
+                />
+                <span className="st-slider"></span>
+              </label>
+            </div>
+            <div className="st-toggle-row">
+              <div className="st-toggle-info">
+                <span className="st-toggle-title">{t('llm.autoGenerate')}</span>
+                <span className="st-toggle-desc">{t('llm.autoGenerateDesc')}</span>
+              </div>
+              <label className="st-switch">
+                <input
+                  type="checkbox"
+                  data-field="llm-auto-generate"
+                  checked={autoSmartGenerate}
+                  disabled={!llmEnabled}
+                  onChange={e => setAutoSmartGenerate(e.target.checked)}
                 />
                 <span className="st-slider"></span>
               </label>
@@ -1086,6 +1014,22 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
                 />
                 <span className="st-slider"></span>
               </label>
+            </div>
+            <div className="st-field-group">
+              <div className="st-field-group-title">
+                <span className="st-icon">◈</span> {t('cache.label')}
+              </div>
+              <div className="st-section-desc">{t('cache.desc')}</div>
+              <div className="st-cf-actions">
+                <button
+                  type="button"
+                  className="st-btn-cancel"
+                  data-field="about-cache-clear"
+                  onClick={() => void handleClearCache()}
+                >
+                  {t('cache.clear')}
+                </button>
+              </div>
             </div>
           </div>
         )

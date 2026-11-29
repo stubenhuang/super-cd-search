@@ -22,8 +22,6 @@ const ELEMENT_IDS = [
   'search-progress-fill',
   'search-progress-summary',
   'search-catalogs',
-  'mode-standard',
-  'mode-deep',
   'flow-dialog',
   'flow-dialog-title',
   'flow-dialog-body',
@@ -82,7 +80,7 @@ function runMobileAppJs() {
   const fetchStub = vi.fn(async () => ({
     ok: true,
     status: 200,
-    json: async () => ({ status: 'ok', state: { busy: false, searchMode: 'standard', phase: 'idle', catalogs: [] } })
+    json: async () => ({ status: 'ok', state: { busy: false, phase: 'idle', catalogs: [] } })
   }))
 
   const run = new Function(
@@ -140,9 +138,9 @@ describe('MOBILE_APP_JS', () => {
     expect(context!.elements.get('scan-btn')!.addEventListener).toHaveBeenCalledWith('click', expect.any(Function))
     expect(context!.elements.get('file-input')!.addEventListener).toHaveBeenCalledWith('change', expect.any(Function))
     expect(context!.elements.get('search-run')!.addEventListener).toHaveBeenCalledWith('click', expect.any(Function))
-    // The mode buttons and the flow dialog actions are wired too.
-    expect(context!.elements.get('mode-standard')!.addEventListener).toHaveBeenCalled()
-    expect(context!.elements.get('mode-deep')!.addEventListener).toHaveBeenCalled()
+    expect(context!.elements.get('search-input')!.addEventListener).toHaveBeenCalled()
+    // The smart-generation flow dialog actions are wired too.
+    expect(context!.elements.get('flow-dialog-actions')!.addEventListener).toHaveBeenCalledWith('click', expect.any(Function))
   })
 
   it('starts the desktop-state poller and polls immediately once', () => {

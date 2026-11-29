@@ -11,7 +11,6 @@ import { getCachedProductData, cacheProductData } from './cache'
 import { runPlatformQuery } from './runner'
 import { waitForResultOrNoResult } from './wait'
 import { logger } from '../logger'
-import { getSetting } from '../settings'
 
 const KOJIMA_WEB_URL = 'https://kojimarokuon.com'
 
@@ -280,9 +279,9 @@ async function queryKojimaWeb(catalogNumber: string, signal?: AbortSignal): Prom
       // Prefer the lightweight JSON endpoint; fall back to rendering only when
       // it is unavailable, so the common case avoids a second full page load.
       const productData = await tryGetKojimaProductDataFromJson(link, signal)
-        ?? (getSetting('fastMode') ? null : await getKojimaProductDetails(page, link, signal))
+        ?? await getKojimaProductDetails(page, link, signal)
       if (!productData) {
-        logger.debug('queries.kojima', 'skipped detail-page fallback in fast mode', { catalogNumber })
+        logger.debug('queries.kojima', 'no product details available', { catalogNumber })
       } else {
         priceMin = productData.price
         priceMax = productData.price
@@ -310,7 +309,7 @@ export function queryKojima(catalogNumber: string, signal?: AbortSignal): Promis
   return runPlatformQuery(catalogNumber, signal, {
     platform: 'kojima',
     tag: 'queries.kojima',
-    cacheContext: getSetting('fastMode') ? 'fast' : 'full',
+    cacheContext: 'full',
     run: (runSignal) => queryKojimaWeb(catalogNumber, runSignal)
   })
 }

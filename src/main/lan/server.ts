@@ -14,17 +14,15 @@ export type LanBarcodeSelectionHandler = (
 /**
  * Phone-facing remote-search API backed by the desktop search state machine.
  * `setInput` replaces the desktop search box text; `run` starts the desktop
- * search pipeline with whatever the desktop box currently holds; `setMode`
- * switches the desktop search mode; `flow` drives the post-search dialogs
- * (deep dig / smart generation confirm, skip, close).
+ * search pipeline with whatever the desktop box currently holds; `flow`
+ * closes the smart-generation result dialog.
  */
 export interface LanSearchHandlers {
   /** Latest search state machine snapshot pushed by the desktop renderer. */
   getState: () => LanSearchState
   setInput: (text: string) => LanSearchStatusResponse | Promise<LanSearchStatusResponse>
   run: () => LanSearchStatusResponse | Promise<LanSearchStatusResponse>
-  setMode: (mode: string) => LanSearchStatusResponse | Promise<LanSearchStatusResponse>
-  flow: (action: 'confirm' | 'skip' | 'close') => LanSearchStatusResponse | Promise<LanSearchStatusResponse>
+  flow: () => LanSearchStatusResponse | Promise<LanSearchStatusResponse>
 }
 
 export interface LanServerBindOptions {
@@ -293,49 +291,13 @@ export function createLanRequestHandler(
           return
         }
 
-        if (url.pathname === '/api/search/mode' && req.method === 'POST') {
+        if (url.pathname === '/api/search/flow/close' && req.method === 'POST') {
           if (!searchHandlers) {
             sendJson(res, 404, { status: 'error', message: 'Remote search is disabled' })
             return
           }
 
-          let body: Record<string, unknown>
-          try {
-            body = await readJsonBody(req)
-          } catch {
-            sendJson(res, 400, { status: 'error', message: 'Invalid JSON body' })
-            return
-          }
-
-          const mode = typeof body.mode === 'string' ? body.mode : ''
-          if (mode !== 'standard' && mode !== 'deep') {
-            sendJson(res, 400, { status: 'error', message: 'Invalid mode' })
-            return
-          }
-
-          const response = await searchHandlers.setMode(mode)
-          const status = response.status === 'unavailable' ? 409 : response.status === 'error' ? 400 : 200
-          sendJson(res, status, response)
-          return
-        }
-
-        if (
-          (url.pathname === '/api/search/flow/confirm' ||
-            url.pathname === '/api/search/flow/skip' ||
-            url.pathname === '/api/search/flow/close') &&
-          req.method === 'POST'
-        ) {
-          if (!searchHandlers) {
-            sendJson(res, 404, { status: 'error', message: 'Remote search is disabled' })
-            return
-          }
-
-          const action = url.pathname === '/api/search/flow/confirm'
-            ? 'confirm'
-            : url.pathname === '/api/search/flow/skip'
-              ? 'skip'
-              : 'close'
-          const response = await searchHandlers.flow(action)
+          const response = await searchHandlers.flow()
           const status = response.status === 'unavailable' ? 409 : response.status === 'error' ? 400 : 200
           sendJson(res, status, response)
           return

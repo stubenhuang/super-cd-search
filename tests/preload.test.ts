@@ -49,12 +49,13 @@ describe('preload API', () => {
     api.receive('lan:catalog-added', fn)
     api.receive('lan:input-changed', fn)
     api.receive('lan:search-requested', fn)
+    api.receive('lan:flow-close', fn)
+    // Removed with the standard/deep mode and deep-dig flows.
     api.receive('lan:mode-changed', fn)
     api.receive('lan:flow-confirm', fn)
     api.receive('lan:flow-skip', fn)
-    api.receive('lan:flow-close', fn)
     api.receive('danger', fn)
-    expect(ipcRenderer.on).toHaveBeenCalledTimes(10)
+    expect(ipcRenderer.on).toHaveBeenCalledTimes(7)
   })
 
   it('forwards settings calls to ipcRenderer.invoke', async () => {

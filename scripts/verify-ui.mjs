@@ -14,9 +14,9 @@
  *                                    move/grow after opening)
  *   artifacts/ui/shot-6b-settings.png     settings panel (no bottom-left close
  *                                        button, footer save reads 保存)
- *   artifacts/ui/shot-6b-apify.png        Apify 搜索源设置分区（Token /
- *                                        Actor / 运行参数）
+ *   artifacts/ui/shot-6b-apify.png        Apify 设置分区（Token / Actor / 运行参数）
  *   artifacts/ui/shot-6b-feishu.png       飞书多维表格设置分区（开关 / 凭证）
+ *   artifacts/ui/shot-6c-sources.png      搜索页「搜索源」多选下拉展开态
  *   artifacts/ui/shot-5-result-card.png        result card from the seeded cache
  *   artifacts/ui/shot-8-summary-table.png      single-row-per-catalog table with
  *                                               a shared header (no H scroll)
@@ -372,8 +372,8 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-settings.png') })
   checkScreenshot('设置面板（无左下关闭按钮）', join(ARTIFACTS, 'shot-6b-settings.png'))
 
-  // 6b-2. The Apify section and the Taobao/Xianyu platforms must be reachable
-  //       from the settings nav and the sources grid respectively.
+  // 6b-2. The Apify section stays in the settings nav; the old 搜索源 grid is
+  //       gone (source selection now lives on the search page).
   const apifyNav = window.locator('.settings-nav-item', { hasText: '淘宝 / 闲鱼 (Apify)' })
   check('设置导航出现「淘宝 / 闲鱼 (Apify)」分区', (await apifyNav.count()) === 1)
   await apifyNav.click()
@@ -382,7 +382,7 @@ try {
   check('Apify 分区提供两个 Actor ID 输入框', (await window.locator('.st-section-content input[type="text"]').count()) === 2)
   check('Apify 分区提供三个运行参数数字输入框', (await window.locator('.st-section-content input[type="number"]').count()) === 3)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-apify.png') })
-  checkScreenshot('Apify 搜索源设置分区', join(ARTIFACTS, 'shot-6b-apify.png'))
+  checkScreenshot('Apify 设置分区', join(ARTIFACTS, 'shot-6b-apify.png'))
 
   // 6b-3. The Feishu archiving section must expose the master switch, all
   //       four credential inputs (one of them a password field) and the
@@ -411,22 +411,68 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-feishu-mapping.png') })
   checkScreenshot('飞书映射表 Table ID 输入框', join(ARTIFACTS, 'shot-6b-feishu-mapping.png'))
 
-  await window.locator('.settings-nav-item', { hasText: '搜索源' }).click()
+  // 6b-4. 搜索源 settings section is gone; 关于与更新 was renamed to 关于 and
+  //       now owns the cache-clear button.
+  check('设置导航不再有「搜索源」分区',
+    (await window.locator('.settings-nav-item', { hasText: '搜索源' }).count()) === 0)
+  const aboutNav = window.locator('.settings-nav-item', { hasText: '关于' })
+  check('设置导航出现「关于」分区', (await aboutNav.count()) === 1)
+  await aboutNav.click()
   await window.waitForTimeout(200)
-  const sourceLabels = await window.locator('.st-platform-grid .st-check-name').allInnerTexts()
-  check('搜索源勾选框包含闲鱼与淘宝',
-    sourceLabels.includes('闲鱼') && sourceLabels.includes('淘宝'),
-    JSON.stringify(sourceLabels))
+  check('关于分区提供清空搜索缓存按钮',
+    (await window.locator('[data-field="about-cache-clear"]').count()) === 1)
+  check('关于分区保留自动检查更新开关',
+    (await window.locator('.st-section-content .st-toggle-title', { hasText: '自动检查更新' }).count()) === 1)
+
+  // 6b-5. LLM 配置 owns the opt-in switch for automatic detail generation.
+  const llmNav = window.locator('.settings-nav-item', { hasText: 'LLM 配置' })
+  await llmNav.click()
+  await window.waitForTimeout(200)
+  check('LLM 配置提供「搜索后自动智能生成」开关',
+    (await window.locator('[data-field="llm-auto-generate"]').count()) === 1)
+  check('自动智能生成开关默认关闭',
+    !(await window.locator('[data-field="llm-auto-generate"]').isChecked()))
 
   await settingsSave.click()
   await window.waitForTimeout(400)
   check('点击保存后设置弹窗自动关闭', (await window.locator('.settings-overlay').count()) === 0)
   check('关闭设置后回到搜索页', await window.locator('.left-panel .catalog-input').isVisible())
 
+  // 6c. The search page now owns the multi-select source picker in place of
+  //     the old 标准/深度 mode selector.
+  check('搜索页不再有「搜索模式」下拉', (await window.locator('.search-mode-select').count()) === 0)
+  const sourceTrigger = window.locator('.search-source-trigger')
+  check('搜索页出现「搜索源」多选下拉', (await sourceTrigger.count()) === 1)
+  const triggerText = (await sourceTrigger.innerText()).trim()
+  check('搜索源默认勾选 2 个平台', triggerText.includes('已选 2 个搜索源'), triggerText)
+  await sourceTrigger.click()
+  await window.waitForTimeout(200)
+  const sourceLabels = await window.locator('.search-source-option-name').allInnerTexts()
+  check('搜索源下拉列出 9 个平台并包含闲鱼与淘宝',
+    sourceLabels.length === 9 && sourceLabels.includes('闲鱼') && sourceLabels.includes('淘宝'),
+    JSON.stringify(sourceLabels))
+  check('付费搜索源带「按次计费」标记',
+    (await window.locator('.search-source-paid').count()) === 2)
+  check('默认勾选 Discogs 与 eBay',
+    (await window.locator('.search-source-option input[type="checkbox"]:checked').count()) === 2)
+  // The picker sits low in the left panel: the last option must not be clipped.
+  const lastOptionBox = await window.locator('.search-source-option', { hasText: '淘宝' }).boundingBox()
+  const toolsBox = await window.locator('.search-source-tools').boundingBox()
+  const viewportHeight = await window.evaluate(() => window.innerHeight)
+  check('搜索源下拉首尾（全选/清空 与 淘宝）都完整可见',
+    lastOptionBox !== null && toolsBox !== null &&
+      toolsBox.y >= 0 && lastOptionBox.y + lastOptionBox.height <= viewportHeight,
+    JSON.stringify({ toolsBox, lastOptionBox, viewportHeight }))
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-6c-sources.png') })
+  checkScreenshot('搜索页「搜索源」多选下拉', join(ARTIFACTS, 'shot-6c-sources.png'))
+  // Collapse the popover so it does not cover the search controls below.
+  await sourceTrigger.click()
+  await window.waitForTimeout(200)
+
   // 7. Two platforms are searched, both served from the seeded cache, so the
   //    aligned summary row renders with >1 platform and no network traffic.
   await window.evaluate(async () => {
-    await window.electronAPI.updateSettings({ standardPlatforms: ['discogs', 'ebay'] })
+    await window.electronAPI.updateSettings({ searchPlatforms: ['discogs', 'ebay'] })
   })
 
   // 8. A real result card from the seeded cache must render correctly.

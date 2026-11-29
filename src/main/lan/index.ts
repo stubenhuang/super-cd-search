@@ -52,7 +52,6 @@ function defaultLanSearchState(): LanSearchState {
     phase: 'idle',
     input: '',
     busy: false,
-    searchMode: 'standard',
     catalogs: [],
     platforms: [],
     total: 0,
@@ -276,35 +275,16 @@ export async function handleLanSearchRun(): Promise<LanSearchStatusResponse> {
   return { status: 'ok' }
 }
 
-/** Switch the desktop search mode (standard / deep) from the phone. */
-export function handleLanSearchMode(mode: string): LanSearchStatusResponse {
-  if (mode !== 'standard' && mode !== 'deep') {
-    return { status: 'error', message: '无效的搜索模式' }
-  }
-  if (!canAcceptLanSearchControl()) {
-    return { status: 'unavailable', message: '桌面端正在搜索，请稍后再试' }
-  }
-  broadcastToWindows('lan:mode-changed', mode)
-  logger.debug('lan.search', 'search mode updated from phone', { mode })
-  return { status: 'ok' }
-}
-
 /**
- * Drive a post-search dialog (deep dig / smart generation) from the phone.
- * The renderer's flow handlers re-check the current dialog kind, so a stale
- * action from a phone that is behind on snapshots is a safe no-op.
+ * Close the smart-generation result dialog from the phone. The renderer's
+ * handler re-checks the dialog kind, so a stale action is a safe no-op.
  */
-export function handleLanFlowAction(action: 'confirm' | 'skip' | 'close'): LanSearchStatusResponse {
+export function handleLanFlowAction(): LanSearchStatusResponse {
   if (!canAcceptLanSearchControl()) {
     return { status: 'unavailable', message: '桌面端正在搜索，请稍后再试' }
   }
-  const channel = action === 'confirm'
-    ? 'lan:flow-confirm'
-    : action === 'skip'
-      ? 'lan:flow-skip'
-      : 'lan:flow-close'
-  broadcastToWindows(channel)
-  logger.info('lan.search', 'search flow action from phone', { action })
+  broadcastToWindows('lan:flow-close')
+  logger.info('lan.search', 'smart generation dialog closed from phone')
   return { status: 'ok' }
 }
 
@@ -414,7 +394,6 @@ export async function applyLanServer(): Promise<LanServerStatus> {
         getState: getLanSearchState,
         setInput: handleLanSearchInput,
         run: handleLanSearchRun,
-        setMode: handleLanSearchMode,
         flow: handleLanFlowAction
       }
     })

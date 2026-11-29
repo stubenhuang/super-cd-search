@@ -155,22 +155,16 @@ export interface LanCatalogAddedEvent {
 
 /**
  * Stages of the desktop search state machine as mirrored to the phone.
- * `deep-dig-prompt` / `smart-prompt` are desktop-side confirmation dialogs;
- * the phone shows a "waiting for the desktop" message.
+ * `smart-running` / `smart-cancelled` / `smart-done` drive the phone's
+ * automatic detail-generation dialog.
  */
 export type LanSearchPhase =
   | 'idle'
   | 'searching'
-  | 'deep-dig-prompt'
-  | 'deep-search'
-  | 'smart-prompt'
   | 'smart-running'
   | 'smart-cancelled'
   | 'smart-done'
   | 'done'
-
-/** Search mode of the desktop pipeline, mirrored to the phone. */
-export type LanSearchMode = 'standard' | 'deep'
 
 /** Per-platform status of one catalog number during a desktop search run. */
 export interface LanSearchCatalogProgress {
@@ -187,10 +181,8 @@ export interface LanSearchState {
   phase: LanSearchPhase
   /** Desktop search box text (phone edits replace it; desktop edits mirror back). */
   input: string
-  /** Matches the desktop search box disabled condition (isLoading / isCancelling / isDeepSearching). */
+  /** Matches the desktop search box disabled condition (isLoading / isCancelling). */
   busy: boolean
-  /** Search mode currently selected on the desktop. */
-  searchMode: LanSearchMode
   /** Catalog numbers shown in the current progress panel. */
   catalogs: string[]
   /** Platforms shown in the current progress panel. */
@@ -205,10 +197,6 @@ export interface LanSearchState {
   stageTotal?: number
   /** Catalog number being processed by the smart-generation stage. */
   stageCatalog?: string
-  /** Catalog count shown in the deep-dig / smart-generation confirmation dialogs. */
-  flowCount?: number
-  /** Platforms offered in the deep-dig confirmation dialog (phase `deep-dig-prompt`). */
-  flowPlatforms?: string[]
   /** Failed generation count shown in the smart-generation done dialog. */
   flowFailed?: number
 }
@@ -231,12 +219,10 @@ export interface Settings {
   apify?: ApifySettings
   /** Feishu Bitable sink configuration for search-result archiving. */
   feishu?: FeishuSettings
-  /** Platforms queried by the standard search mode. */
-  standardPlatforms?: Platform[]
-  /** Platforms queried by the deep search mode. */
-  deepPlatforms?: Platform[]
-  /** Skip product-detail page navigations for a faster, lower-traffic search. */
-  fastMode?: boolean
+  /** Platforms selected in the search-page source picker; every search queries exactly these. */
+  searchPlatforms?: Platform[]
+  /** Run LLM detail generation automatically after a search completes. */
+  autoSmartGenerate?: boolean
   /** Currency used to display prices in the UI. */
   displayCurrency?: DisplayCurrency
   /** Enable the LAN-only HTTP server so a phone can connect via QR code. */

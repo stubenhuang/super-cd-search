@@ -30,9 +30,8 @@ const settings: Settings = {
       tower: true
     }
   },
-  standardPlatforms: ['discogs', 'tower'],
-  deepPlatforms: ['discogs', 'ebay', 'hmv'],
-  fastMode: true,
+  searchPlatforms: ['discogs', 'tower'],
+  autoSmartGenerate: true,
   displayCurrency: 'CNY',
   lanEnabled: true,
   lanHost: '192.168.1.5',

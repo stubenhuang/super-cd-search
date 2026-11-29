@@ -1,8 +1,8 @@
 /**
  * Pure helpers for the search progress state. The renderer keeps progress as a
  * flat `Map<key, status>` where each key is `catalogNumber:platform`; this
- * module owns that key format plus the aggregation / filtering / counting logic
- * so it stays testable without a DOM or Electron.
+ * module owns that key format plus the aggregation logic so it stays testable
+ * without a DOM or Electron.
  */
 
 export const PROGRESS_KEY_SEPARATOR = ':'
@@ -48,49 +48,3 @@ export function buildProgressByCatalog(
   return map
 }
 
-/**
- * Remove every `catalogs × platforms` cross entry from the progress map. Used
- * at the start of a deep-dig pass so leftover terminal statuses from the
- * standard search don't flash the bar to 100% before the dig reports its own
- * progress. Returns the original map reference when nothing was removed so
- * React can skip a re-render.
- */
-export function clearProgressEntries(
-  statuses: Map<string, string>,
-  catalogs: readonly string[],
-  platforms: readonly string[]
-): Map<string, string> {
-  const catalogSet = new Set(catalogs)
-  const platformSet = new Set(platforms)
-  let next: Map<string, string> | null = null
-  for (const key of statuses.keys()) {
-    const parsed = parseProgressKey(key)
-    if (!parsed) continue
-    if (!catalogSet.has(parsed.catalogNumber) || !platformSet.has(parsed.platform)) continue
-    if (next === null) next = new Map(statuses)
-    next.delete(key)
-  }
-  return next ?? statuses
-}
-
-/**
- * Count catalog numbers whose every platform has reached a terminal status.
- * Only catalogs with a complete platform row (size === platforms.length)
- * qualify, mirroring the deep-dig progress semantics.
- */
-export function countCompletedCatalogs(
-  byCatalog: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  catalogs: readonly string[],
-  platforms: readonly string[]
-): number {
-  let count = 0
-  for (const catalogNumber of catalogs) {
-    const statuses = byCatalog.get(catalogNumber)
-    if (!statuses) continue
-    if (statuses.size !== platforms.length) continue
-    if (platforms.every(platform => isTerminalStatus(statuses.get(platform)))) {
-      count++
-    }
-  }
-  return count
-}

@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { BrowserWindow } from 'electron'
+import type { Platform } from '../src/shared/types'
+
+/** Explicit platform list so these tests don't depend on the default picker selection. */
+const ALL_TEXT_PLATFORMS: Platform[] = [
+  'discogs', 'ebay', 'kojima', 'hmv', 'yahoo', 'cdjapan', 'tower'
+]
 
 const {
   mockQueryDiscogs, mockQueryEbay, mockQueryKojima, mockQueryHmv, mockQueryYahoo,
@@ -88,7 +94,7 @@ afterEach(() => {
 
 describe('executeBatchQuery', () => {
   it('runs all platforms for each catalog number and normalizes input', async () => {
-    const results = await executeBatchQuery(['uccg90530', 'UICD-6234'])
+    const results = await executeBatchQuery(['uccg90530', 'UICD-6234'], ALL_TEXT_PLATFORMS)
 
     expect(results.map(r => r.catalogNumber)).toEqual(['UCCG-90530', 'UICD-6234'])
     expect(results[0].results).toHaveLength(7)
@@ -136,7 +142,7 @@ describe('executeBatchQuery', () => {
     mockQueryCdjapan.mockImplementation(async () => { called.push('cdjapan'); return found('cdjapan') })
     mockQueryTower.mockImplementation(async () => { called.push('tower'); return found('tower') })
 
-    const results = await executeBatchQuery(['X-1'])
+    const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
 
     // Fast platforms must not wait for the slow one.
     expect(called).toEqual(['ebay', 'kojima', 'hmv', 'yahoo', 'cdjapan', 'tower', 'discogs'])
@@ -162,7 +168,7 @@ describe('executeBatchQuery', () => {
   it('records per-platform errors and continues with other platforms', async () => {
     mockQueryEbay.mockRejectedValue(new Error('eBay is down'))
 
-    const results = await executeBatchQuery(['X-1'])
+    const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
     const ebayResult = results[0].results.find(r => r.platform === 'ebay')
     expect(ebayResult).toMatchObject({ status: 'error', error: 'eBay is down' })
     expect(results[0].results).toHaveLength(7)

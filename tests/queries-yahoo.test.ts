@@ -195,20 +195,23 @@ describe('queryYahoo', () => {
     expect(second.details).toMatchObject({ format: 'CD' })
   })
 
-  it('skips the product page navigation in fast mode', async () => {
+  it('always navigates to the product page (legacy fast mode key is ignored)', async () => {
+    // A leftover `fastMode` value from an older install must not skip details.
     mockGetSetting.mockImplementation((key: string) => {
       if (key === 'fastMode') return true
       return undefined
     })
     const { page, browser } = createYahooPage()
+    page.evaluate = createDomEvaluate([
+      '<table><tr><th>フォーマット</th><td>CD</td></tr></table>'
+    ])
     mockBrowserPool.acquire.mockResolvedValue({ browser, page })
 
     const result = await runWithFakeTimers(() => queryYahoo('ABC-123'))
 
     expect(result.status).toBe('found')
-    expect(result.priceMin).toBe(13.27)
-    expect(result.details).toBeUndefined()
-    // Only the search page is loaded; no product page navigation happens.
-    expect(page.goto).toHaveBeenCalledTimes(1)
+    expect(result.details).toMatchObject({ format: 'CD' })
+    // Search page + product page: the detail navigation is unconditional.
+    expect(page.goto).toHaveBeenCalledTimes(2)
   })
 })

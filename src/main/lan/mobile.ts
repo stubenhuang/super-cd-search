@@ -67,17 +67,6 @@ export const MOBILE_PAGE_HTML = `<!doctype html>
   }
   .search-card { padding: 16px 14px 12px; }
   .search-controls { display: flex; align-items: stretch; gap: 8px; margin-top: 10px; }
-  .mode-switch {
-    flex-shrink: 0; display: flex; gap: 2px; padding: 3px;
-    border-radius: 12px; background: rgba(44,37,32,.08);
-  }
-  @media (prefers-color-scheme: dark) { .mode-switch { background: rgba(245,238,227,.08); } }
-  .mode-btn {
-    padding: 9px 14px; border: none; border-radius: 10px;
-    background: transparent; color: inherit; font-size: 14px; cursor: pointer;
-  }
-  .mode-btn.active { background: #fefefe; color: #2c2520; box-shadow: 0 1px 6px rgba(44,37,32,.14); }
-  @media (prefers-color-scheme: dark) { .mode-btn.active { background: #3a3228; color: #f5eee3; } }
   .search-run { flex: 1; padding: 11px 12px; font-size: 16px; border-radius: 12px; }
   .scan-row {
     width: 100%; margin-top: 12px; padding: 14px; border-radius: 14px; font-size: 16px;
@@ -176,13 +165,10 @@ export const MOBILE_PAGE_HTML = `<!doctype html>
   .flow-dialog-title { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
   .flow-dialog-body { font-size: 13px; line-height: 1.7; opacity: .88; overflow-wrap: anywhere; }
   .flow-dialog-hint { margin: 6px 0 0; font-size: 12px; opacity: .7; }
-  .flow-dialog-platforms { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
   .flow-dialog-actions { display: flex; gap: 8px; margin-top: 14px; }
   .flow-dialog-actions button {
     flex: 1; padding: 11px 10px; border-radius: 10px; font-size: 14px;
   }
-  .flow-btn-secondary { background: transparent; border: 1px solid rgba(44,37,32,.25); color: inherit; }
-  @media (prefers-color-scheme: dark) { .flow-btn-secondary { border-color: rgba(245,238,227,.3); } }
   .flow-btn-primary {
     background: #b8860b; color: #2c2520; border: 1px solid transparent;
   }
@@ -203,10 +189,6 @@ export const MOBILE_PAGE_HTML = `<!doctype html>
       <p class="intro">与电脑端搜索框同步，由电脑端执行搜索</p>
       <textarea id="search-input" rows="10" placeholder="输入目录号，多个用逗号或换行分隔（最多 10 个）" autocomplete="off" enterkeyhint="done"></textarea>
       <div class="search-controls">
-        <div class="mode-switch" role="group" aria-label="搜索模式">
-          <button id="mode-standard" class="mode-btn active" type="button">标准</button>
-          <button id="mode-deep" class="mode-btn" type="button">深度</button>
-        </div>
         <button id="search-run" class="primary search-run" type="button">🔍 搜索</button>
       </div>
       <div id="search-status" class="status" hidden></div>
@@ -253,8 +235,6 @@ export const MOBILE_APP_JS = `(function () {
   var searchProgressFill = byId('search-progress-fill');
   var searchProgressSummary = byId('search-progress-summary');
   var searchCatalogs = byId('search-catalogs');
-  var modeStandard = byId('mode-standard');
-  var modeDeep = byId('mode-deep');
 
   var flowDialog = byId('flow-dialog');
   var flowDialogTitle = byId('flow-dialog-title');
@@ -285,43 +265,7 @@ export const MOBILE_APP_JS = `(function () {
     searchStatus.innerHTML = '';
   }
 
-  function setModeButtons(mode) {
-    var isDeep = mode === 'deep';
-    modeStandard.classList.toggle('active', !isDeep);
-    modeDeep.classList.toggle('active', isDeep);
-  }
-
-  function postSearchMode(mode) {
-    return fetch('/api/search/mode', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: mode })
-    }).then(function (response) {
-      return response.json().catch(function () { return null; }).then(function (data) {
-        if (response.status === 409 && data) data.status = 'unavailable';
-        if (!response.ok || !data || data.status !== 'ok') {
-          throw new Error((data && data.message) || '模式切换失败，请重试');
-        }
-      });
-    });
-  }
-
-  modeStandard.addEventListener('click', function () {
-    setModeButtons('standard');
-    postSearchMode('standard').catch(function (err) {
-      toast(err.message || '模式切换失败，请重试');
-    });
-  });
-
-  modeDeep.addEventListener('click', function () {
-    setModeButtons('deep');
-    postSearchMode('deep').catch(function (err) {
-      toast(err.message || '模式切换失败，请重试');
-    });
-  });
-
-  /* ---------- post-search flow dialogs (deep dig / smart generation) ---------- */
+  /* ---------- post-search smart-generation dialogs ---------- */
 
   function showFlowDialog(title, bodyHtml, actionsHtml) {
     flowDialogTitle.textContent = title;
@@ -370,24 +314,7 @@ export const MOBILE_APP_JS = `(function () {
 
   function renderFlowDialog(state) {
     var phase = state.phase;
-    if (phase === 'deep-dig-prompt') {
-      var platformNames = (state.flowPlatforms || []).map(function (p) {
-        return QUERY_PLATFORM_LABELS[p] || p;
-      }).join(' / ');
-      showFlowDialog(
-        '深挖',
-        '有 ' + (Number(state.flowCount) || 0) + ' 个编号在标准搜索中未找到结果。深挖将对这些编号追加查询更多平台（' + escapeHtml(platformNames) + '），结果更全但耗时更长。',
-        '<button type="button" class="flow-btn-secondary" data-flow="skip">跳过</button>' +
-        '<button type="button" class="flow-btn-primary" data-flow="confirm">执行深挖</button>'
-      );
-    } else if (phase === 'smart-prompt') {
-      showFlowDialog(
-        '智能生成',
-        '检测到 ' + (Number(state.flowCount) || 0) + ' 个编号的详情字段不完整（厂牌 / 格式 / 国家 / 发行日期 / 类型）。智能生成将逐个访问平台商品页并调用已配置的 LLM 补齐缺失字段；多个编号时耗时较长，并会消耗 LLM API 额度。',
-        '<button type="button" class="flow-btn-secondary" data-flow="skip">跳过</button>' +
-        '<button type="button" class="flow-btn-primary" data-flow="confirm">开始智能生成</button>'
-      );
-    } else if (phase === 'smart-running') {
+    if (phase === 'smart-running') {
       var stageIndex = Number(state.stageIndex) || 0;
       var stageTotal = Number(state.stageTotal) || 0;
       var stageCatalog = state.stageCatalog || '';
@@ -395,6 +322,12 @@ export const MOBILE_APP_JS = `(function () {
         '智能生成',
         '<span class="spinner"></span>正在智能生成（' + stageIndex + '/' + stageTotal + '）：' + escapeHtml(stageCatalog) + '…',
         ''
+      );
+    } else if (phase === 'smart-cancelled') {
+      showFlowDialog(
+        '智能生成',
+        '<p>智能生成已取消</p>',
+        '<button type="button" class="flow-btn-primary" data-flow="close">关闭</button>'
       );
     } else if (phase === 'smart-done') {
       var failed = Number(state.flowFailed) || 0;
@@ -493,9 +426,6 @@ export const MOBILE_APP_JS = `(function () {
     var busy = !!state.busy;
     searchInput.disabled = busy;
     searchRun.disabled = busy;
-    modeStandard.disabled = busy;
-    modeDeep.disabled = busy;
-    setModeButtons(state.searchMode === 'deep' ? 'deep' : 'standard');
 
     // Mirror the desktop search box, but never clobber what the user is typing.
     if (document.activeElement !== searchInput && state.input !== searchInput.value) {
@@ -503,7 +433,7 @@ export const MOBILE_APP_JS = `(function () {
     }
 
     var phase = state.phase || 'idle';
-    var showProgress = phase === 'searching' || phase === 'deep-search';
+    var showProgress = phase === 'searching';
     searchProgress.hidden = !showProgress;
     if (showProgress) {
       var percent = Math.max(0, Math.min(100, Number(state.percent) || 0));
@@ -511,7 +441,6 @@ export const MOBILE_APP_JS = `(function () {
       var total = Number(state.total) || 0;
       var completed = Math.min(Number(state.completed) || 0, total);
       var summaryText = '已完成 ' + completed + ' / ' + total + '（' + percent + '%）';
-      if (phase === 'deep-search') summaryText = '深度搜索中 · ' + summaryText;
       searchProgressSummary.textContent = summaryText;
 
       var platformStatus = {};
@@ -533,14 +462,14 @@ export const MOBILE_APP_JS = `(function () {
       searchCatalogs.innerHTML = catalogsHtml;
     }
 
-    // Post-search dialogs (deep dig / smart generation) render as an overlay.
+    // Post-search smart-generation dialogs render as an overlay.
     renderFlowDialog(state);
 
     if (state.error) {
       showSearch('error', escapeHtml(state.error));
     } else if (phase === 'done' && !busy) {
       showSearch('success', '搜索完成');
-    } else if (phase === 'searching' || phase === 'deep-search') {
+    } else if (phase === 'searching') {
       // The progress panel above is the status display for running searches.
       hideSearchStatus();
     }

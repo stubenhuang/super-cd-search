@@ -9,16 +9,16 @@ import { logger } from '../logger'
  * The scaffold every platform query shares, in one place.
  *
  * Each `queryX(catalogNumber, signal)` used to open with the same ten lines —
- * abort check, "query start" log, cache lookup with the mode-dependent context,
+ * abort check, "query start" log, cache lookup with the per-source context,
  * `try { run } catch { queryError }`, a second abort check, then the cache
- * write. Copying it nine times meant every change (a new log line, the fast
- * mode cache context, the Taobao timeout mapping) had to be made nine times,
- * and the copies had already drifted in how they worded the error fallback.
+ * write. Copying it nine times meant every change (a new log line, the cache
+ * context, the Taobao timeout mapping) had to be made nine times, and the
+ * copies had already drifted in how they worded the error fallback.
  *
  * Per-platform differences are configuration, not structure:
  * - `tag` keeps the log tags (`queries.tower`, …) unchanged;
- * - `cacheContext` carries the fast/full mode split (undefined → `default`,
- *   which is what `cache.ts` already defaults to);
+ * - `cacheContext` namespaces cache entries per lookup variant (undefined →
+ *   `default`, which is what `cache.ts` already defaults to);
  * - `run` holds the platform-specific scrape, including the API→web fallbacks
  *   of Discogs/eBay;
  * - `mapError` lets a platform turn its own deadline into a retryable result

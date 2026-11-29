@@ -9,7 +9,7 @@ import { queryXianyu } from '../queries/xianyu'
 import { queryTaobao } from '../queries/taobao'
 import { notFound } from '../queries/types'
 import { normalizeCatalogNumber } from '../../shared/utils'
-import { PLATFORMS, IMAGE_PLATFORMS, DEFAULT_DEEP_PLATFORMS } from '../../shared/platforms'
+import { PLATFORMS, IMAGE_PLATFORMS, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
 import { QueryEvents } from '../../shared/events'
 import { logger } from '../logger'
 import { downloadImage } from '../image'
@@ -284,7 +284,7 @@ export function cancelBatchQuery(): void {
 
 // Default to the free text platforms. Taobao is a paid Apify source and must
 // stay opt-in even though it is now a text/catalog-number platform.
-export async function executeBatchQuery(catalogNumbers: string[], platforms: Platform[] = DEFAULT_DEEP_PLATFORMS): Promise<BatchQueryResult[]> {
+export async function executeBatchQuery(catalogNumbers: string[], platforms: Platform[] = DEFAULT_SEARCH_PLATFORMS): Promise<BatchQueryResult[]> {
   const batchStartedAt = Date.now()
   logger.debug('orchestrator', 'execute batch query start', { requestedCatalogNumbers: catalogNumbers, platforms })
   if (abortController) {
