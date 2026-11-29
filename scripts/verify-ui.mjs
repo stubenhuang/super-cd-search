@@ -318,6 +318,24 @@ try {
   check('账号管理弹窗提供平台 / 备注名 / 发布页地址',
     (await window.locator('.listing-account-form select').count()) === 1 &&
     (await window.locator('.listing-account-form input').count()) === 2)
+  // Unstyled buttons fall back to the UA's black buttontext, which is almost
+  // invisible on the dark dialog surface.
+  const closeButtonColors = await window.locator('.listing-modal-footer button', { hasText: '关闭' }).evaluate(el => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--text-secondary)'
+    document.body.appendChild(probe)
+    const expected = getComputedStyle(probe).color
+    probe.remove()
+    return {
+      color: getComputedStyle(el).color,
+      expected,
+      background: getComputedStyle(el).backgroundColor
+    }
+  })
+  check('关闭按钮使用主题次级文字色（非默认黑字）',
+    closeButtonColors.color === closeButtonColors.expected &&
+    closeButtonColors.color !== 'rgb(0, 0, 0)',
+    JSON.stringify(closeButtonColors))
   await window.screenshot({ path: join(ARTIFACTS, 'shot-2b-listing-accounts.png') })
   checkScreenshot('账号管理弹窗', join(ARTIFACTS, 'shot-2b-listing-accounts.png'))
   await window.locator('.listing-modal-footer button', { hasText: '关闭' }).click()

@@ -165,6 +165,7 @@
   border: 1px solid var(--border-medium);
   border-radius: 7px;
   background: var(--bg-secondary);
+  color: var(--text-primary);
   font-family: var(--font-body);
   font-size: 12px;
   cursor: pointer;
@@ -407,6 +408,7 @@
   border: 1px solid var(--border-medium);
   border-radius: 6px;
   background: var(--bg-card);
+  color: var(--text-secondary);
   font-family: var(--font-body);
   font-size: 11px;
   cursor: pointer;
@@ -449,6 +451,7 @@
   border: 1px solid var(--border-medium);
   border-radius: 7px;
   background: var(--bg-card);
+  color: var(--text-secondary);
   font-family: var(--font-body);
   font-size: 12px;
   cursor: pointer;
