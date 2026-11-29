@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { ArchivedListing, ListingTabSnapshot } from '../src/shared/listing'
 import {
   accountPartition,
+  discogsReleaseUrl,
   emptyBrowserState,
   isAllowedListingUrl,
   listingMatchesQuery,
@@ -67,6 +68,21 @@ describe('listing shared helpers', () => {
     expect(isAllowedListingUrl('javascript:alert(1)')).toBe(false)
     expect(isAllowedListingUrl('not a url')).toBe(false)
     expect(isAllowedListingUrl('https://nottaobao.com/')).toBe(false)
+  })
+
+  it('allows Discogs hosts but not lookalikes', () => {
+    expect(isAllowedListingUrl('https://www.discogs.com/release/24580325')).toBe(true)
+    expect(isAllowedListingUrl('https://api.discogs.com/oauth/authorize')).toBe(true)
+    expect(isAllowedListingUrl('https://www.discogs.com.evil.com/release/1')).toBe(false)
+  })
+
+  it('accepts Discogs accounts with a safe default URL', () => {
+    const accounts = normalizeListingAccounts([
+      { id: 'discogs-1', platform: 'discogs', label: '主号', publishUrl: 'https://evil.com/' }
+    ])
+    expect(accounts).toHaveLength(1)
+    expect(accounts[0]?.platform).toBe('discogs')
+    expect(accounts[0]?.publishUrl).toBe('https://www.discogs.com/')
   })
 
   it('normalizes accounts defensively', () => {
@@ -165,5 +181,55 @@ describe('listing copy helpers', () => {
     expect(price).toContain('Discogs: $10.00 - $20.00')
     expect(price).toContain('eBay: $30.00 - $40.00')
     expect(buildListingPriceText({ item: item({ results: [] }), currency: 'USD', rate: null })).toBe('暂无价格')
+  })
+})
+
+describe('discogsReleaseUrl', () => {
+  const discogsResult = (extra: Partial<QueryResult> = {}): QueryResult => ({
+    platform: 'discogs',
+    name: 'Animals',
+    artist: 'Pink Floyd',
+    priceMin: 10,
+    priceMax: 20,
+    coverUrl: null,
+    link: null,
+    status: 'found',
+    ...extra
+  })
+
+  it('canonicalizes the restored release link', () => {
+    expect(discogsReleaseUrl({ results: [discogsResult({ link: 'https://www.discogs.com/release/24580325' })] }))
+      .toBe('https://www.discogs.com/release/24580325')
+    expect(discogsReleaseUrl({ results: [discogsResult({ link: 'https://discogs.com/release/999/?ref=search' })] }))
+      .toBe('https://www.discogs.com/release/999')
+  })
+
+  it('rejects external, non-https and non-release links', () => {
+    for (const link of [
+      'https://evil.com/release/1',
+      'http://www.discogs.com/release/1',
+      'https://www.discogs.com.evil.com/release/1',
+      'https://www.discogs.com/master/123',
+      'javascript:alert(1)'
+    ]) {
+      expect(discogsReleaseUrl({ results: [discogsResult({ link })] })).toBeNull()
+    }
+  })
+
+  it('falls back to raw scraper rows', () => {
+    expect(discogsReleaseUrl({ results: [discogsResult({ rawItems: [{ uri: '/release/777' }] })] }))
+      .toBe('https://www.discogs.com/release/777')
+    expect(discogsReleaseUrl({ results: [discogsResult({ rawItems: [{ id: 888 }] })] }))
+      .toBe('https://www.discogs.com/release/888')
+    expect(discogsReleaseUrl({
+      results: [discogsResult({ rawItems: [{ releaseUrl: 'https://www.discogs.com/release/999' }] })]
+    })).toBe('https://www.discogs.com/release/999')
+  })
+
+  it('returns null when no usable Discogs release exists', () => {
+    expect(discogsReleaseUrl({ results: [] })).toBeNull()
+    expect(discogsReleaseUrl({ results: [result('ebay')] })).toBeNull()
+    expect(discogsReleaseUrl({ results: [discogsResult({ rawItems: [{ id: 'not-a-number' }] })] })).toBeNull()
+    expect(discogsReleaseUrl({ results: [discogsResult({ status: 'not_found', link: null })] })).toBeNull()
   })
 })

@@ -8,6 +8,7 @@ import {
   getListingAccounts,
   getListingBrowserState,
   navigateListing,
+  openListingBrowser,
   setListingAccounts,
   setListingBounds
 } from '../src/main/listing/browser-shell'
@@ -52,6 +53,12 @@ describe('listing browser shell (no window attached)', () => {
     expect(() => setListingBounds({ x: Number.NaN, y: 0, width: 1, height: 1 })).not.toThrow()
     expect(closeListingBrowser().open).toBe(false)
     expect(() => disposeListingViews()).not.toThrow()
+  })
+
+  it('refuses to open a browser for an unknown account', () => {
+    const state = openListingBrowser('missing-account')
+    expect(state.open).toBe(false)
+    expect(state.error).toContain('账号不存在')
   })
 })
 

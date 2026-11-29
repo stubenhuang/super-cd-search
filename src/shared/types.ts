@@ -3,7 +3,7 @@ export type QueryStatus = 'found' | 'not_found' | 'error' | 'challenge'
 export type DisplayCurrency = 'USD' | 'CNY'
 
 /** Platforms supported by the 上架 (listing) page. */
-export type ListingPlatform = 'taobao' | 'xianyu'
+export type ListingPlatform = 'taobao' | 'xianyu' | 'discogs'
 
 /**
  * One seller account. Credentials are never stored: the login session lives in

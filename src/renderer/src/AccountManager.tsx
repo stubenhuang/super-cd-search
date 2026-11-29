@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { ListingAccount, ListingPlatform } from './electron-api'
 import { DEFAULT_PUBLISH_URL, sanitizeAccountId } from '../../shared/listing'
 import { useI18n } from './i18n'
+import { LISTING_PLATFORMS, LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
 
 interface AccountManagerProps {
   accounts: ListingAccount[]
@@ -70,7 +71,7 @@ export function AccountManager({ accounts, onSave, onClose }: AccountManagerProp
           {draft.map(account => (
             <div key={account.id} className="listing-account-row">
               <span className="listing-platform-pill">
-                {account.platform === 'taobao' ? t('listing.accounts.taobao') : t('listing.accounts.xianyu')}
+                {t(LISTING_PLATFORM_LABEL_KEYS[account.platform])}
               </span>
               <div className="listing-account-info">
                 <strong>{account.label}</strong>
@@ -90,8 +91,9 @@ export function AccountManager({ accounts, onSave, onClose }: AccountManagerProp
           <label>
             {t('listing.accounts.platform')}
             <select value={platform} onChange={event => setPlatform(event.target.value as ListingPlatform)}>
-              <option value="taobao">{t('listing.accounts.taobao')}</option>
-              <option value="xianyu">{t('listing.accounts.xianyu')}</option>
+              {LISTING_PLATFORMS.map(value => (
+                <option key={value} value={value}>{t(LISTING_PLATFORM_LABEL_KEYS[value])}</option>
+              ))}
             </select>
           </label>
           <label>

@@ -86,16 +86,21 @@ export const LISTING_CHROME_UA =
 /** Default entry points. Accounts may override them with their own publish URL. */
 export const DEFAULT_PUBLISH_URL: Record<ListingPlatform, string> = {
   taobao: 'https://seller.taobao.com/',
-  xianyu: 'https://www.goofish.com/'
+  xianyu: 'https://www.goofish.com/',
+  // Discogs has no single publish form: accounts fall back to the site root,
+  // while a real listing opens the matching release page instead.
+  discogs: 'https://www.discogs.com/'
 }
 
 /**
- * Login flows hop across several Alibaba-owned domains. Suffix matching keeps
- * those working while still blocking arbitrary external navigation.
+ * Login flows hop across several Alibaba-owned domains. Discogs is added for
+ * its release/sell/inventory pages and its OAuth subdomains. Suffix matching
+ * keeps those working while still blocking arbitrary external navigation.
  */
 const ALLOWED_HOST_SUFFIXES = [
   'taobao.com', 'goofish.com', 'tmall.com', 'alibaba.com',
-  'alicdn.com', 'alipay.com', 'tbcdn.cn', 'aliyun.com', 'taobao.net'
+  'alicdn.com', 'alipay.com', 'tbcdn.cn', 'aliyun.com', 'taobao.net',
+  'discogs.com'
 ]
 
 export function accountPartition(accountId: string): string {
@@ -130,7 +135,69 @@ function safeString(value: unknown, maxLength = 500): string {
 }
 
 function isListingPlatform(value: unknown): value is ListingPlatform {
-  return value === 'taobao' || value === 'xianyu'
+  return value === 'taobao' || value === 'xianyu' || value === 'discogs'
+}
+
+const DISCOGS_RELEASE_ORIGIN = 'https://www.discogs.com'
+
+/**
+ * Normalize a possibly user-editable archive link into a canonical, safe
+ * release URL. Only https links on discogs.com with a numeric /release/ path
+ * are accepted, so a tampered resultsJson cell cannot inject an external URL
+ * into the embedded browser.
+ */
+function normalizeDiscogsReleaseUrl(raw: string | null): string | null {
+  if (!raw) return null
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol !== 'https:') return null
+    const host = parsed.hostname.toLowerCase()
+    if (host !== 'discogs.com' && !host.endsWith('.discogs.com')) return null
+    const id = /^\/release\/(\d+)\/?$/.exec(parsed.pathname)?.[1]
+    return id ? `${DISCOGS_RELEASE_ORIGIN}/release/${id}` : null
+  } catch {
+    return null
+  }
+}
+
+function releaseIdFromRaw(value: unknown): string | null {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value > 0 ? String(value) : null
+  }
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  const fromUri = /^\/release\/(\d+)\/?$/.exec(trimmed)?.[1]
+  if (fromUri) return fromUri
+  return /^\d+$/.test(trimmed) ? trimmed : null
+}
+
+/**
+ * Discogs listings start from a release page ("Sell a copy"), not a generic
+ * publish form. Prefer the restored product link, then fall back to the raw
+ * scraper rows. Returns null when the archive has no usable release, so the
+ * caller can open the account's configurable default URL instead.
+ */
+export function discogsReleaseUrl(item: Pick<ArchivedListing, 'results'>): string | null {
+  const discogs =
+    item.results.find(result => result.platform === 'discogs' && result.status === 'found') ??
+    item.results.find(result => result.platform === 'discogs')
+  if (!discogs) return null
+
+  const fromLink = normalizeDiscogsReleaseUrl(discogs.link)
+  if (fromLink) return fromLink
+
+  for (const raw of discogs.rawItems ?? []) {
+    for (const key of ['uri', 'id', 'release_id', 'releaseId', 'releaseUrl']) {
+      const value = raw[key]
+      if (typeof value === 'string') {
+        const fromUrl = normalizeDiscogsReleaseUrl(value)
+        if (fromUrl) return fromUrl
+      }
+      const id = releaseIdFromRaw(value)
+      if (id) return `${DISCOGS_RELEASE_ORIGIN}/release/${id}`
+    }
+  }
+  return null
 }
 
 /**

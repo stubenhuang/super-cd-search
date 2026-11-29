@@ -4,6 +4,7 @@ import {
   DEFAULT_PUBLISH_URL,
   isAllowedListingUrl,
   LISTING_CHROME_UA,
+  MAX_LISTING_TABS_PER_ACCOUNT,
   mergeAccountTabs,
   normalizeListingAccounts,
   type ListingBrowserState,
@@ -281,6 +282,38 @@ export function openListingBrowser(accountId: string, targetUrl?: string): Listi
     }
     ids = orderByAccount.get(accountId) ?? []
   }
+
+  // A product-specific URL (e.g. a Discogs release page) must open the right
+  // page every time, even when this account already has tabs from a previous
+  // product. Reuse an exact match, otherwise add a tab; recycle the oldest one
+  // once the per-account cap is reached.
+  if (targetUrl && isAllowedListingUrl(targetUrl)) {
+    const existing = ids.find(id => {
+      const entry = tabs.get(id)
+      return entry && !entry.wc.isDestroyed() && entry.url === targetUrl
+    })
+    if (existing) {
+      activateTab(existing)
+      return getListingBrowserState()
+    }
+    const currentIds = orderByAccount.get(accountId) ?? []
+    if (currentIds.length >= MAX_LISTING_TABS_PER_ACCOUNT) {
+      const recycled = currentIds[0]
+      const entry = recycled ? tabs.get(recycled) : undefined
+      if (recycled && entry && !entry.wc.isDestroyed()) {
+        entry.url = targetUrl
+        void entry.wc.loadURL(targetUrl).catch(err => {
+          logger.warn('listing.view', 'recycled tab navigation failed', { error: errorMessage(err) })
+        })
+        activateTab(recycled)
+        return getListingBrowserState()
+      }
+    }
+    const created = createTab(accountId, targetUrl)
+    if (created) activateTab(created)
+    return getListingBrowserState()
+  }
+
   const preferred = activeByAccount.get(accountId) ?? storedActive(accountId)
   const chosen = preferred && ids.includes(preferred) ? preferred : ids[ids.length - 1]
   if (chosen) activateTab(chosen)

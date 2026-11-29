@@ -318,6 +318,10 @@ try {
   check('账号管理弹窗提供平台 / 备注名 / 发布页地址',
     (await window.locator('.listing-account-form select').count()) === 1 &&
     (await window.locator('.listing-account-form input').count()) === 2)
+  const platformOptions = await window.locator('.listing-account-form select option').allTextContents()
+  check('账号管理支持淘宝 / 闲鱼 / Discogs 三个平台',
+    platformOptions.length === 3 && platformOptions.includes('Discogs'),
+    JSON.stringify(platformOptions))
   // Unstyled buttons fall back to the UA's black buttontext, which is almost
   // invisible on the dark dialog surface.
   const closeButtonColors = await window.locator('.listing-modal-footer button', { hasText: '关闭' }).evaluate(el => {

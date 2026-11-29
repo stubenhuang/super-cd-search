@@ -334,6 +334,8 @@ const zh = {
   'listing.accounts.clearSession': '清除登录态',
   'listing.accounts.taobao': '淘宝',
   'listing.accounts.xianyu': '闲鱼',
+  'listing.accounts.discogs': 'Discogs',
+  'listing.discogs.noRelease': '未找到该商品的 Discogs 发行页链接，已打开账号默认地址',
   'listing.accounts.empty': '暂无账号',
   'listing.accounts.saved': '已保存',
   'listing.accounts.close': '关闭'

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ArchivedListing, DisplayCurrency, ListingAccount, ListingBrowserState } from './electron-api'
-import { emptyBrowserState, listingMatchesQuery } from '../../shared/listing'
+import { discogsReleaseUrl, emptyBrowserState, listingMatchesQuery } from '../../shared/listing'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
+import { LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
 import { AccountManager } from './AccountManager'
 import { ListingBrowserBar } from './ListingBrowserBar'
 import { ListingDetailDrawer } from './ListingDetailDrawer'
@@ -120,13 +121,21 @@ export function ListingPage() {
   const openAccount = useCallback(async (account: ListingAccount) => {
     setShowPicker(false)
     setActiveAccount(account)
+    // Discogs has no generic publish form: open the exact release page so the
+    // user can click "Sell a copy" there.
+    const releaseUrl = account.platform === 'discogs' && selected
+      ? discogsReleaseUrl(selected)
+      : null
+    if (account.platform === 'discogs' && selected && !releaseUrl) {
+      showNotice(t('listing.discogs.noRelease'), true)
+    }
     try {
-      const state = await window.electronAPI.openListingBrowser(account.id)
+      const state = await window.electronAPI.openListingBrowser(account.id, releaseUrl ?? undefined)
       setBrowser(state)
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err), false)
     }
-  }, [showNotice])
+  }, [selected, showNotice, t])
 
   const backToList = useCallback(async () => {
     await window.electronAPI.closeListingBrowser().catch(() => {})
@@ -179,7 +188,7 @@ export function ListingPage() {
                       {accounts.map(account => (
                         <button key={account.id} type="button" onClick={() => void openAccount(account)}>
                           <span className="listing-platform-pill">
-                            {account.platform === 'taobao' ? t('listing.accounts.taobao') : t('listing.accounts.xianyu')}
+                            {t(LISTING_PLATFORM_LABEL_KEYS[account.platform])}
                           </span>
                           {account.label}
                         </button>
