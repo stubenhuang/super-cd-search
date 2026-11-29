@@ -3,7 +3,9 @@ import {
   aggregateFieldTypes,
   emptySyncResult,
   FEISHU_AUTO_FIELDS,
+  FEISHU_FIELD_TYPE_CHECKBOX,
   FEISHU_IMAGE_FIELD,
+  FEISHU_LISTED_FIELD,
   FEISHU_PRIMARY_FIELD,
   FEISHU_RESULTS_FIELD,
   type FeishuRecordFields,
@@ -123,9 +125,13 @@ async function doSync(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
   try {
     // With the toggle off, keep the historical behaviour: image columns are
     // plain text and carry the URL string. Only opt-in users get type-17 columns
-    // created for them (existing columns are always read as-is).
-    const types = await ensureFields(settings, FEISHU_AUTO_FIELDS, {
-      fieldTypes: settings.syncImages ? aggregateFieldTypes() : undefined
+    // created for them (existing columns are always read as-is). The 已上架
+    // column must always be created as a checkbox, even when image sync is off.
+    const types = await ensureFields(settings, [...FEISHU_AUTO_FIELDS, FEISHU_LISTED_FIELD], {
+      fieldTypes: {
+        [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX,
+        ...(settings.syncImages ? aggregateFieldTypes() : {})
+      }
     })
     const catalogNumbers = list.map(row => row.catalogNumber)
     const ids = await findRecordIds(settings, catalogNumbers)

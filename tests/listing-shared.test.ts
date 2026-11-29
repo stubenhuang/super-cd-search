@@ -2,15 +2,21 @@ import { describe, it, expect } from 'vitest'
 import type { ArchivedListing, ListingTabSnapshot } from '../src/shared/listing'
 import {
   accountPartition,
+  compactCatalogKey,
   discogsReleaseUrl,
   emptyBrowserState,
+  filterArchivedListings,
+  formatListingTime,
   isAllowedListingUrl,
   listingMatchesQuery,
   mergeAccountTabs,
+  parseListingTimeInput,
   normalizeListingAccounts,
   normalizeTabState,
-  sanitizeAccountId
+  sanitizeAccountId,
+  sortArchivedByCreatedAt
 } from '../src/shared/listing'
+import { parseListedFlag } from '../src/shared/feishu'
 import {
   buildListingDetailText,
   buildListingImageUrls,
@@ -46,6 +52,9 @@ function item(extra: Partial<ArchivedListing> = {}): ArchivedListing {
       label: 'EMI', format: 'CD', country: 'Japan', released: '1977', genre: 'Rock'
     },
     results: [result('discogs'), result('ebay', { priceMin: 30, priceMax: 40 })],
+    createdAt: null,
+    listed: false,
+    recordId: 'rec-1',
     ...extra
   }
 }
@@ -144,6 +153,53 @@ describe('listing shared helpers', () => {
   })
 })
 
+describe('listing filters, catalog keys and time', () => {
+  const base = { query: '', onlyUnlisted: false, fromMs: null, toMs: null }
+
+  it('matches catalog numbers whether or not the hyphen is typed', () => {
+    const target = item({ catalogNumber: 'VRST-213' })
+    expect(listingMatchesQuery(target, 'VRST213')).toBe(true)
+    expect(listingMatchesQuery(target, 'vrst213')).toBe(true)
+    expect(listingMatchesQuery(target, 'vrst 213')).toBe(true)
+    expect(listingMatchesQuery(target, 'VRST-213')).toBe(true)
+    expect(listingMatchesQuery(item({ catalogNumber: 'VRST213' }), 'VRST-213')).toBe(true)
+    expect(listingMatchesQuery(target, 'VRST999')).toBe(false)
+    expect(listingMatchesQuery(target, 'Animals')).toBe(true)
+    expect(compactCatalogKey('vrst – 213')).toBe('VRST213')
+  })
+
+  it('filters by listed state and creation-time range', () => {
+    const a = item({ catalogNumber: 'A-1', createdAt: 1000, listed: false })
+    const b = item({ catalogNumber: 'B-1', createdAt: 2000, listed: true })
+    const c = item({ catalogNumber: 'C-1', createdAt: null, listed: false })
+    const rows = [a, b, c]
+    const names = (list: typeof rows): string[] => list.map(row => row.catalogNumber)
+
+    expect(names(filterArchivedListings(rows, { ...base, onlyUnlisted: true }))).toEqual(['A-1', 'C-1'])
+    expect(names(filterArchivedListings(rows, { ...base, fromMs: 1500, toMs: 2500 }))).toEqual(['B-1'])
+    expect(names(filterArchivedListings(rows, { ...base, toMs: 1500 }))).toEqual(['A-1'])
+    expect(names(filterArchivedListings(rows, { ...base, fromMs: 500, query: 'VRST213' }))).toEqual([])
+    expect(names(sortArchivedByCreatedAt(rows))).toEqual(['A-1', 'B-1', 'C-1'])
+  })
+
+  it('parses second-precision datetime-local inputs', () => {
+    expect(parseListingTimeInput('')).toBeNull()
+    expect(parseListingTimeInput('not a date')).toBeNull()
+    expect(parseListingTimeInput('2026-01-02T03:04:05')).toBe(new Date(2026, 0, 2, 3, 4, 5).getTime())
+  })
+
+  it('formats local second-precision timestamps and parses listed flags', () => {
+    expect(formatListingTime(null)).toBe('—')
+    expect(formatListingTime(Number.NaN)).toBe('—')
+    expect(formatListingTime(new Date(2026, 0, 2, 3, 4, 5).getTime())).toBe('2026-01-02 03:04:05')
+    expect(parseListedFlag(true)).toBe(true)
+    expect(parseListedFlag('已上架')).toBe(true)
+    expect(parseListedFlag([{ text: 'true', type: 'text' }])).toBe(true)
+    expect(parseListedFlag('false')).toBe(false)
+    expect(parseListedFlag(undefined)).toBe(false)
+  })
+})
+
 describe('listing copy helpers', () => {
   it('formats prices with both currencies', () => {
     expect(formatListingPrice(10, 10, 'USD', null)).toBe('$10.00')
@@ -174,8 +230,9 @@ describe('listing copy helpers', () => {
     const detail = buildListingDetailText({ item: target, currency: 'CNY', rate: 7 })
     expect(detail).toContain('目录号: SICP-6480')
     expect(detail).toContain('厂牌: EMI')
-    expect(detail).toContain('参考价格（CNY）')
-    expect(detail).toContain('¥70.00 - ¥140.00')
+    // Prices must not leak into the marketplace description.
+    expect(detail).not.toContain('参考价格')
+    expect(detail).not.toContain('¥70.00')
 
     const price = buildListingPriceText({ item: target, currency: 'USD', rate: null })
     expect(price).toContain('Discogs: $10.00 - $20.00')

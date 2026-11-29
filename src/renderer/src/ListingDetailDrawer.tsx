@@ -15,6 +15,8 @@ interface ListingDetailDrawerProps {
   item: ArchivedListing
   currency: DisplayCurrency
   rate: number | null
+  busyListed: boolean
+  onSetListed: (listed: boolean) => void
   onCurrencyChange: (currency: DisplayCurrency) => void
   onNotice: (text: string, ok: boolean) => void
 }
@@ -27,8 +29,47 @@ const DETAIL_LABEL_KEYS = {
   genre: 'detail.genre'
 } as const
 
+interface ListingImageThumbProps {
+  url: string
+  name: string
+  onCopy: (url: string) => void
+  onSave: (url: string, name: string) => void
+}
+
+/** A real thumbnail instead of a URL string; actions appear on hover. */
+function ListingImageThumb({ url, name, onCopy, onSave }: ListingImageThumbProps) {
+  const { t } = useI18n()
+  const { containerRef, imageData, error } = useCoverImage(url, { size: 240, lazy: true })
+
+  return (
+    <li className="listing-image-thumb">
+      <div className="listing-image-thumb-inner" ref={containerRef}>
+        {imageData
+          ? <img src={imageData} alt="" />
+          : <div className="listing-image-placeholder">{error ? '—' : ''}</div>}
+      </div>
+      <div className="listing-image-overlay">
+        <button type="button" title={t('listing.detail.copyImage')} onClick={() => onCopy(url)}>
+          {t('listing.detail.copyImage')}
+        </button>
+        <button type="button" title={t('listing.detail.saveImage')} onClick={() => onSave(url, name)}>
+          {t('listing.detail.saveImage')}
+        </button>
+      </div>
+    </li>
+  )
+}
+
 /** Left-hand panel: everything needed to paste into a marketplace publish form. */
-export function ListingDetailDrawer({ item, currency, rate, onCurrencyChange, onNotice }: ListingDetailDrawerProps) {
+export function ListingDetailDrawer({
+  item,
+  currency,
+  rate,
+  busyListed,
+  onSetListed,
+  onCurrencyChange,
+  onNotice
+}: ListingDetailDrawerProps) {
   const { t } = useI18n()
   const { imageData } = useCoverImage(item.coverUrl, { size: 320 })
 
@@ -86,6 +127,18 @@ export function ListingDetailDrawer({ item, currency, rate, onCurrencyChange, on
         <span className="listing-detail-catalog">{item.catalogNumber}</span>
       </div>
 
+      <div className="listing-listed-actions">
+        <button
+          type="button"
+          className={item.listed ? 'listed' : 'primary'}
+          disabled={busyListed}
+          onClick={() => onSetListed(!item.listed)}
+        >
+          {item.listed ? t('listing.listed.undo') : t('listing.listed.mark')}
+        </button>
+        {item.listed && <span className="listing-listed-tag">{t('listing.listed.badge')}</span>}
+      </div>
+
       <div className="listing-detail-hero">
         <div className="listing-detail-cover">
           {imageData ? <img src={imageData} alt={item.name || item.catalogNumber} /> : <div className="listing-cover-placeholder" />}
@@ -100,11 +153,6 @@ export function ListingDetailDrawer({ item, currency, rate, onCurrencyChange, on
         <button type="button" onClick={() => void copy(titleText)}>{t('listing.detail.copyTitle')}</button>
         <button type="button" onClick={() => void copy(detailText)}>{t('listing.detail.copyDetail')}</button>
         <button type="button" onClick={() => void copy(priceText)}>{t('listing.detail.copyPrice')}</button>
-        {imageUrls.length > 0 && (
-          <button type="button" onClick={() => void copy(imageUrls.join('\n'))}>
-            {t('listing.detail.copyImageUrls')}
-          </button>
-        )}
       </div>
 
       <h4>{t('listing.detail.fields')}</h4>
@@ -155,14 +203,14 @@ export function ListingDetailDrawer({ item, currency, rate, onCurrencyChange, on
         <p className="listing-detail-empty">{t('listing.detail.noImage')}</p>
       ) : (
         <ul className="listing-image-list">
-          {imageUrls.map(url => (
-            <li key={url}>
-              <span title={url}>{url}</span>
-              <button type="button" onClick={() => void copyImage(url)}>{t('listing.detail.copyImage')}</button>
-              <button type="button" onClick={() => void saveImage(url, `${item.catalogNumber}.jpg`)}>
-                {t('listing.detail.saveImage')}
-              </button>
-            </li>
+          {imageUrls.map((url, index) => (
+            <ListingImageThumb
+              key={url}
+              url={url}
+              name={`${item.catalogNumber}-${index + 1}.jpg`}
+              onCopy={url => void copyImage(url)}
+              onSave={(target, name) => void saveImage(target, name)}
+            />
           ))}
         </ul>
       )}

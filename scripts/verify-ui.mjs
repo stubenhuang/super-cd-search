@@ -206,6 +206,12 @@ async function enableLan(window, port) {
   }, port)
 }
 
+// Electron hosts (e.g. WorkBuddy) export ELECTRON_RUN_AS_NODE=1 for their
+// child processes. Inherited here it makes the smoke-test Electron behave like
+// plain Node and reject Playwright's --remote-debugging-port flag.
+const childEnv = { ...process.env, HOME: ISOLATED_HOME }
+delete childEnv.ELECTRON_RUN_AS_NODE
+
 let app = null
 let exitCode = 0
 
@@ -223,10 +229,7 @@ try {
       '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding'
     ],
-    env: {
-      ...process.env,
-      HOME: ISOLATED_HOME
-    },
+    env: childEnv,
     timeout: 60000
   })
 
@@ -307,6 +310,13 @@ try {
     (await window.locator('.listing-search').count()) === 1 &&
     (await window.locator('.listing-toolbar button', { hasText: '刷新' }).count()) === 1 &&
     (await window.locator('.listing-toolbar button', { hasText: '账号管理' }).count()) === 1)
+  const timeInputs = window.locator('.listing-time-range input[type="datetime-local"]')
+  check('上架页提供精确到秒的落库时间范围',
+    (await timeInputs.count()) === 2 &&
+    (await timeInputs.first().getAttribute('step')) === '1' &&
+    (await timeInputs.last().getAttribute('step')) === '1')
+  check('「仅显示未上架」默认勾选',
+    await window.locator('.listing-filter-toggle input[type="checkbox"]').isChecked())
   await window.waitForSelector('.listing-state-box', { timeout: 15000 })
   const listingState = await window.locator('.listing-state-box').innerText()
   check('上架页展示飞书未配置的可解释空态', listingState.includes('飞书'), listingState.slice(0, 80))
@@ -322,6 +332,15 @@ try {
   check('账号管理支持淘宝 / 闲鱼 / Discogs 三个平台',
     platformOptions.length === 3 && platformOptions.includes('Discogs'),
     JSON.stringify(platformOptions))
+  // Add a throwaway account, then verify the edit affordance (alias + URL only).
+  await window.locator('.listing-account-form input').first().fill('冒烟测试账号')
+  await window.locator('.listing-account-form > button', { hasText: '添加' }).click()
+  const editButton = window.locator('.listing-account-row button', { hasText: '编辑' })
+  check('账号管理可新增账号并提供编辑入口', (await editButton.count()) >= 1)
+  await editButton.first().click()
+  check('编辑态只提供备注名 / 发布页两个输入框',
+    (await window.locator('.listing-account-edit input').count()) === 2)
+  await window.locator('.listing-account-edit-actions button', { hasText: '取消' }).click()
   // Unstyled buttons fall back to the UA's black buttontext, which is almost
   // invisible on the dark dialog surface.
   const closeButtonColors = await window.locator('.listing-modal-footer button', { hasText: '关闭' }).evaluate(el => {

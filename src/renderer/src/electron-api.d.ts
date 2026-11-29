@@ -121,6 +121,12 @@ export interface IElectronAPI {
   testFeishu: (settings: FeishuSettings) => Promise<FeishuTestResult>
   /** Archived catalog numbers from the configured Feishu 汇总表. */
   listListingArchive: () => Promise<ListingArchiveResult>
+  /** Toggle one item's 已上架 cell in the Feishu 汇总表. */
+  setListingListed: (
+    catalogNumber: string,
+    listed: boolean,
+    recordId?: string | null
+  ) => Promise<ListingActionResult>
   getListingAccounts: () => Promise<ListingAccount[]>
   setListingAccounts: (accounts: ListingAccount[]) => Promise<ListingAccount[]>
   clearListingSession: (accountId: string) => Promise<boolean>

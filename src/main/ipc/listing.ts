@@ -1,17 +1,12 @@
 import { clipboard, dialog, ipcMain, nativeImage } from 'electron'
 import { writeFile } from 'fs/promises'
-import { isAllowedListingUrl, type ListingViewBounds } from '../../shared/listing'
+import { isAllowedListingUrl, type ListingActionResult, type ListingViewBounds } from '../../shared/listing'
 import { errorMessage } from '../../shared/utils'
 import { loadListingArchive } from '../feishu/archive-list'
+import { setListingListed } from '../feishu/listed'
 import { downloadImage } from '../image'
 import * as browser from '../listing/browser-shell'
 import { logger } from '../logger'
-
-interface ListingActionResult {
-  ok: boolean
-  message?: string
-  path?: string
-}
 
 /** Only public product images; loopback/private hosts are rejected downstream. */
 async function fetchListingImage(url: string, size = 1000) {
@@ -21,6 +16,17 @@ async function fetchListingImage(url: string, size = 1000) {
 
 export function registerListingIpc(): void {
   ipcMain.handle('listing:archive', async () => loadListingArchive())
+
+  ipcMain.handle('listing:set-listed', (
+    _event,
+    catalogNumber: string,
+    listed: boolean,
+    recordId?: string
+  ): Promise<ListingActionResult> => setListingListed(
+    String(catalogNumber ?? ''),
+    listed === true,
+    typeof recordId === 'string' ? recordId : undefined
+  ))
 
   ipcMain.handle('listing:accounts', () => browser.getListingAccounts())
   ipcMain.handle('listing:set-accounts', (_event, raw: unknown) => browser.setListingAccounts(raw))

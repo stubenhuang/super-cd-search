@@ -1,6 +1,6 @@
 import { aggregateDetails } from '../../shared/details'
-import { FEISHU_PRIMARY_FIELD, FEISHU_RESULTS_FIELD } from '../../shared/feishu'
-import type { ArchivedListing, ListingArchiveResult } from '../../shared/listing'
+import { FEISHU_LISTED_FIELD, FEISHU_PRIMARY_FIELD, FEISHU_RESULTS_FIELD, parseListedFlag } from '../../shared/feishu'
+import { sortArchivedByCreatedAt, type ArchivedListing, type ListingArchiveResult } from '../../shared/listing'
 import type { CDDetails, QueryResult, QueryStatus } from '../../shared/types'
 import { errorMessage } from '../../shared/utils'
 import { logger } from '../logger'
@@ -70,10 +70,13 @@ export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedL
       coverUrl: primary?.coverUrl || null,
       status,
       details,
-      results
+      results,
+      createdAt: typeof record.createdTime === 'number' ? record.createdTime : null,
+      listed: parseListedFlag(fields[FEISHU_LISTED_FIELD]),
+      recordId: record.record_id || null
     })
   }
-  return out.sort((a, b) => a.catalogNumber.localeCompare(b.catalogNumber))
+  return sortArchivedByCreatedAt(out)
 }
 
 /** Read-only archive listing; failures degrade to an explicit status. */
