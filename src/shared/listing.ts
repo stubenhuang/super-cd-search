@@ -10,6 +10,12 @@ export interface ArchivedListing {
   details: CDDetails
   /** Full platform results, restored from the resultsJson column. */
   results: QueryResult[]
+  /** Feishu record creation time (ms epoch); null for rows without automatic fields. */
+  createdAt: number | null
+  /** Value of the 已上架 checkbox in the 汇总表. */
+  listed: boolean
+  /** Feishu record id, reused when writing the listed state back. */
+  recordId: string | null
 }
 
 export interface ListingArchiveResult {
@@ -303,6 +309,14 @@ export function emptyBrowserState(): ListingBrowserState {
   }
 }
 
+/**
+ * Catalog-number key that ignores the separators marketplaces vary on, so
+ * `VRST213` matches an archived `VRST-213` (and vice versa).
+ */
+export function compactCatalogKey(value: string): string {
+  return value.replace(/[\s\-–—_]/g, '').toUpperCase()
+}
+
 /** Case-insensitive match over catalog number, album and artist. */
 export function listingMatchesQuery(
   item: Pick<ArchivedListing, 'catalogNumber' | 'name' | 'artist'>,
@@ -310,6 +324,69 @@ export function listingMatchesQuery(
 ): boolean {
   const needle = query.trim().toLowerCase()
   if (!needle) return true
-  return [item.catalogNumber, item.name, item.artist]
+  const catalog = item.catalogNumber.toLowerCase()
+  const compactNeedle = compactCatalogKey(needle)
+  if (catalog.includes(needle)) return true
+  if (compactNeedle && compactCatalogKey(catalog).includes(compactNeedle)) return true
+  return [item.name, item.artist]
     .some(value => typeof value === 'string' && value.toLowerCase().includes(needle))
+}
+
+export interface ListingFilters {
+  query: string
+  onlyUnlisted: boolean
+  /** Inclusive range start (ms epoch); null means unbounded. */
+  fromMs: number | null
+  /** Inclusive range end (ms epoch, whole second); null means unbounded. */
+  toMs: number | null
+}
+
+/** Text + listed-state + creation-time filters, preserving the archive's order. */
+export function filterArchivedListings(
+  items: readonly ArchivedListing[],
+  filters: ListingFilters
+): ArchivedListing[] {
+  const hasTimeRange = filters.fromMs !== null || filters.toMs !== null
+  return items.filter(item => {
+    if (filters.onlyUnlisted && item.listed) return false
+    if (!listingMatchesQuery(item, filters.query)) return false
+    if (!hasTimeRange) return true
+    if (item.createdAt === null) return false
+    if (filters.fromMs !== null && item.createdAt < filters.fromMs) return false
+    if (filters.toMs !== null && item.createdAt > filters.toMs) return false
+    return true
+  })
+}
+
+/** Oldest first; rows without a creation time go last, ordered by catalog number. */
+export function sortArchivedByCreatedAt(items: readonly ArchivedListing[]): ArchivedListing[] {
+  return [...items].sort((a, b) => {
+    const left = a.createdAt
+    const right = b.createdAt
+    if (left === null && right === null) return a.catalogNumber.localeCompare(b.catalogNumber)
+    if (left === null) return 1
+    if (right === null) return -1
+    if (left !== right) return left - right
+    return a.catalogNumber.localeCompare(b.catalogNumber)
+  })
+}
+
+/**
+ * Parse a `datetime-local` value (local time, second precision) into an epoch
+ * ms number. Invalid/empty input is unbounded rather than a broken filter.
+ */
+export function parseListingTimeInput(value: string): number | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const ms = new Date(trimmed).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
+/** Local-time `YYYY-MM-DD HH:mm:ss`, matching the datetime-local filter inputs. */
+export function formatListingTime(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms)) return '—'
+  const date = new Date(ms)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }

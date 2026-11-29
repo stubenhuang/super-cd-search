@@ -11,6 +11,7 @@ import {
   findRecordByCatalogNumber,
   findRecordIds,
   isFeishuConfigured,
+  listRecords,
   normalizeFeishuSettings,
   parsePrimaryFieldText,
   readFeishuSettings,
@@ -100,6 +101,32 @@ describe('settings helpers', () => {
     // Legacy configs may still carry removed keys; they are simply dropped.
     const legacy = { ...CONFIG, syncImages: true } as unknown as FeishuSettings
     expect(normalizeFeishuSettings(legacy)).toEqual(CONFIG)
+  })
+})
+
+describe('listRecords automatic fields', () => {
+  it('requests created_time and exposes it as a millisecond timestamp', async () => {
+    setupRoutes({
+      'POST /auth/v3/tenant_access_token/internal': okToken,
+      'GET /records?': () => json({
+        code: 0,
+        data: {
+          items: [
+            { record_id: 'rec-1', fields: { '编号': 'A-1' }, created_time: 1_700_000_000_000 },
+            { record_id: 'rec-2', fields: { '编号': 'B-1', created_time: '1600000000000' } },
+            { record_id: 'rec-3', fields: { '编号': 'C-1' } }
+          ],
+          has_more: false
+        }
+      })
+    })
+
+    const records = await listRecords(CONFIG)
+    const url = calls('GET', '/records?')[0]?.[0] as string
+    expect(url).toContain('automatic_fields=true')
+    expect(records.map(record => record.createdTime)).toEqual([
+      1_700_000_000_000, 1_600_000_000_000, null
+    ])
   })
 })
 

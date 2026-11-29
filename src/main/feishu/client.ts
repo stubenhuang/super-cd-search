@@ -94,7 +94,13 @@ interface FieldsResponse extends ApiEnvelope {
 
 interface RecordsResponse extends ApiEnvelope {
   data?: {
-    items?: Array<{ record_id?: string; fields?: Record<string, unknown> }>
+    items?: Array<{
+      record_id?: string
+      fields?: Record<string, unknown>
+      /** Automatic fields returned only when `automatic_fields=true`. */
+      created_time?: number | string
+      last_modified_time?: number | string
+    }>
     has_more?: boolean
     page_token?: string
   }
@@ -112,6 +118,16 @@ interface MediaUploadResponse extends ApiEnvelope {
 export interface FeishuRecord {
   record_id: string
   fields: Record<string, unknown>
+  /** Record creation time in ms epoch; absent on older/mocked responses. */
+  createdTime?: number | null
+}
+
+/** Automatic fields may be numbers or numeric strings, depending on API version. */
+function automaticTime(value: unknown): number | null {
+  const parsed = typeof value === 'number'
+    ? value
+    : (typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value.trim()) : null)
+  return typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0 ? parsed : null
 }
 
 interface FetchOptions {
@@ -266,16 +282,25 @@ function tablePath(settings: FeishuSettings, suffix: string): string {
   return `/bitable/v1/apps/${encodeURIComponent(settings.appToken)}/tables/${encodeURIComponent(settings.tableId)}/${suffix}`
 }
 
-/** List all records of a table (paged). Paging is a URL query param, not a body field. */
+/**
+ * List all records of a table (paged). `automatic_fields=true` exposes the
+ * record creation time used as the 上架页 落库时间. Paging is a query param.
+ */
 export async function listRecords(settings: FeishuSettings, signal?: AbortSignal): Promise<FeishuRecord[]> {
   const records: FeishuRecord[] = []
   let pageToken: string | undefined
   do {
-    const params = new URLSearchParams({ page_size: '100' })
+    const params = new URLSearchParams({ page_size: '100', automatic_fields: 'true' })
     if (pageToken) params.set('page_token', pageToken)
     const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records')}?${params}`, { method: 'GET', signal })
     for (const item of body.data?.items ?? []) {
-      if (item.record_id) records.push({ record_id: item.record_id, fields: item.fields ?? {} })
+      if (!item.record_id) continue
+      const fields = item.fields ?? {}
+      records.push({
+        record_id: item.record_id,
+        fields,
+        createdTime: automaticTime(item.created_time) ?? automaticTime(fields.created_time)
+      })
     }
     pageToken = body.data?.has_more ? body.data?.page_token : undefined
   } while (pageToken)

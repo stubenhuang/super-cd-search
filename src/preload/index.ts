@@ -122,6 +122,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('updater:install'),
   listListingArchive: (): Promise<ListingArchiveResult> =>
     ipcRenderer.invoke('listing:archive'),
+  setListingListed: (
+    catalogNumber: string,
+    listed: boolean,
+    recordId?: string | null
+  ): Promise<ListingActionResult> =>
+    ipcRenderer.invoke('listing:set-listed', catalogNumber, listed, recordId ?? undefined),
   getListingAccounts: (): Promise<ListingAccount[]> =>
     ipcRenderer.invoke('listing:accounts'),
   setListingAccounts: (accounts: ListingAccount[]): Promise<ListingAccount[]> =>

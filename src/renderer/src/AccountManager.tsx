@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ListingAccount, ListingPlatform } from './electron-api'
-import { DEFAULT_PUBLISH_URL, sanitizeAccountId } from '../../shared/listing'
+import { DEFAULT_PUBLISH_URL, isAllowedListingUrl, sanitizeAccountId } from '../../shared/listing'
 import { useI18n } from './i18n'
 import { LISTING_PLATFORMS, LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
 
@@ -19,6 +19,9 @@ export function AccountManager({ accounts, onSave, onClose }: AccountManagerProp
   const [publishUrl, setPublishUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editLabel, setEditLabel] = useState('')
+  const [editUrl, setEditUrl] = useState('')
 
   const add = () => {
     const id = sanitizeAccountId(
@@ -40,11 +43,36 @@ export function AccountManager({ accounts, onSave, onClose }: AccountManagerProp
 
   const remove = (id: string) => {
     setDraft(previous => previous.filter(account => account.id !== id))
+    if (editingId === id) setEditingId(null)
+  }
+
+  const startEdit = (account: ListingAccount) => {
+    setEditingId(account.id)
+    setEditLabel(account.label)
+    setEditUrl(account.publishUrl)
+    setNotice('')
+  }
+
+  /**
+   * Only the alias and the publish URL are editable: the id owns the login
+   * session partition and the platform decides its default entry point.
+   */
+  const saveEdit = (account: ListingAccount) => {
+    const nextUrl = editUrl.trim() || DEFAULT_PUBLISH_URL[account.platform]
+    if (!isAllowedListingUrl(nextUrl)) {
+      setNotice(t('listing.accounts.invalidUrl'))
+      return
+    }
+    setDraft(previous => previous.map(entry => entry.id === account.id
+      ? { ...entry, label: editLabel.trim() || entry.id, publishUrl: nextUrl }
+      : entry))
+    setEditingId(null)
+    setNotice('')
   }
 
   const clearSession = async (id: string) => {
     await window.electronAPI.clearListingSession(id)
-    setNotice(t('listing.accounts.saved'))
+    setNotice(t('listing.accounts.sessionCleared'))
   }
 
   const save = async () => {
@@ -73,16 +101,44 @@ export function AccountManager({ accounts, onSave, onClose }: AccountManagerProp
               <span className="listing-platform-pill">
                 {t(LISTING_PLATFORM_LABEL_KEYS[account.platform])}
               </span>
-              <div className="listing-account-info">
-                <strong>{account.label}</strong>
-                <span title={account.publishUrl}>{account.publishUrl}</span>
-              </div>
-              <button type="button" onClick={() => void clearSession(account.id)}>
-                {t('listing.accounts.clearSession')}
-              </button>
-              <button type="button" className="danger" onClick={() => remove(account.id)}>
-                {t('listing.accounts.delete')}
-              </button>
+              {editingId === account.id ? (
+                <div className="listing-account-edit">
+                  <label>
+                    {t('listing.accounts.label')}
+                    <input
+                      type="text"
+                      value={editLabel}
+                      onChange={event => setEditLabel(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    {t('listing.accounts.publishUrl')}
+                    <input
+                      type="text"
+                      value={editUrl}
+                      onChange={event => setEditUrl(event.target.value)}
+                    />
+                  </label>
+                  <div className="listing-account-edit-actions">
+                    <button type="button" onClick={() => saveEdit(account)}>{t('listing.accounts.saveEdit')}</button>
+                    <button type="button" onClick={() => setEditingId(null)}>{t('listing.accounts.cancelEdit')}</button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="listing-account-info">
+                    <strong>{account.label}</strong>
+                    <span title={account.publishUrl}>{account.publishUrl}</span>
+                  </div>
+                  <button type="button" onClick={() => startEdit(account)}>{t('listing.accounts.edit')}</button>
+                  <button type="button" onClick={() => void clearSession(account.id)}>
+                    {t('listing.accounts.clearSession')}
+                  </button>
+                  <button type="button" className="danger" onClick={() => remove(account.id)}>
+                    {t('listing.accounts.delete')}
+                  </button>
+                </>
+              )}
             </div>
           ))}
         </div>

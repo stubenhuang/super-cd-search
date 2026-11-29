@@ -3,8 +3,10 @@ import {
   aggregateFieldTypes,
   emptySyncResult,
   FEISHU_AUTO_FIELDS,
+  FEISHU_FIELD_TYPE_CHECKBOX,
   FEISHU_FIELD_TYPE_NUMBER,
   FEISHU_IMAGE_FIELD,
+  FEISHU_LISTED_FIELD,
   FEISHU_PRIMARY_FIELD,
   FEISHU_PRICE_CNY_FIELD,
   FEISHU_PRICE_USD_FIELD,
@@ -124,10 +126,14 @@ async function doSync(payload: FeishuSyncPayload): Promise<FeishuSyncResult> {
   const list = [...rows.values()]
 
   try {
-    // Images are always uploaded as attachments and price columns are numbers.
-    // Existing columns are read as-is, so a text coverUrl falls back to a URL.
-    const types = await ensureFields(settings, FEISHU_AUTO_FIELDS, {
-      fieldTypes: aggregateFieldTypes()
+    // Images are always uploaded as attachments, price columns are numbers and
+    // 已上架 is a checkbox. Existing columns are read as-is, so a text coverUrl
+    // falls back to a URL string.
+    const types = await ensureFields(settings, [...FEISHU_AUTO_FIELDS, FEISHU_LISTED_FIELD], {
+      fieldTypes: {
+        [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX,
+        ...aggregateFieldTypes()
+      }
     })
     const catalogNumbers = list.map(row => row.catalogNumber)
     const ids = await findRecordIds(settings, catalogNumbers)

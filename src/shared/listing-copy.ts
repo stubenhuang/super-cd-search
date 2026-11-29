@@ -77,21 +77,19 @@ export function buildListingImageUrls(item: ArchivedListing): string[] {
   return [...urls]
 }
 
-/** Multi-line description: detail fields, then the price table. */
+/**
+ * Detail-only description: prices are deliberately excluded so the text can be
+ * pasted into a marketplace form without exposing our reference price table.
+ * Prices remain available through buildListingPriceText / the price buttons.
+ */
 export function buildListingDetailText(context: ListingCopyContext): string {
-  const { item, currency, rate } = context
-  const sections: string[] = []
-  sections.push(formatCDDetailText({
+  const { item } = context
+  return formatCDDetailText({
     catalogNumber: item.catalogNumber,
     name: item.name,
     artist: item.artist,
     details: item.details
-  }))
-  const lines = buildListingPriceLines(item.results, currency, rate)
-  if (lines.length > 0) {
-    sections.push(`参考价格（${currency}）\n${lines.map(line => `${line.label}: ${line.text}`).join('\n')}`)
-  }
-  return sections.filter(section => section.length > 0).join('\n\n')
+  })
 }
 
 /** Price-only copy, so a single price can be pasted without the description. */

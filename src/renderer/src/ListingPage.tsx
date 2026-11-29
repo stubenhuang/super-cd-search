@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ArchivedListing, DisplayCurrency, ListingAccount, ListingBrowserState } from './electron-api'
-import { discogsReleaseUrl, emptyBrowserState, listingMatchesQuery } from '../../shared/listing'
+import {
+  discogsReleaseUrl,
+  emptyBrowserState,
+  filterArchivedListings,
+  formatListingTime,
+  parseListingTimeInput
+} from '../../shared/listing'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
-import { LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
+import { LISTING_PLATFORMS, LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
 import { AccountManager } from './AccountManager'
 import { ListingBrowserBar } from './ListingBrowserBar'
 import { ListingDetailDrawer } from './ListingDetailDrawer'
@@ -35,16 +41,21 @@ export function ListingPage() {
   const { t } = useI18n()
   const [archive, setArchive] = useState<ArchiveState>({ kind: 'loading', items: [] })
   const [query, setQuery] = useState('')
+  const [fromTime, setFromTime] = useState('')
+  const [toTime, setToTime] = useState('')
+  const [onlyUnlisted, setOnlyUnlisted] = useState(true)
   const [accounts, setAccounts] = useState<ListingAccount[]>([])
   const [selected, setSelected] = useState<ArchivedListing | null>(null)
   const [activeAccount, setActiveAccount] = useState<ListingAccount | null>(null)
-  const [showPicker, setShowPicker] = useState(false)
   const [showAccounts, setShowAccounts] = useState(false)
   const [browser, setBrowser] = useState<ListingBrowserState>(emptyBrowserState())
   const [currency, setCurrency] = useState<DisplayCurrency>('CNY')
   const [rate, setRate] = useState<number | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [busyListed, setBusyListed] = useState(false)
+  const [focusCatalog, setFocusCatalog] = useState<string | null>(null)
   const viewSlotRef = useRef<HTMLDivElement>(null)
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
 
   const showNotice = useCallback((text: string, ok: boolean) => {
     setNotice({ text, ok })
@@ -53,6 +64,8 @@ export function ListingPage() {
 
   const loadArchive = useCallback(async () => {
     setArchive({ kind: 'loading', items: [] })
+    setOnlyUnlisted(true)
+    setFocusCatalog(null)
     try {
       const result = await window.electronAPI.listListingArchive()
       if (result.status === 'ok') setArchive({ kind: 'ok', items: result.items })
@@ -108,45 +121,115 @@ export function ListingPage() {
     }
   }, [browser.open, selected])
 
+  const fromMs = useMemo(() => parseListingTimeInput(fromTime), [fromTime])
+  const toBase = useMemo(() => parseListingTimeInput(toTime), [toTime])
+  // datetime-local is second-precision; include the whole end second.
+  const toMs = toBase === null ? null : toBase + 999
+
   const filtered = useMemo(
-    () => archive.items.filter(item => listingMatchesQuery(item, query)),
-    [archive.items, query]
+    () => filterArchivedListings(archive.items, { query, onlyUnlisted, fromMs, toMs }),
+    [archive.items, query, onlyUnlisted, fromMs, toMs]
   )
+
+  /** Scroll back to the product the user just worked on, with a short highlight. */
+  useEffect(() => {
+    if (selected || !focusCatalog) return
+    const row = rowRefs.current.get(focusCatalog)
+    if (!row) return
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const timer = window.setTimeout(() => setFocusCatalog(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [focusCatalog, selected, filtered])
 
   const handleSelect = useCallback((item: ArchivedListing) => {
     setSelected(item)
-    setShowPicker(true)
+    setActiveAccount(null)
+    setFocusCatalog(null)
   }, [])
 
+  /** Switching accounts restores that account's own tabs and login session. */
   const openAccount = useCallback(async (account: ListingAccount) => {
-    setShowPicker(false)
     setActiveAccount(account)
-    // Discogs has no generic publish form: open the exact release page so the
-    // user can click "Sell a copy" there.
-    const releaseUrl = account.platform === 'discogs' && selected
-      ? discogsReleaseUrl(selected)
-      : null
-    if (account.platform === 'discogs' && selected && !releaseUrl) {
+    try {
+      const state = await window.electronAPI.openListingBrowser(account.id)
+      setBrowser(state)
+      if (state.error) showNotice(state.error, false)
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), false)
+    }
+  }, [showNotice])
+
+  /** Explicit action for opening this product's publish page in the active account. */
+  const openProductPage = useCallback(async () => {
+    if (!activeAccount || !selected) return
+    const releaseUrl = activeAccount.platform === 'discogs' ? discogsReleaseUrl(selected) : null
+    if (activeAccount.platform === 'discogs' && !releaseUrl) {
       showNotice(t('listing.discogs.noRelease'), true)
     }
+    const target = releaseUrl ?? activeAccount.publishUrl
+    if (!target) return
     try {
-      const state = await window.electronAPI.openListingBrowser(account.id, releaseUrl ?? undefined)
+      const state = await window.electronAPI.openListingBrowser(activeAccount.id, target)
       setBrowser(state)
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err), false)
     }
-  }, [selected, showNotice, t])
+  }, [activeAccount, selected, showNotice, t])
 
-  const backToList = useCallback(async () => {
+  const backToList = useCallback(async (focus = false, revealListed = false) => {
     await window.electronAPI.closeListingBrowser().catch(() => {})
+    const catalog = selected?.catalogNumber ?? null
     setSelected(null)
-    setShowPicker(false)
     setActiveAccount(null)
-  }, [])
+    if (!focus || !catalog) return
+    setFocusCatalog(catalog)
+    // `revealListed` covers the just-marked case, whose new state is not yet in
+    // the captured archive snapshot when this callback runs.
+    const target = archive.items.find(item => item.catalogNumber === catalog)
+    if (onlyUnlisted && (revealListed || target?.listed)) {
+      // The default filter would hide a listed product; reveal it for this
+      // visit only, so returning to the list can still locate it.
+      setOnlyUnlisted(false)
+      showNotice(t('listing.listed.revealed'), true)
+    }
+  }, [archive.items, onlyUnlisted, selected, showNotice, t])
+
+  const applyListed = useCallback(async (listed: boolean) => {
+    if (!selected || busyListed) return
+    setBusyListed(true)
+    try {
+      const result = await window.electronAPI.setListingListed(
+        selected.catalogNumber, listed, selected.recordId
+      )
+      if (!result.ok) {
+        showNotice(result.message || t('listing.listed.failed'), false)
+        return
+      }
+      const catalog = selected.catalogNumber
+      setArchive(previous => previous.kind === 'ok'
+        ? {
+          ...previous,
+          items: previous.items.map(item => item.catalogNumber === catalog ? { ...item, listed } : item)
+        }
+        : previous)
+      setSelected(previous => previous ? { ...previous, listed } : previous)
+      showNotice(listed ? t('listing.listed.done') : t('listing.listed.undone'), true)
+      // Marking a product listed ends this visit; undoing keeps the workspace
+      // open so it can be re-listed on another account.
+      if (listed) await backToList(true, true)
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : String(err), false)
+    } finally {
+      setBusyListed(false)
+    }
+  }, [backToList, busyListed, selected, showNotice, t])
 
   const saveAccounts = useCallback(async (next: ListingAccount[]) => {
     const saved = await window.electronAPI.setListingAccounts(next)
     setAccounts(saved)
+    setActiveAccount(previous => previous ? saved.find(account => account.id === previous.id) ?? null : null)
+    const state = await window.electronAPI.getListingBrowserState().catch(() => null)
+    if (state) setBrowser(state)
     showNotice(t('listing.accounts.saved'), true)
   }, [showNotice, t])
 
@@ -166,6 +249,31 @@ export function ListingPage() {
           value={query}
           onChange={event => setQuery(event.target.value)}
         />
+        <div className="listing-time-range" title={t('listing.time.title')}>
+          <input
+            type="datetime-local"
+            step={1}
+            aria-label={t('listing.time.from')}
+            value={fromTime}
+            onChange={event => setFromTime(event.target.value)}
+          />
+          <span className="listing-time-sep">—</span>
+          <input
+            type="datetime-local"
+            step={1}
+            aria-label={t('listing.time.to')}
+            value={toTime}
+            onChange={event => setToTime(event.target.value)}
+          />
+        </div>
+        <label className="listing-filter-toggle">
+          <input
+            type="checkbox"
+            checked={onlyUnlisted}
+            onChange={event => setOnlyUnlisted(event.target.checked)}
+          />
+          {t('listing.onlyUnlisted')}
+        </label>
         <span className="listing-count">{t('listing.count', { count: filtered.length })}</span>
         <button type="button" onClick={() => void loadArchive()}>{t('listing.refresh')}</button>
         <button type="button" onClick={() => setShowAccounts(true)}>{t('listing.manageAccounts')}</button>
@@ -175,39 +283,59 @@ export function ListingPage() {
         {selected ? (
           <div className="listing-workspace">
             <div className="listing-workspace-left">
-              <button type="button" className="listing-back" onClick={() => void backToList()}>
+              <button type="button" className="listing-back" onClick={() => void backToList(true)}>
                 ← {t('listing.backToList')}
               </button>
-              {showPicker && (
-                <div className="listing-account-picker">
-                  <h4>{t('listing.selectAccount')}</h4>
-                  {accounts.length === 0 ? (
-                    <p>{t('listing.noAccounts')}</p>
-                  ) : (
-                    <div className="listing-account-options">
-                      {accounts.map(account => (
-                        <button key={account.id} type="button" onClick={() => void openAccount(account)}>
-                          <span className="listing-platform-pill">
-                            {t(LISTING_PLATFORM_LABEL_KEYS[account.platform])}
-                          </span>
-                          {account.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+
+              <div className="listing-account-panel">
+                <h4>{t('listing.selectAccount')}</h4>
+                {accounts.length === 0 ? (
+                  <p>{t('listing.noAccounts')}</p>
+                ) : (
+                  LISTING_PLATFORMS.map(platform => {
+                    const group = accounts.filter(account => account.platform === platform)
+                    if (group.length === 0) return null
+                    return (
+                      <div className="listing-account-group" key={platform}>
+                        <span className="listing-platform-pill">
+                          {t(LISTING_PLATFORM_LABEL_KEYS[platform])}
+                        </span>
+                        <div className="listing-account-options">
+                          {group.map(account => (
+                            <button
+                              key={account.id}
+                              type="button"
+                              className={activeAccount?.id === account.id ? 'active' : ''}
+                              onClick={() => void openAccount(account)}
+                            >
+                              {account.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+                {activeAccount && (
+                  <button type="button" className="listing-open-product" onClick={() => void openProductPage()}>
+                    {t('listing.openProductPage')}
+                  </button>
+                )}
+              </div>
+
               <ListingDetailDrawer
                 item={selected}
                 currency={currency}
                 rate={rate}
+                busyListed={busyListed}
+                onSetListed={listed => void applyListed(listed)}
                 onCurrencyChange={handleCurrencyChange}
                 onNotice={showNotice}
               />
             </div>
 
             <div className="listing-workspace-right">
-              <ListingBrowserBar state={browser} onClose={() => void backToList()} />
+              <ListingBrowserBar state={browser} onClose={() => void backToList(true)} />
               <div className="listing-view-slot" ref={viewSlotRef}>
                 {!browser.open && <span className="listing-view-placeholder">{t('listing.browser.empty')}</span>}
               </div>
@@ -234,12 +362,23 @@ export function ListingPage() {
               <p className="listing-state-text">{t('listing.empty')}</p>
             )}
             {archive.kind === 'ok' && filtered.map(item => (
-              <div className="listing-row" key={item.catalogNumber}>
+              <div
+                key={item.catalogNumber}
+                ref={node => {
+                  if (node) rowRefs.current.set(item.catalogNumber, node)
+                  else rowRefs.current.delete(item.catalogNumber)
+                }}
+                className={`listing-row ${focusCatalog === item.catalogNumber ? 'listing-row-focused' : ''}`}
+              >
                 <ListingCover url={item.coverUrl} />
                 <div className="listing-row-main">
                   <strong>{item.name || item.catalogNumber}</strong>
                   <span>{item.catalogNumber}{item.artist ? ` — ${item.artist}` : ''}</span>
+                  <span className="listing-row-time">{t('listing.time.title')} {formatListingTime(item.createdAt)}</span>
                 </div>
+                <span className="listing-listed-slot">
+                  {item.listed && <span className="listing-listed-badge">{t('listing.listed.badge')}</span>}
+                </span>
                 <span className={`listing-row-status status-${item.status ?? 'none'}`}>{item.status || '—'}</span>
                 <button type="button" className="listing-publish-btn" onClick={() => handleSelect(item)}>
                   {t('listing.publish')}

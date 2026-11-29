@@ -47,6 +47,13 @@ export const FEISHU_FIELDS = [
   '库存位置'
 ] as const
 
+/**
+ * Aggregate-table checkbox column toggled by the 上架页「已上架」button. It is
+ * deliberately NOT part of FEISHU_FIELDS (the search-result columns shown in
+ * the desktop summary row); ensureFields creates it on demand with type 7.
+ */
+export const FEISHU_LISTED_FIELD = '已上架'
+
 /** Aggregate-table column holding the full archived QueryResult[] as JSON. */
 export const FEISHU_RESULTS_FIELD = 'resultsJson'
 
@@ -68,6 +75,8 @@ export const FEISHU_FIELD_TYPE_TEXT = 1
 export const FEISHU_FIELD_TYPE_NUMBER = 2
 /** Feishu Bitable field type 17 = attachment (images render as thumbnails). */
 export const FEISHU_FIELD_TYPE_ATTACHMENT = 17
+/** Feishu Bitable field type 7 = checkbox (true/false). */
+export const FEISHU_FIELD_TYPE_CHECKBOX = 7
 
 /** Aggregate-table column holding the cover image. */
 export const FEISHU_IMAGE_FIELD = 'coverUrl'
@@ -81,8 +90,32 @@ export function aggregateFieldTypes(): Record<string, number> {
   }
 }
 
-/** A Bitable cell value: text, a number, or an attachment field's file-token list. */
-export type FeishuFieldValue = string | number | Array<{ file_token: string }>
+/** A Bitable cell value: text, a number, a checkbox boolean, or an attachment's file-token list. */
+export type FeishuFieldValue = string | number | boolean | Array<{ file_token: string }>
+
+/**
+ * Checkbox cells arrive as booleans, but a manually created text column or a
+ * `text_field_as_array` response can hold strings instead. Missing/empty means
+ * "not listed" so legacy rows stay visible under 仅显示未上架.
+ */
+export function parseListedFlag(value: unknown): boolean {
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') return value !== 0
+  if (typeof value === 'string') {
+    return ['true', '1', 'yes', 'y', '已上架', '是'].includes(value.trim().toLowerCase())
+  }
+  if (Array.isArray(value)) {
+    return value.some(segment => {
+      if (typeof segment === 'string') return parseListedFlag(segment)
+      if (segment && typeof segment === 'object') {
+        return parseListedFlag((segment as Record<string, unknown>).text)
+      }
+      return false
+    })
+  }
+  return false
+}
+
 export type FeishuRecordFields = Record<string, FeishuFieldValue>
 
 /**

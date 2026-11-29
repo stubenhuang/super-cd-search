@@ -36,8 +36,8 @@ function queryResult(extra: Partial<QueryResult> = {}): QueryResult {
   }
 }
 
-function record(catalog: string, fields: Record<string, unknown>) {
-  return { record_id: catalog, fields }
+function record(catalog: string, fields: Record<string, unknown>, createdTime?: number | null) {
+  return { record_id: catalog, fields, ...(createdTime === undefined ? {} : { createdTime }) }
 }
 
 beforeEach(() => {
@@ -105,6 +105,20 @@ describe('parseArchiveRecords', () => {
     ])
     expect(rows[0]?.name).toBe('Fallback')
     expect(rows[0]?.results).toEqual([])
+  })
+
+  it('restores creation time, listed flag and record id, oldest first', () => {
+    const rows = parseArchiveRecords([
+      record('NEW-1', { '编号': 'NEW-1', '已上架': true }, 1_700_000_000_000),
+      record('OLD-1', { '编号': 'OLD-1', '已上架': [{ text: 'false', type: 'text' }] }, 1_600_000_000_000),
+      record('LEGACY-1', { '编号': 'LEGACY-1' })
+    ])
+    expect(rows.map(row => row.catalogNumber)).toEqual(['OLD-1', 'NEW-1', 'LEGACY-1'])
+    expect(rows[1]).toMatchObject({ createdAt: 1_700_000_000_000, listed: true, recordId: 'NEW-1' })
+    expect(rows[0]?.listed).toBe(false)
+    expect(rows[2]?.createdAt).toBeNull()
+    expect(rows[2]?.listed).toBe(false)
+    expect(rows[2]?.recordId).toBe('LEGACY-1')
   })
 })
 

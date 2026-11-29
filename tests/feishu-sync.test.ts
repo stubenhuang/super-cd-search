@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { FeishuSettings, QueryResult } from '../src/shared/types'
-import { DEFAULT_FEISHU_SETTINGS, FEISHU_AUTO_FIELDS } from '../src/shared/feishu'
+import {
+  DEFAULT_FEISHU_SETTINGS,
+  FEISHU_AUTO_FIELDS,
+  FEISHU_FIELD_TYPE_CHECKBOX,
+  FEISHU_LISTED_FIELD
+} from '../src/shared/feishu'
 import { deleteSetting, setSetting } from '../src/main/settings'
 
 const {
@@ -130,6 +135,22 @@ describe('syncToFeishu', () => {
     const updated = mockBatchUpdate.mock.calls[0][1] as Array<{ record_id: string; fields: Record<string, string> }>
     expect(updated[0].record_id).toBe('rec-2')
     expect(updated[0].fields.detail).toBe('目录号: X-2\n专辑: Existing\n艺术家: Artist')
+  })
+
+  it('creates the 已上架 checkbox column but never overwrites its value on sync', async () => {
+    setSetting('feishu', CONFIG)
+    mockEnsureFields.mockResolvedValue(new Map([[FEISHU_LISTED_FIELD, FEISHU_FIELD_TYPE_CHECKBOX]]))
+
+    const result = await syncToFeishu({ rows: [oneRow('Fresh')] })
+
+    expect(result.status).toBe('ok')
+    const call = mockEnsureFields.mock.calls[0] as [
+      unknown, string[], { fieldTypes: Record<string, number> }
+    ]
+    expect(call[1]).toContain(FEISHU_LISTED_FIELD)
+    expect(call[2].fieldTypes[FEISHU_LISTED_FIELD]).toBe(FEISHU_FIELD_TYPE_CHECKBOX)
+    const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, string>>
+    expect(created[0][FEISHU_LISTED_FIELD]).toBeUndefined()
   })
 
   it('reads back the archive and merges it into resultsJson by platform', async () => {
@@ -279,9 +300,14 @@ describe('syncToFeishu image decisions', () => {
     expect(result.status).toBe('ok')
     expect(mockEnsureFields).toHaveBeenCalledWith(
       expect.anything(),
-      FEISHU_AUTO_FIELDS,
+      [...FEISHU_AUTO_FIELDS, FEISHU_LISTED_FIELD],
       expect.objectContaining({
-        fieldTypes: expect.objectContaining({ coverUrl: 17, priceCNY: 2, priceUSD: 2 })
+        fieldTypes: expect.objectContaining({
+          coverUrl: 17,
+          priceCNY: 2,
+          priceUSD: 2,
+          [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX
+        })
       })
     )
     expect(mockDecideImageValue).toHaveBeenCalledWith(
