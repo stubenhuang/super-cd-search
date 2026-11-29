@@ -43,3 +43,19 @@ Super CD Search 面向 **CD 卖家**：按目录号批量查询多平台 CD 信�
   - `npm run test:coverage`
   - `npm run typecheck`
   - `npm run verify:ui`（界面冒烟，触发时机与规则见 skill `verify-ui`；不在 `npm test` 内）
+
+## UI 冒烟环境约定：宿主注入 `ELECTRON_RUN_AS_NODE`
+
+`npm run verify:ui` 会在 WorkBuddy 这类 **Electron 宿主的子进程**里再启动一个 Electron（Playwright `electron.launch`）。
+
+- **症状**：构建、`npm test` 都正常，但 `electron.launch()` 抛 `Error: Process failed to launch!`；用 `DEBUG=pw:browser node scripts/verify-ui.mjs` 可看到子进程真实 stderr：`.../Electron: bad option: --remote-debugging-port=0`。
+- **根因**：宿主会向进程环境注入 `ELECTRON_RUN_AS_NODE=1`。脚本若用 `env: { ...process.env }` 原样继承，被测 Electron 会退化成普通 Node 启动，从而拒绝 Playwright 的 `--remote-debugging-port` / `--inspect` 等浏览器参数。**这是环境变量问题，不是应用代码 bug**；不要靠删 `--no-sandbox`、改全局环境或跳过冒烟来绕过。
+- **解决方案**（已落地于 `scripts/verify-ui.mjs`，提交 `19fc75e`）：launch 前构造独立环境、剥离该变量，再传给 `env`：
+  ```js
+  const childEnv = { ...process.env, HOME: ISOLATED_HOME }
+  delete childEnv.ELECTRON_RUN_AS_NODE
+
+  app = await electron.launch({ cwd: REPO_ROOT, args: [/* ... */], env: childEnv, timeout: 60000 })
+  ```
+- **约定**：本仓库任何需要启动 Electron 子进程的脚本（新增 Playwright 冒烟、CLI 驱动、构建后自测等）都**不要直接透传 `process.env`**，必须显式剥离 `ELECTRON_RUN_AS_NODE`；其它环境变量（含 `NODE_OPTIONS` 的宿主 shim）保持原样，本次实测无需改动。
+- **排查顺序**：`env | grep -i electron` 确认是否注入 → `DEBUG=pw:browser node scripts/verify-ui.mjs` 看 Electron stderr → 修复后 `npm run verify:ui` 应全部 PASS。
