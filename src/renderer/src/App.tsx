@@ -11,6 +11,8 @@ import { PlatformDetailPanel } from './PlatformDetailPanel'
 import { ResultsHead, SummaryRow } from './ResultsTable'
 import { ListingPage } from './ListingPage'
 import { FlowDialog, type AutoFlowState } from './FlowDialog'
+import { FeishuSyncIndicator } from './FeishuSyncIndicator'
+import { localErrorProgress, upsertSyncHistory, type SyncHistoryEntry } from './feishuSyncHistory'
 import { aggregateDetails, missingDetailKeys } from '../../shared/details'
 import { isLlmConfigured } from '../../shared/llm'
 import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
@@ -24,7 +26,7 @@ import {
 } from '../../shared/feishu'
 import { useUpdateState } from './hooks/useUpdateState'
 import { UpdateBanner } from './UpdateBanner'
-import { useI18n, type TranslationKey } from './i18n'
+import { useI18n } from './i18n'
 import './App.css'
 
 /** Renderer-side cap on how many catalog numbers one search accepts. */
@@ -145,19 +147,12 @@ function App() {
   const { t } = useI18n()
   const [input, setInput] = useState('')
   const [error, setError] = useState<string | null>(null)
+  /** Phone-added catalog toast only; 入库 outcomes live in the results header. */
   const [mobileNotice, setMobileNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
   const mobileNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const showNotice = useCallback((kind: 'success' | 'error', text: string) => {
-    setMobileNotice({ kind, text })
-    if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
-    mobileNoticeTimerRef.current = setTimeout(() => setMobileNotice(null), 4000)
-  }, [])
-
-  /** Live / recently finished background 入库 tasks, keyed by taskId. */
-  const [syncProgress, setSyncProgress] = useState<Map<string, FeishuSyncProgress>>(new Map())
-  /** Auto-hide timers for terminal rows, cleared on unmount. */
-  const syncHideTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set<ReturnType<typeof setTimeout>>())
+  /** Session-only, capped history of background 入库 tasks (newest first). */
+  const [syncHistory, setSyncHistory] = useState<SyncHistoryEntry[]>([])
 
   const [isLoading, setIsLoading] = useState(false)
   const [results, setResults] = useState<Map<string, QueryResult[]>>(new Map())
@@ -389,8 +384,6 @@ function App() {
   useEffect(() => {
     return () => {
       if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
-      for (const timer of syncHideTimersRef.current) clearTimeout(timer)
-      syncHideTimersRef.current.clear()
     }
   }, [])
 
@@ -596,23 +589,17 @@ function App() {
   }, [])
 
   // Background 入库 feed: the main process returns an ack immediately and
-  // pushes phase/terminal frames here, so searches and other UI stay usable.
+  // pushes phase/terminal frames here. Each frame is folded into a capped,
+  // session-only history rendered by the results-header indicator; terminal
+  // rows stay until the 11th task pushes them out.
   useEffect(() => {
     return window.electronAPI.receive(FEISHU_SYNC_PROGRESS_CHANNEL, (...args: unknown[]) => {
       const progress = args[0] as FeishuSyncProgress | undefined
       if (!progress || typeof progress.taskId !== 'string') return
 
-      setSyncProgress(prev => {
-        const next = new Map(prev)
-        next.set(progress.taskId, progress)
-        return next
-      })
+      setSyncHistory(prev => upsertSyncHistory(prev, progress, Date.now()))
 
       if (progress.status === 'ok') {
-        showNotice('success', t('feishu.syncOk', {
-          created: progress.result?.created ?? 0,
-          updated: progress.result?.updated ?? 0
-        }))
         if (progress.catalogNumber) {
           const catalogNumber = progress.catalogNumber
           setArchivedCatalogs(prev => new Set(prev).add(catalogNumber))
@@ -625,30 +612,17 @@ function App() {
           nextDrafts.delete(draftKey)
           archiveDraftsRef.current = nextDrafts
         }
-      } else if (progress.status === 'error') {
-        showNotice('error', t('feishu.syncFailed', {
-          error: progress.message || progress.result?.message || ''
-        }))
-      } else if (progress.status === 'skipped') {
-        showNotice('error', t('archive.unconfigured'))
-      }
-
-      // Keep terminal rows briefly so the outcome (and retry button) is
-      // visible, then drop them. Timers are cleared on unmount.
-      if (progress.status !== 'running') {
-        const timer = setTimeout(() => {
-          syncHideTimersRef.current.delete(timer)
-          setSyncProgress(prev => {
-            if (!prev.has(progress.taskId)) return prev
-            const next = new Map(prev)
-            next.delete(progress.taskId)
-            return next
-          })
-        }, 6000)
-        syncHideTimersRef.current.add(timer)
       }
     })
-  }, [showNotice, t])
+  }, [])
+
+  /** An IPC-level failure never reaches the progress channel. Keep it visible
+   * as a non-retryable history row instead of silently swallowing it. */
+  const reportLocalSyncError = useCallback((err: unknown) => {
+    const now = Date.now()
+    const progress = localErrorProgress(t('feishu.syncFailed', { error: errorMessage(err) }), now)
+    setSyncHistory(prev => upsertSyncHistory(prev, progress, now, false))
+  }, [t])
 
   /** Real-time, session-only draft saving for the 入库 dialog. */
   const handleDraftChange = useCallback((catalogNumber: string, form: ArchiveFormValues) => {
@@ -676,22 +650,15 @@ function App() {
       const ack = await window.electronAPI.syncFeishu({ rows: [row] })
       return ack
     } catch (err) {
-      showNotice('error', t('feishu.syncFailed', { error: errorMessage(err) }))
+      reportLocalSyncError(err)
     }
-  }, [results, enrichedDetails, showNotice, t])
+  }, [results, enrichedDetails, reportLocalSyncError])
 
-  /** Retry a failed task from its progress row; it gets a fresh task id. */
+  /** Retry a failed task. The old row stays as history; the retry arrives as a
+   * fresh task id over the progress channel. */
   const handleRetrySync = useCallback((taskId: string) => {
-    setSyncProgress(prev => {
-      if (!prev.has(taskId)) return prev
-      const next = new Map(prev)
-      next.delete(taskId)
-      return next
-    })
-    void window.electronAPI.retryFeishuSync(taskId).catch(err => {
-      showNotice('error', t('feishu.syncFailed', { error: errorMessage(err) }))
-    })
-  }, [showNotice, t])
+    void window.electronAPI.retryFeishuSync(taskId).catch(reportLocalSyncError)
+  }, [reportLocalSyncError])
 
   const handleCurrencyChange = useCallback((currency: DisplayCurrency) => {
     setDisplayCurrency(currency)
@@ -867,64 +834,31 @@ function App() {
                 </div>
               </div>
             )}
-            {syncProgress.size > 0 && (
-              <div className="run-progress">
-                <div className="progress-summary">
-                  <span className="progress-label">{t('feishu.progress.title')}</span>
-                  {[...syncProgress.values()].some(p => p.status === 'running') && (
-                    <span className="run-progress-badge">{t('feishu.progress.background')}</span>
-                  )}
-                </div>
-                {[...syncProgress.values()].map(progress => (
-                  <div key={progress.taskId} style={{ marginTop: 12 }}>
-                    <div className="progress-summary" style={{ marginBottom: 6 }}>
-                      <span className="progress-label">
-                        {progress.status === 'skipped'
-                          ? t('archive.unconfigured')
-                          : t(`feishu.progress.phase.${progress.phase}` as TranslationKey)}
-                        {progress.catalogNumber ? ` · ${progress.catalogNumber}` : ''}
-                      </span>
-                      <span className="progress-percent">{progress.percent}%</span>
-                    </div>
-                    <div className="progress-bar-track">
-                      <div className="progress-bar-fill" style={{ width: `${progress.percent}%` }} />
-                    </div>
-                    {progress.status === 'error' && (
-                      <button
-                        type="button"
-                        className="archive-confirm-btn"
-                        style={{ marginTop: 8, padding: '4px 14px', fontSize: 12 }}
-                        onClick={() => handleRetrySync(progress.taskId)}
-                      >
-                        {t('feishu.progress.retry')}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </aside>
         <section className="right-panel">
           <div className="panel-header">
             <h2>{t('panel.results')}</h2>
-            <div className="currency-toggle" role="group" aria-label="Currency">
-              <button
-                type="button"
-                className={displayCurrency === 'USD' ? 'active' : ''}
-                onClick={() => handleCurrencyChange('USD')}
-                title={t('currency.usdTitle')}
-              >
-                USD
-              </button>
-              <button
-                type="button"
-                className={displayCurrency === 'CNY' ? 'active' : ''}
-                onClick={() => handleCurrencyChange('CNY')}
-                title={t('currency.cnyTitle')}
-              >
-                CNY
-              </button>
+            <div className="panel-header-actions">
+              <FeishuSyncIndicator entries={syncHistory} onRetry={handleRetrySync} />
+              <div className="currency-toggle" role="group" aria-label="Currency">
+                <button
+                  type="button"
+                  className={displayCurrency === 'USD' ? 'active' : ''}
+                  onClick={() => handleCurrencyChange('USD')}
+                  title={t('currency.usdTitle')}
+                >
+                  USD
+                </button>
+                <button
+                  type="button"
+                  className={displayCurrency === 'CNY' ? 'active' : ''}
+                  onClick={() => handleCurrencyChange('CNY')}
+                  title={t('currency.cnyTitle')}
+                >
+                  CNY
+                </button>
+              </div>
             </div>
           </div>
           <div className="panel-content">

@@ -32,6 +32,8 @@ const SYNC_TASK_LIMIT = 50
 interface SyncTaskRecord {
   payload: FeishuSyncPayload
   progress: FeishuSyncProgress
+  /** Epoch ms when the task was queued, shared by every frame of this task. */
+  startedAt: number
 }
 
 /**
@@ -46,19 +48,25 @@ function firstCatalogNumber(payload: FeishuSyncPayload): string | null {
 }
 
 function rememberTask(taskId: string, payload: FeishuSyncPayload, progress: FeishuSyncProgress): void {
-  syncTasks.set(taskId, { payload, progress })
+  const startedAt = progress.startedAt ?? Date.now()
+  syncTasks.set(taskId, { payload, progress: { ...progress, startedAt }, startedAt })
   const overflow = syncTasks.size - SYNC_TASK_LIMIT
   if (overflow > 0) {
     for (const key of [...syncTasks.keys()].slice(0, overflow)) syncTasks.delete(key)
   }
 }
 
-/** Store the latest frame and push it to every window. Never throws. */
+/** Store the latest frame and push it to every window. Never throws.
+ * The queue timestamp is attached here so every frame of a task carries the
+ * same start time — the renderer only needs to read it, never guess it. */
 function pushProgress(progress: FeishuSyncProgress): void {
   try {
     const task = syncTasks.get(progress.taskId)
-    if (task) task.progress = progress
-    broadcastToWindows(FEISHU_SYNC_PROGRESS_CHANNEL, progress)
+    const frame: FeishuSyncProgress = task
+      ? { ...progress, startedAt: task.startedAt }
+      : progress
+    if (task) task.progress = frame
+    broadcastToWindows(FEISHU_SYNC_PROGRESS_CHANNEL, frame)
   } catch (err) {
     logger.warn('feishu', 'progress broadcast failed', { error: errorMessage(err) })
   }
@@ -154,12 +162,14 @@ function isValidPayload(payload: unknown): payload is FeishuSyncPayload {
 /** Immediate ack + a terminal error frame for anything we cannot enqueue. */
 function degradedSync(message: string): FeishuSyncAck {
   const taskId = randomUUID()
+  const startedAt = Date.now()
   const progress: FeishuSyncProgress = {
     taskId,
     catalogNumber: null,
     phase: 'error',
     percent: 100,
     status: 'error',
+    startedAt,
     message,
     result: emptySyncResult('error', message)
   }
@@ -175,13 +185,15 @@ export function startFeishuSync(payload: FeishuSyncPayload): FeishuSyncAck {
   // the stored/retried payload (and the retry map) never holds 8 MB of base64.
   const prepared = detachLocalImages(payload)
   const taskId = randomUUID()
+  const startedAt = Date.now()
   const catalogNumber = firstCatalogNumber(prepared)
   const queued: FeishuSyncProgress = {
     taskId,
     catalogNumber,
     phase: 'queued',
     percent: 0,
-    status: 'running'
+    status: 'running',
+    startedAt
   }
   rememberTask(taskId, prepared, queued)
   pushProgress(queued)

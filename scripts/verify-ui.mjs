@@ -276,6 +276,31 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-1-search.png') })
   checkScreenshot('搜索页', join(ARTIFACTS, 'shot-1-search.png'))
 
+  // 3a. 飞书同步进度：常驻结果页 header，位于币种切换之前；hover 展开
+  //     「最近 10 条」浮层（无任务时为空态）。左栏不再重复展示同步进度。
+  const syncTrigger = window.locator('.right-panel .panel-header .fsi-trigger')
+  const indicatorVisible = (await syncTrigger.count()) === 1 && await syncTrigger.isVisible()
+  const headerActionClasses = await window.locator('.panel-header .panel-header-actions > *')
+    .evaluateAll(nodes => nodes.map(node => node.className))
+  check(
+    '结果页「飞书同步进度」入口位于币种切换之前',
+    indicatorVisible &&
+      String(headerActionClasses[0]).includes('fsi-root') &&
+      String(headerActionClasses[1]).includes('currency-toggle'),
+    JSON.stringify(headerActionClasses)
+  )
+  await syncTrigger.hover()
+  const popoverText = await window.locator('.fsi-popover').innerText()
+  check(
+    '悬停显示最近 10 条同步进度（空态）',
+    popoverText.includes('最近 10 条同步') && popoverText.includes('暂无同步记录'),
+    popoverText
+  )
+  check('左栏不再有旧的同步进度面板', (await window.locator('.left-panel .run-progress').count()) === 0)
+  await window.mouse.move(0, 0)
+  await window.waitForTimeout(250)
+  check('鼠标移开后浮层收起', (await window.locator('.fsi-popover').count()) === 0)
+
   // 3b. The header actions must stay one aligned row: WiFi and 设置 share the
   //     exact same size and baseline, in that order.
   const headerButtons = await window.locator('.app-header-actions button').evaluateAll(buttons =>
@@ -755,6 +780,81 @@ try {
     (await window.locator('.archive-modal .archive-grid input').first().inputValue()) === '冒烟草稿-未提交内容')
   await window.locator('.archive-modal .detail-modal-close-btn').click()
   check('再次关闭入库弹窗', (await window.locator('.archive-modal').count()) === 0)
+
+  // 8d. Inject progress frames from the main process (no Feishu config needed
+  //     in this throwaway profile) and verify the live indicator: badge, cap,
+  //     ordering, progress bar, failure detail and retry button.
+  const syncBase = Date.now()
+  const syncFrames = [
+    ...Array.from({ length: 9 }, (_, i) => ({
+      taskId: `smoke-done-${i}`,
+      catalogNumber: `SMOKE-${i}`,
+      phase: 'done',
+      percent: 100,
+      status: 'ok',
+      startedAt: syncBase - (20 - i) * 1000
+    })),
+    {
+      taskId: 'smoke-error', catalogNumber: 'SMOKE-ERR', phase: 'error', percent: 100,
+      status: 'error', startedAt: syncBase - 3000, message: '网络超时'
+    },
+    {
+      taskId: 'smoke-running', catalogNumber: 'SMOKE-RUN', phase: 'writing', percent: 85,
+      status: 'running', startedAt: syncBase - 1000
+    }
+  ]
+  await app.evaluate(({ BrowserWindow }, frames) => {
+    const wins = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed())
+    const win = wins.find(w => {
+      try { return w.webContents && w.webContents.getURL().includes('/out/renderer/index.html') } catch { return false }
+    }) || wins[0]
+    for (const frame of frames) win.webContents.send('feishu:progress', frame)
+  }, syncFrames)
+  await window.waitForTimeout(250)
+  await syncTrigger.hover()
+  const runningBadge = await window.locator('.fsi-badge').innerText()
+  check('有进行中任务时徽标优先显示「1 进行中」', runningBadge.includes('1 进行中'), runningBadge)
+  const syncEntryCount = await window.locator('.fsi-entry').count()
+  check('浮层最多展示最近 10 条同步', syncEntryCount === 10, String(syncEntryCount))
+  const firstSyncEntry = await window.locator('.fsi-entry').first().innerText()
+  check(
+    '进行中置顶且含目录号 / 阶段 / 时间 / 百分比',
+    firstSyncEntry.includes('SMOKE-RUN') && firstSyncEntry.includes('写入飞书表格') &&
+      /\d{2}:\d{2}:\d{2}/.test(firstSyncEntry) && firstSyncEntry.includes('85%'),
+    firstSyncEntry.replaceAll('\n', ' | ')
+  )
+  const barWidth = await window.locator('.fsi-entry').first().locator('.fsi-entry-bar-fill')
+    .evaluate(el => el.style.width)
+  check('进度条按百分比填充', barWidth === '85%', barWidth)
+  const popoverOnTop = await window.evaluate(() => {
+    const pop = document.querySelector('.fsi-popover')
+    if (!pop) return false
+    const box = pop.getBoundingClientRect()
+    const el = document.elementFromPoint(box.left + box.width / 2, box.top + 60)
+    return !!el && !!el.closest('.fsi-popover')
+  })
+  check('浮层位于结果内容之上（不被结果表格遮挡）', popoverOnTop)
+  const errorRow = window.locator('.fsi-entry.error')
+  const errorRowText = await errorRow.innerText()
+  check('失败条目显示原因与重试按钮',
+    errorRowText.includes('网络超时') && (await errorRow.locator('.fsi-entry-retry').count()) === 1,
+    errorRowText.replaceAll('\n', ' | '))
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-9-feishu-sync.png') })
+  checkScreenshot('飞书同步进度浮层', join(ARTIFACTS, 'shot-9-feishu-sync.png'))
+
+  await app.evaluate(({ BrowserWindow }, frame) => {
+    const wins = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed())
+    const win = wins.find(w => {
+      try { return w.webContents && w.webContents.getURL().includes('/out/renderer/index.html') } catch { return false }
+    }) || wins[0]
+    win.webContents.send('feishu:progress', frame)
+  }, {
+    taskId: 'smoke-running', catalogNumber: 'SMOKE-RUN', phase: 'done', percent: 100,
+    status: 'ok', startedAt: syncBase - 1000
+  })
+  await window.waitForTimeout(200)
+  const failedBadge = await window.locator('.fsi-badge').innerText()
+  check('进行中结束后失败任务红色高亮', failedBadge.includes('1 失败'), failedBadge)
 
   // 9. No renderer-side errors across every step above.
   check('渲染进程无 console.error', consoleErrors.length === 0, consoleErrors.join(' | '))

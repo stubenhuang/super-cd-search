@@ -277,6 +277,12 @@ export interface FeishuSyncProgress {
   /** 0-100, monotonic within one task. */
   percent: number
   status: FeishuSyncTaskStatus
+  /**
+   * Epoch ms when the task was queued. Stamped by the main process on every
+   * frame so all windows agree on the start time; optional for callers that
+   * build a frame locally (e.g. a degraded IPC result).
+   */
+  startedAt?: number
   message?: string
   result?: FeishuSyncResult
 }
