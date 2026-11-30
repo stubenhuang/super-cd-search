@@ -39,6 +39,7 @@ export const FEISHU_FIELDS = [
   'country',
   'released',
   'genre',
+  '品相',
   'detail',
   'priceAll',
   'resultsJson',
@@ -70,6 +71,26 @@ export const FEISHU_RESULTS_FIELD = 'resultsJson'
 export const FEISHU_PRICE_CNY_FIELD = 'priceCNY'
 export const FEISHU_PRICE_USD_FIELD = 'priceUSD'
 export const FEISHU_STOCK_LOCATION_FIELD = '库存位置'
+/** Product condition, edited in the 入库 dialog and auto-created on first write. */
+export const FEISHU_CONDITION_FIELD = '品相'
+
+/**
+ * Renderer -> main payload for a locally chosen image. The base64 bytes live
+ * only in the IPC payload and are moved into a bounded in-memory cache by the
+ * main process; the app never writes a disk copy.
+ */
+export interface FeishuLocalImage {
+  fileName: string
+  mimeType: string
+  base64: string
+}
+
+/** Reference stored in the sync payload after the bytes were detached. */
+export interface FeishuLocalImageRef {
+  ref: string
+  fileName: string
+  mimeType: string
+}
 
 export type FeishuFieldName = (typeof FEISHU_FIELDS)[number]
 
@@ -170,12 +191,16 @@ export interface FeishuManualFields {
   name: string
   artist: string
   details: CDDetails
-  /** The single selected cover URL, or null for "no image". */
+  /** The single selected platform cover URL, or null for "no image"/local image. */
   coverUrl: string | null
+  /** A locally uploaded image (mutually exclusive with coverUrl). */
+  localImage?: FeishuLocalImage | FeishuLocalImageRef | null
+  /** 品相; empty/undefined leaves an existing Feishu value untouched. */
+  condition?: string
   priceCNY: number | null
   priceUSD: number | null
-  /** Newline-separated stock locations. */
-  stockLocation: string
+  /** Single-line stock location; undefined leaves an existing value untouched. */
+  stockLocation?: string
 }
 
 /** One catalog number's worth of search data, sent from the renderer. */
@@ -217,6 +242,7 @@ export interface FeishuRecordSnapshotFields {
   priceCNY?: number | null
   priceUSD?: number | null
   stockLocation?: string
+  condition?: string
 }
 
 /** Result of the read-single-row IPC; a failed read degrades to exists=false. */

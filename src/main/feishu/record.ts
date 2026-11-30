@@ -6,6 +6,7 @@ import {
   FEISHU_PRICE_CNY_FIELD,
   FEISHU_PRICE_USD_FIELD,
   FEISHU_STOCK_LOCATION_FIELD,
+  FEISHU_CONDITION_FIELD,
   FEISHU_LAST_UPDATED_FIELD,
   type FeishuRecordFields,
   type FeishuRecordSnapshot,
@@ -91,7 +92,8 @@ export function toRecordSnapshot(raw: Record<string, unknown> | undefined): Feis
     genre: text('genre'),
     priceCNY: number(FEISHU_PRICE_CNY_FIELD),
     priceUSD: number(FEISHU_PRICE_USD_FIELD),
-    stockLocation: text(FEISHU_STOCK_LOCATION_FIELD)
+    stockLocation: text(FEISHU_STOCK_LOCATION_FIELD),
+    condition: text(FEISHU_CONDITION_FIELD)
   }
   return { exists: true, fields }
 }
@@ -155,7 +157,10 @@ export function buildFeishuFields(
   if (manual) {
     putNumberField(fields, FEISHU_PRICE_CNY_FIELD, manual.priceCNY)
     putNumberField(fields, FEISHU_PRICE_USD_FIELD, manual.priceUSD)
+    // Optional: the dialog only sends these when the user (or a default
+    // location) actually changed them, so untouched Feishu values survive.
     putField(fields, FEISHU_STOCK_LOCATION_FIELD, manual.stockLocation)
+    putField(fields, FEISHU_CONDITION_FIELD, manual.condition)
   }
 
   // 最后更新时间 = "商品数据最后一次更新" (ms epoch, numeric column). This

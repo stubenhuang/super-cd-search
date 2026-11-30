@@ -234,7 +234,8 @@ describe('manual 入库 fields', () => {
     coverUrl: 'https://img.example/chosen.jpg',
     priceCNY: 88.5,
     priceUSD: 12.25,
-    stockLocation: 'A-1\nB-2'
+    stockLocation: 'A-1',
+    condition: '九成新'
   }
 
   it('overrides editable columns and writes price cells as numbers', () => {
@@ -252,7 +253,8 @@ describe('manual 入库 fields', () => {
     expect(fields.label).toBe('Edited Label')
     expect(fields.priceCNY).toBe(88.5)
     expect(fields.priceUSD).toBe(12.25)
-    expect(fields['库存位置']).toBe('A-1\nB-2')
+    expect(fields['库存位置']).toBe('A-1')
+    expect(fields['品相']).toBe('九成新')
     expect(fields.detail).toContain('Edited Album')
     // The archive columns are still derived from the search result.
     expect(fields.resultsJson).toContain('Original')
@@ -277,6 +279,25 @@ describe('manual 入库 fields', () => {
     expect(fields).not.toHaveProperty('priceUSD')
     expect(fields).not.toHaveProperty('库存位置')
   })
+
+  it('does not overwrite stored 库存位置 / 品相 when the dialog left them untouched', () => {
+    const fields = buildFeishuFields({
+      catalogNumber: 'X-13',
+      results: [result({ platform: 'discogs', status: 'found', name: 'Original' })],
+      manual: {
+        name: 'Edited Album',
+        artist: 'Edited Artist',
+        details: details({ label: 'Edited Label' }),
+        coverUrl: null,
+        priceCNY: null,
+        priceUSD: null,
+        condition: ''
+      }
+    })
+    expect(fields).not.toHaveProperty('库存位置')
+    expect(fields).not.toHaveProperty('品相')
+    expect(FEISHU_FIELDS).toContain('品相')
+  })
 })
 
 describe('toRecordSnapshot', () => {
@@ -287,6 +308,7 @@ describe('toRecordSnapshot', () => {
       priceCNY: 120,
       priceUSD: '15.5',
       '库存位置': [{ text: 'A-1', type: 'text' }],
+      '品相': [{ text: '九成新', type: 'text' }],
       coverUrl: [{ file_token: 'tok' }]
     })
     expect(snapshot.exists).toBe(true)
@@ -295,7 +317,8 @@ describe('toRecordSnapshot', () => {
       label: 'Stored Label',
       priceCNY: 120,
       priceUSD: 15.5,
-      stockLocation: 'A-1'
+      stockLocation: 'A-1',
+      condition: '九成新'
     })
     expect(snapshot.fields).not.toHaveProperty('coverUrl')
   })

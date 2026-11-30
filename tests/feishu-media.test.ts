@@ -24,6 +24,7 @@ import {
   applyImageDecision,
   createImageSyncContext,
   decideImageValue,
+  decideLocalImageValue,
   resetFeishuMediaState
 } from '../src/main/feishu/media'
 
@@ -193,5 +194,43 @@ describe('decideImageValue', () => {
     const params = mockUploadMedia.mock.calls[0][1] as { fileName: string; mimeType: string }
     expect(params.fileName).toMatch(/\.png$/)
     expect(params.mimeType).toBe('image/png')
+  })
+})
+
+describe('decideLocalImageValue', () => {
+  const local = {
+    fileName: 'cover.png',
+    mimeType: 'image/png',
+    bytes: Buffer.from('local-bytes')
+  }
+
+  it('uploads session bytes straight to an attachment column', async () => {
+    const ctx = createImageSyncContext(SETTINGS)
+    const decision = await decideLocalImageValue(ctx, local, 'coverUrl', FEISHU_FIELD_TYPE_ATTACHMENT)
+    expect(decision).toEqual({ action: 'write-attachment', value: [{ file_token: 'boxcnTOKEN' }] })
+    expect(mockDownloadImage).not.toHaveBeenCalled()
+    const params = mockUploadMedia.mock.calls[0][1] as {
+      fileName: string; mimeType: string; bytes: Buffer
+    }
+    expect(params.fileName).toBe('cover.png')
+    expect(params.mimeType).toBe('image/png')
+    expect(params.bytes.toString()).toBe('local-bytes')
+    expect(ctx.uploads).toBe(1)
+  })
+
+  it('omits a local image when the column is still text (there is no URL fallback)', async () => {
+    const ctx = createImageSyncContext(SETTINGS)
+    expect(await decideLocalImageValue(ctx, local, 'coverUrl', FEISHU_FIELD_TYPE_TEXT))
+      .toEqual({ action: 'omit' })
+    expect(mockUploadMedia).not.toHaveBeenCalled()
+  })
+
+  it('omits when there is no image or the upload returns no token', async () => {
+    const ctx = createImageSyncContext(SETTINGS)
+    expect(await decideLocalImageValue(ctx, null, 'coverUrl', FEISHU_FIELD_TYPE_ATTACHMENT))
+      .toEqual({ action: 'omit' })
+    mockUploadMedia.mockResolvedValueOnce('')
+    expect(await decideLocalImageValue(ctx, local, 'coverUrl', FEISHU_FIELD_TYPE_ATTACHMENT))
+      .toEqual({ action: 'omit' })
   })
 })

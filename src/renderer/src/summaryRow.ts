@@ -30,6 +30,7 @@ export const SUMMARY_COLUMN_LABEL_KEYS: Record<FeishuFieldName, TranslationKey> 
   country: 'detail.country',
   released: 'detail.released',
   genre: 'detail.genre',
+  '品相': 'archive.condition',
   detail: 'summary.detail',
   priceAll: 'summary.priceAll',
   resultsJson: 'summary.results',

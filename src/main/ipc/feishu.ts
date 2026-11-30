@@ -22,6 +22,7 @@ import {
   readFeishuSettings
 } from '../feishu/client'
 import { toRecordSnapshot } from '../feishu/record'
+import { detachLocalImages, releaseLocalImages } from '../feishu/local-image'
 import { broadcastToWindows } from '../window-broadcast'
 import { logger } from '../logger'
 
@@ -104,10 +105,18 @@ function terminalProgress(
   }
 }
 
-function finalize(taskId: string, catalogNumber: string | null, result: FeishuSyncResult | undefined): void {
+function finalize(
+  taskId: string,
+  catalogNumber: string | null,
+  result: FeishuSyncResult | undefined,
+  payload: FeishuSyncPayload
+): void {
   // A misbehaving sync layer could resolve without a result; degrade to a
   // clean error frame instead of throwing in the background.
   const resolved: FeishuSyncResult = result ?? emptySyncResult('error', '入库任务未返回结果')
+  // Keep the session-only local image bytes on failure so 重试 can reuse them;
+  // release them only once the row really landed in Feishu.
+  if (resolved.status === 'ok') releaseLocalImages(payload)
   const progress = terminalProgress(taskId, catalogNumber, resolved)
   pushProgress(progress)
   logTask(resolved.status === 'ok' ? 'info' : 'warn', 'background sync finished', progress)
@@ -128,7 +137,7 @@ function runTask(taskId: string, catalogNumber: string | null, payload: FeishuSy
   const work = (async () => {
     try {
       const result = await syncToFeishu(payload, (phase, percent) => report(taskId, catalogNumber, phase, percent))
-      finalize(taskId, catalogNumber, result)
+      finalize(taskId, catalogNumber, result, payload)
     } catch (err) {
       failTask(taskId, catalogNumber, err)
     }
@@ -162,8 +171,11 @@ function degradedSync(message: string): FeishuSyncAck {
 
 /** Queue one 入库 payload and acknowledge immediately. */
 export function startFeishuSync(payload: FeishuSyncPayload): FeishuSyncAck {
+  // Move any locally picked image bytes into the bounded in-memory cache so
+  // the stored/retried payload (and the retry map) never holds 8 MB of base64.
+  const prepared = detachLocalImages(payload)
   const taskId = randomUUID()
-  const catalogNumber = firstCatalogNumber(payload)
+  const catalogNumber = firstCatalogNumber(prepared)
   const queued: FeishuSyncProgress = {
     taskId,
     catalogNumber,
@@ -171,10 +183,10 @@ export function startFeishuSync(payload: FeishuSyncPayload): FeishuSyncAck {
     percent: 0,
     status: 'running'
   }
-  rememberTask(taskId, payload, queued)
+  rememberTask(taskId, prepared, queued)
   pushProgress(queued)
   logTask('info', 'background sync queued', queued)
-  runTask(taskId, catalogNumber, payload)
+  runTask(taskId, catalogNumber, prepared)
   return { taskId }
 }
 

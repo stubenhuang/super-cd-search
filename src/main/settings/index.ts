@@ -30,6 +30,8 @@ const schema = {
   lanToken: { type: 'string' as const, default: '' },
   barcodeProviders: { type: 'array' as const, default: DEFAULT_BARCODE_PROVIDERS },
   lastExportDirectory: { type: 'string' as const, default: '' },
+  /** 品相 history: local convenience data, never exposed to settings backup. */
+  conditionHistory: { type: 'array' as const, default: [] },
   autoUpdateEnabled: { type: 'boolean' as const, default: true },
   /** Seller accounts for the 上架 page; no credentials are stored here. */
   listingAccounts: { type: 'array' as const, default: [] },

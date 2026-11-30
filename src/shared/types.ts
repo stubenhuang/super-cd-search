@@ -261,6 +261,11 @@ export interface Settings {
   autoUpdateEnabled?: boolean
   /** Seller accounts used by the 上架 page; login state is kept in session partitions. */
   listingAccounts?: ListingAccount[]
+  /**
+   * Recently used 品相 values (newest first). Written only through the dedicated
+   * condition-history IPC; deliberately absent from settings backups.
+   */
+  conditionHistory?: Array<{ value: string; at: number }>
 }
 
 /**

@@ -225,3 +225,56 @@ export async function decideImageValue(
     return { action: 'omit' }
   }
 }
+
+export interface LocalImageBytes {
+  fileName: string
+  mimeType: string
+  bytes: Buffer
+}
+
+/**
+ * Same as decideImageValue, but for bytes the user picked locally: there is no
+ * URL to download, so the session-cached buffer goes straight to uploadMedia.
+ * A non-attachment column cannot hold a local image (and there is no URL to
+ * fall back to), so the field is left untouched with a one-time warning.
+ */
+export async function decideLocalImageValue(
+  ctx: ImageSyncContext,
+  image: LocalImageBytes | null | undefined,
+  column: string,
+  fieldType: number | undefined,
+  signal?: AbortSignal
+): Promise<ImageDecision> {
+  if (fieldType !== FEISHU_FIELD_TYPE_ATTACHMENT) {
+    if (image) {
+      warnOnce(
+        `${ctx.settings.appToken}:${column}:local`,
+        column,
+        `飞书列「${column}」仍是文本字段，本地图片无法写入；请在飞书表格中把该列的字段类型改为「附件」后重试。`
+      )
+    }
+    return { action: 'omit' }
+  }
+  if (!image || image.bytes.length === 0) return { action: 'omit' }
+  if (ctx.uploads >= ctx.maxUploads || sessionUploads >= SESSION_UPLOAD_MAX) {
+    logger.warn('feishu.image', 'local image upload cap reached, skipping', { column })
+    return { action: 'omit' }
+  }
+
+  try {
+    const token = await uploadWithRetry(ctx, {
+      fileName: image.fileName,
+      bytes: image.bytes,
+      mimeType: image.mimeType,
+      parentNode: ctx.settings.appToken,
+      extra: JSON.stringify({ drive_route_token: ctx.settings.appToken })
+    }, signal)
+    if (!token) return { action: 'omit' }
+    ctx.uploads++
+    sessionUploads++
+    return { action: 'write-attachment', value: [{ file_token: token }] }
+  } catch (err) {
+    logger.warn('feishu.image', 'local image sync failed', { column, error: errorMessage(err) })
+    return { action: 'omit' }
+  }
+}

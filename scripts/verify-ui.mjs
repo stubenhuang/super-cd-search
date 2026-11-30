@@ -729,14 +729,32 @@ try {
   checkScreenshot('平台详情展开面板', join(ARTIFACTS, 'shot-7-platform-detail.png'))
   check('平台详情面板保持展开', (await window.locator('.platform-detail-panel').count()) === 1)
 
-  // 8c. 入库 dialog opens with editable price and stock fields.
+  // 8c. 搜索页默认库存位置 + 入库弹窗新增字段 + 关闭后草稿恢复.
+  check('搜索页提供「默认库存位置」输入框',
+    (await window.locator('.default-stock-location-input').count()) === 1)
   await archiveButton.click()
   await window.waitForSelector('.archive-modal', { timeout: 5000 })
-  check('入库弹窗提供两个价格输入框与库存位置',
+  check('入库弹窗提供两个价格输入框、单行库存位置与品相',
     (await window.locator('.archive-modal input[type="number"]').count()) === 2 &&
-      (await window.locator('.archive-modal textarea').count()) === 1)
+      (await window.locator('.archive-modal textarea').count()) === 0 &&
+      (await window.locator('.archive-modal .archive-field-wide input[type="text"]').count()) === 1 &&
+      (await window.locator('.archive-modal .archive-condition-field input').count()) === 1)
+  check('入库弹窗提供本地图片上传按钮',
+    (await window.locator('.archive-modal .archive-upload-button').count()) === 1)
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-8c-archive.png') })
+  checkScreenshot('入库弹窗新增字段', join(ARTIFACTS, 'shot-8c-archive.png'))
+
+  const archiveNameInput = window.locator('.archive-modal .archive-grid input').first()
+  await archiveNameInput.fill('冒烟草稿-未提交内容')
   await window.locator('.archive-modal .detail-modal-close-btn').click()
   check('可关闭入库弹窗', (await window.locator('.archive-modal').count()) === 0)
+
+  await archiveButton.click()
+  await window.waitForSelector('.archive-modal', { timeout: 5000 })
+  check('重新打开入库弹窗恢复未提交内容',
+    (await window.locator('.archive-modal .archive-grid input').first().inputValue()) === '冒烟草稿-未提交内容')
+  await window.locator('.archive-modal .detail-modal-close-btn').click()
+  check('再次关闭入库弹窗', (await window.locator('.archive-modal').count()) === 0)
 
   // 9. No renderer-side errors across every step above.
   check('渲染进程无 console.error', consoleErrors.length === 0, consoleErrors.join(' | '))

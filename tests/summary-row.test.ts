@@ -38,7 +38,7 @@ function details(partial: Partial<CDDetails> = {}): CDDetails {
 describe('column set and label maps', () => {
   it('uses the Feishu 汇总表 column set and order verbatim', () => {
     expect(SUMMARY_COLUMNS).toEqual(FEISHU_FIELDS)
-    expect(SUMMARY_COLUMNS).toHaveLength(18)
+    expect(SUMMARY_COLUMNS).toHaveLength(19)
   })
 
   it('labels every Feishu column and all four statuses', () => {

@@ -31,7 +31,14 @@ import {
   readFeishuSettings,
   testFeishuConnection
 } from './client'
-import { applyImageDecision, createImageSyncContext, decideImageValue } from './media'
+import {
+  applyImageDecision,
+  createImageSyncContext,
+  decideImageValue,
+  decideLocalImageValue,
+  type ImageDecision
+} from './media'
+import { getLocalImage } from './local-image'
 import { parseArchivedResults } from './archived'
 import { buildFeishuFields } from './record'
 
@@ -201,8 +208,23 @@ export async function doSync(
     for (const row of list) {
       const archived = parseArchivedResults(archivedTexts.get(row.catalogNumber.toUpperCase()) ?? '')
       const base = buildFeishuFields(row, archived)
-      const url = typeof base[FEISHU_IMAGE_FIELD] === 'string' ? base[FEISHU_IMAGE_FIELD] : null
-      const decision = await decideImageValue(imageContext, url, FEISHU_IMAGE_FIELD, types.get(FEISHU_IMAGE_FIELD))
+      const localImage = row.manual?.localImage
+      const localRef = localImage && 'ref' in localImage ? localImage.ref : null
+      const imageType = types.get(FEISHU_IMAGE_FIELD)
+      let decision: ImageDecision
+      if (localRef) {
+        // Bytes came from the local file picker and live only in the session
+        // cache; there is no URL to download.
+        decision = await decideLocalImageValue(
+          imageContext,
+          getLocalImage(localRef),
+          FEISHU_IMAGE_FIELD,
+          imageType
+        )
+      } else {
+        const url = typeof base[FEISHU_IMAGE_FIELD] === 'string' ? base[FEISHU_IMAGE_FIELD] : null
+        decision = await decideImageValue(imageContext, url, FEISHU_IMAGE_FIELD, imageType)
+      }
       const fields = applyImageDecision(base, FEISHU_IMAGE_FIELD, decision)
       // A hand-created price column may still be text; Feishu rejects a number
       // there, so downgrade the value rather than failing the whole 入库.

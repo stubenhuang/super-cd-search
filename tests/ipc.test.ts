@@ -187,6 +187,19 @@ describe('registerSettingsIpc', () => {
     expect(await handler('settings:export-backup')(null, 'password-123')).toEqual({ status: 'cancelled' })
     expect(await handler('settings:import-backup')(null, 'password-123')).toEqual({ status: 'cancelled' })
   })
+
+  it('reads and records 品相 history through dedicated channels', async () => {
+    mockGetSetting.mockReturnValue([{ value: '全新', at: 1 }])
+    registerSettingsIpc()
+
+    expect(await handler('condition:history:get')(null)).toEqual([{ value: '全新', at: 1 }])
+    const next = await handler('condition:history:record')(null, '  九成新  ')
+    expect(next[0].value).toBe('九成新')
+    expect(mockSetSetting).toHaveBeenCalledWith('conditionHistory', next)
+    // Blank values never create a history entry or a settings write.
+    expect(await handler('condition:history:record')(null, '   ')).toEqual([{ value: '全新', at: 1 }])
+    expect(mockSetSetting).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('registerLanIpc', () => {

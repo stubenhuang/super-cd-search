@@ -5,6 +5,8 @@ import { SettingsPanel } from './Settings'
 import type { SectionKey } from './Settings'
 import { LanPanel } from './LanPanel'
 import { ArchiveModal } from './ArchiveModal'
+import type { ArchiveFormValues } from './archiveForm'
+import { putDraft, draftFormFor, draftKeyToClear, type ArchiveDraft } from './archiveDraft'
 import { PlatformDetailPanel } from './PlatformDetailPanel'
 import { ResultsHead, SummaryRow } from './ResultsTable'
 import { ListingPage } from './ListingPage'
@@ -180,6 +182,12 @@ function App() {
   const smartCurrentCatalogRef = useRef<string | null>(null)
   const [isCancelling, setIsCancelling] = useState(false)
   const [searchPlatforms, setSearchPlatforms] = useState<Platform[]>(DEFAULT_SEARCH_PLATFORMS)
+  /** Search-page default 库存位置: session-only, never persisted to settings. */
+  const [defaultStockLocationInput, setDefaultStockLocationInput] = useState('')
+  /** Value snapshotted when the current batch of results was searched. */
+  const [searchDefaultStockLocation, setSearchDefaultStockLocation] = useState('')
+  /** 入库 dialog drafts (in memory only), keyed by catalog number. */
+  const archiveDraftsRef = useRef<Map<string, ArchiveDraft>>(new Map())
   const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
   const [showArchiveModal, setShowArchiveModal] = useState(false)
   const [selectedCatalog, setSelectedCatalog] = useState<string | null>(null)
@@ -346,6 +354,9 @@ function App() {
     setIsCancelling(false)
     cancelledRef.current = false
     setActivePlatforms(platforms)
+    // Snapshot the default location for this batch only. Editing the input
+    // afterwards does not change results already on screen.
+    setSearchDefaultStockLocation(defaultStockLocationInput.trim())
     window.electronAPI.log('debug', 'app.search', 'search started', { catalogNumbers, platforms })
 
     try {
@@ -366,7 +377,7 @@ function App() {
       setIsLoading(false)
       setIsCancelling(false)
     }
-  }, [input, maybeRunSmartGenerate, parseCatalogNumbers, searchPlatforms, t])
+  }, [input, maybeRunSmartGenerate, parseCatalogNumbers, searchPlatforms, defaultStockLocationInput, t])
 
   const handleCancel = useCallback(async () => {
     window.electronAPI.log('debug', 'app.search', 'cancel requested')
@@ -606,6 +617,14 @@ function App() {
           const catalogNumber = progress.catalogNumber
           setArchivedCatalogs(prev => new Set(prev).add(catalogNumber))
         }
+        // Only a successful background write discards the dialog draft;
+        // failed/skipped tasks leave it available for a retry.
+        const draftKey = draftKeyToClear(progress)
+        if (draftKey) {
+          const nextDrafts = new Map(archiveDraftsRef.current)
+          nextDrafts.delete(draftKey)
+          archiveDraftsRef.current = nextDrafts
+        }
       } else if (progress.status === 'error') {
         showNotice('error', t('feishu.syncFailed', {
           error: progress.message || progress.result?.message || ''
@@ -630,6 +649,11 @@ function App() {
       }
     })
   }, [showNotice, t])
+
+  /** Real-time, session-only draft saving for the 入库 dialog. */
+  const handleDraftChange = useCallback((catalogNumber: string, form: ArchiveFormValues) => {
+    archiveDraftsRef.current = putDraft(archiveDraftsRef.current, catalogNumber, form)
+  }, [])
 
   const handleOpenArchive = useCallback((catalogNumber: string) => {
     window.electronAPI.log('debug', 'app.archive', 'archive dialog opened', { catalogNumber })
@@ -755,6 +779,17 @@ function App() {
             />
             {error && <div className="error-message">{error}</div>}
             {mobileNotice && <div className={`mobile-notice ${mobileNotice.kind}`}>{mobileNotice.text}</div>}
+            <label className="default-stock-location">
+              <span>{t('input.defaultStockLocation')}</span>
+              <input
+                type="text"
+                className="default-stock-location-input"
+                value={defaultStockLocationInput}
+                onChange={e => setDefaultStockLocationInput(e.target.value)}
+                placeholder={t('input.defaultStockLocationHint')}
+                disabled={isLoading || isCancelling}
+              />
+            </label>
             <SearchSourceSelect
               selected={searchPlatforms}
               onChange={handleSearchPlatformsChange}
@@ -956,6 +991,9 @@ function App() {
           catalogNumber={selectedCatalog}
           results={results.get(selectedCatalog) || []}
           enrichedDetails={enrichedDetails.get(selectedCatalog)}
+          defaultStockLocation={searchDefaultStockLocation}
+          initialDraft={draftFormFor(archiveDraftsRef.current, selectedCatalog)}
+          onDraftChange={handleDraftChange}
           onSubmit={manual => handleArchive(selectedCatalog, manual)}
         />
       )}

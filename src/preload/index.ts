@@ -63,6 +63,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.send('renderer:log', safeLevel, tag, message, meta)
   },
   getSettings: (): Promise<Settings> => ipcRenderer.invoke('getSettings'),
+  getConditionHistory: (): Promise<Array<{ value: string; at: number }>> =>
+    ipcRenderer.invoke('condition:history:get'),
+  recordCondition: (value: string): Promise<Array<{ value: string; at: number }>> =>
+    ipcRenderer.invoke('condition:history:record', value),
   getSetting: <K extends keyof Settings>(key: K): Promise<Settings[K] | undefined> =>
     ipcRenderer.invoke('getSetting', key),
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> =>

@@ -13,6 +13,7 @@ import {
   type FeishuRecordSnapshot
 } from '../../shared/feishu'
 import { isSafeLink } from './platformDetail'
+import { base64FromDataUrl, type LocalImageDraft } from './localImage'
 
 /** Same preference order the old read-only detail modal used. */
 const PLATFORM_PRIORITY: Record<string, number> = {
@@ -29,12 +30,21 @@ export interface ArchiveFormValues {
   name: string
   artist: string
   details: Record<DetailKey, string>
-  /** The single selected cover URL, or null for "no image". */
+  /** 品相, edited with a history-aware input. */
+  condition: string
+  /** The single selected platform cover URL, or null for "no image"/local image. */
   imageUrl: string | null
+  /** Locally uploaded image, kept in session memory only. */
+  localImage: LocalImageDraft | null
   priceCNY: string
   priceUSD: string
+  /** Always a single line; the Feishu column is only written when dirty. */
   stockLocation: string
+  /** Whether the stock location should be written back to Feishu. */
+  stockLocationDirty: boolean
 }
+
+export type ArchiveCopyLabels = Partial<DetailTextLabels> & { condition?: string }
 
 function firstNonEmpty(...values: string[]): string {
   return values.find(value => value.trim().length > 0)?.trim() ?? ''
@@ -110,20 +120,26 @@ export function suggestPrices(results: readonly QueryResult[]): { priceCNY: numb
   }
 }
 
-/** One location per line; drop blank lines and surrounding whitespace. */
+/**
+ * Stock locations are single-line text now. Historical multi-line values are
+ * flattened to a single line (whitespace collapsed) both when displayed and
+ * when written, so the Feishu column never receives newline-separated values.
+ */
 export function normalizeStockLocation(text: string): string {
-  return text.split(/\r?\n/).map(line => line.trim()).filter(line => line.length > 0).join('\n')
+  return text.replace(/\s+/g, ' ').trim()
 }
 
 /**
- * Build the dialog's initial values. Values already in Feishu win (a human may
- * maintain stock locations there); anything missing comes from the search.
- * A failed/absent read simply behaves like an empty snapshot.
+ * Build the dialog's initial values. A non-empty default stock location
+ * (snapshotted when the search started) wins over Feishu's stored value and is
+ * marked dirty so it is written on confirm; otherwise the stored value wins and
+ * stays clean, meaning an untouched dialog never overwrites it.
  */
 export function buildInitialForm(
   results: readonly QueryResult[],
   enrichedDetails: CDDetails | null | undefined,
-  snapshot: FeishuRecordSnapshot | null
+  snapshot: FeishuRecordSnapshot | null,
+  defaultStockLocation: string = ''
 ): ArchiveFormValues {
   const primary = pickPrimaryResult(results)
   const merged: CDDetails = { ...aggregateDetails(results).details }
@@ -136,14 +152,20 @@ export function buildInitialForm(
     details[key] = firstNonEmpty(stored?.[key] ?? '', merged[key] ?? '')
   }
 
+  const defaultLocation = defaultStockLocation.trim()
   return {
     name: firstNonEmpty(stored?.name ?? '', primary?.name ?? ''),
     artist: firstNonEmpty(stored?.artist ?? '', primary?.artist ?? ''),
     details,
+    condition: firstNonEmpty(stored?.condition ?? '', ''),
     imageUrl: collectImageCandidates(results)[0] ?? null,
+    localImage: null,
     priceCNY: firstNonEmpty(numberToInput(stored?.priceCNY), numberToInput(prices.priceCNY)),
     priceUSD: firstNonEmpty(numberToInput(stored?.priceUSD), numberToInput(prices.priceUSD)),
-    stockLocation: stored?.stockLocation ?? ''
+    stockLocation: defaultLocation.length > 0
+      ? defaultLocation
+      : normalizeStockLocation(stored?.stockLocation ?? ''),
+    stockLocationDirty: defaultLocation.length > 0
   }
 }
 
@@ -168,30 +190,46 @@ function parsePrice(text: string): number | null {
 export function toManualFields(form: ArchiveFormValues): FeishuManualFields {
   const details = {} as CDDetails
   for (const key of DETAIL_KEYS) details[key] = form.details[key].trim() || null
+  const condition = form.condition.trim()
+  const localBase64 = form.localImage ? base64FromDataUrl(form.localImage.dataUrl) : null
   return {
     name: form.name,
     artist: form.artist,
     details,
-    coverUrl: form.imageUrl,
+    coverUrl: form.localImage ? null : form.imageUrl,
+    ...(form.localImage && localBase64
+      ? {
+          localImage: {
+            fileName: form.localImage.fileName,
+            mimeType: form.localImage.mimeType,
+            base64: localBase64
+          }
+        }
+      : {}),
+    ...(condition ? { condition } : {}),
     priceCNY: parsePrice(form.priceCNY),
     priceUSD: parsePrice(form.priceUSD),
-    stockLocation: normalizeStockLocation(form.stockLocation)
+    ...(form.stockLocationDirty
+      ? { stockLocation: normalizeStockLocation(form.stockLocation) }
+      : {})
   }
 }
 
-/** Copy action: catalogue / album / artist / five detail fields, as before. */
+/** Copy action: catalogue / album / artist / five details, plus 品相 when set. */
 export function formatArchiveCopyText(
   catalogNumber: string,
   form: ArchiveFormValues,
-  labels: Partial<DetailTextLabels>
+  labels: ArchiveCopyLabels
 ): string {
   const details = {} as CDDetails
   for (const key of DETAIL_KEYS) details[key] = form.details[key].trim() || null
-  return formatCDDetailText({
+  const text = formatCDDetailText({
     catalogNumber,
     name: form.name,
     artist: form.artist,
     details,
     labels
   })
+  const condition = form.condition.trim()
+  return condition ? `${text}\n${labels.condition ?? '品相'}: ${condition}` : text
 }
