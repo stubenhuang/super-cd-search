@@ -111,6 +111,9 @@ describe('preload API', () => {
 
     await api.fetchImage('https://example.com/a.png', 240)
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('fetchImage', 'https://example.com/a.png', 240)
+
+    await api.readClipboardImage()
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('clipboard:read-image')
   })
 
   it('forwards Feishu sync and connection-test calls', async () => {

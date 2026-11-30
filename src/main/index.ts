@@ -7,6 +7,7 @@ import { registerCurrencyIpc } from './ipc/currency'
 import { registerEnrichmentIpc } from './ipc/enrich'
 import { registerLoggingIpc } from './ipc/log'
 import { registerFeishuIpc } from './ipc/feishu'
+import { registerClipboardIpc } from './ipc/clipboard'
 import { registerListingIpc } from './ipc/listing'
 import { initListingTabsStore } from './listing/tabs-store'
 import { disposeListingViews } from './listing/browser-shell'
@@ -117,6 +118,7 @@ app.whenReady().then(async () => {
   registerCurrencyIpc()
   registerUpdaterIpc()
   registerFeishuIpc()
+  registerClipboardIpc()
 
   // Register shell.openExternal handler
   ipcMain.handle('openExternal', async (_event, url: string) => {

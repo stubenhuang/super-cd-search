@@ -1,10 +1,13 @@
+import { LOCAL_IMAGE_MAX_BYTES } from '../../shared/image'
+
 /**
  * Helpers for a locally uploaded 入库 image. The chosen file is held in the
  * renderer as a data URL for the whole session (draft restore included) and is
- * never written to disk by the app.
+ * never written to disk by the app. Paste / drop / clipboard-button images are
+ * normalized by `imageInput.ts` into the same `LocalImageDraft`.
  */
 
-export const LOCAL_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+export { LOCAL_IMAGE_MAX_BYTES }
 export const LOCAL_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
 export type LocalImageMimeType = (typeof LOCAL_IMAGE_MIME_TYPES)[number]
 

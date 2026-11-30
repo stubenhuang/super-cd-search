@@ -15,6 +15,7 @@ import type {
 } from '../shared/types'
 import type { UpdateState } from '../shared/updater'
 import type { FeishuRecordSnapshot, FeishuSyncAck, FeishuSyncPayload, FeishuTestResult } from '../shared/feishu'
+import type { ClipboardImageResult } from '../shared/image'
 import type { FeishuSettings, ListingAccount } from '../shared/types'
 import type {
   ListingArchiveResult,
@@ -98,6 +99,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('openExternal', url),
   fetchImage: (url: string, size?: number): Promise<{ base64: string; mimeType: string } | null> =>
     ipcRenderer.invoke('fetchImage', url, size),
+  /** Read the OS clipboard as a PNG; never exposes the clipboard object itself. */
+  readClipboardImage: (): Promise<ClipboardImageResult> =>
+    ipcRenderer.invoke('clipboard:read-image'),
   getLanStatus: (): Promise<LanServerStatus> =>
     ipcRenderer.invoke('lan:getStatus'),
   getLanCandidates: (): Promise<LanCandidate[]> =>

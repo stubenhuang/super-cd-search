@@ -6,12 +6,14 @@ import type { ConditionHistoryEntry } from '../../shared/conditionHistory'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import { ConditionInput } from './ConditionInput'
+import type { LocalImageDraft } from './localImage'
 import {
-  isSupportedLocalImageType,
-  readLocalImageFile,
-  validateLocalImage,
-  type LocalImageMimeType
-} from './localImage'
+  draftFromDataUrl,
+  pickFirstImageFile,
+  toLocalImageDraft,
+  type ImageInputError,
+  type ImageInputSource
+} from './imageInput'
 import {
   buildInitialForm,
   collectImageCandidates,
@@ -29,11 +31,17 @@ const DETAIL_LABEL_KEYS: Record<DetailKey, 'detail.label' | 'detail.format' | 'd
   genre: 'detail.genre'
 }
 
-const LOCAL_IMAGE_ERROR_KEYS = {
+const IMAGE_ERROR_KEYS = {
   unsupported: 'archive.localImageUnsupported',
   tooLarge: 'archive.localImageTooLarge',
-  empty: 'archive.localImageEmpty'
-} as const
+  empty: 'archive.localImageEmpty',
+  readFailed: 'archive.localImageReadFailed',
+  convertFailed: 'archive.imageConvertFailed'
+} as const satisfies Record<ImageInputError, string>
+
+function hasDroppedFiles(types: readonly string[] | undefined): boolean {
+  return !!types && Array.from(types).includes('Files')
+}
 
 interface ArchiveModalProps {
   isOpen: boolean
@@ -103,7 +111,11 @@ export function ArchiveModal({
   const [copied, setCopied] = useState(false)
   const [conditionHistory, setConditionHistory] = useState<ConditionHistoryEntry[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
+  /** Highlights the image area while a file is dragged over the open dialog. */
+  const [dragOver, setDragOver] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  /** Limits drop-to-image handling to this dialog, not the whole window. */
+  const modalRef = useRef<HTMLDivElement | null>(null)
 
   const candidates = useMemo(() => collectImageCandidates(results), [results])
 
@@ -124,6 +136,7 @@ export function ArchiveModal({
     submittingRef.current = false
     setError(null)
     setImageError(null)
+    setDragOver(false)
     setCopied(false)
 
     void window.electronAPI.getConditionHistory()
@@ -176,29 +189,102 @@ export function ArchiveModal({
     applyForm(prev => ({ ...prev, details: { ...prev.details, [key]: value } }))
   }, [applyForm])
 
-  const handlePickLocalImage = useCallback(async (event: ChangeEvent<HTMLInputElement>) => {
+  /** Every image input path ends here: one draft, one selected local image. */
+  const applyImageDraft = useCallback((draft: LocalImageDraft) => {
+    setImageError(null)
+    applyForm(prev => ({ ...prev, imageUrl: null, localImage: draft }))
+  }, [applyForm])
+
+  const showImageInputError = useCallback((code: ImageInputError) => {
+    setImageError(t(IMAGE_ERROR_KEYS[code]))
+  }, [t])
+
+  const acceptImageFile = useCallback(async (file: File, source: ImageInputSource) => {
+    const outcome = await toLocalImageDraft(file, source)
+    if (!outcome.ok) {
+      showImageInputError(outcome.error)
+      return
+    }
+    applyImageDraft(outcome.draft)
+  }, [applyImageDraft, showImageInputError])
+
+  const handlePickLocalImage = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     // Allow choosing the same file again after an error.
     event.target.value = ''
-    if (!file) return
-    const problem = validateLocalImage({ type: file.type, size: file.size })
-    if (problem || !isSupportedLocalImageType(file.type)) {
-      setImageError(t(LOCAL_IMAGE_ERROR_KEYS[problem ?? 'unsupported']))
+    if (file) void acceptImageFile(file, 'file')
+  }, [acceptImageFile])
+
+  /** Button path: read the OS clipboard in the main process as normalized PNG. */
+  const handlePasteFromClipboard = useCallback(async () => {
+    let result
+    try {
+      result = await window.electronAPI.readClipboardImage()
+    } catch {
+      setImageError(t('archive.clipboardReadFailed'))
       return
     }
-    try {
-      const dataUrl = await readLocalImageFile(file)
-      setImageError(null)
-      const mimeType: LocalImageMimeType = file.type
-      applyForm(prev => ({
-        ...prev,
-        imageUrl: null,
-        localImage: { fileName: file.name, mimeType, dataUrl }
-      }))
-    } catch {
-      setImageError(t('archive.localImageReadFailed'))
+    if (!result.available) {
+      setImageError(t(result.reason === 'tooLarge' ? 'archive.localImageTooLarge' : 'archive.clipboardEmpty'))
+      return
     }
-  }, [applyForm, t])
+    const outcome = draftFromDataUrl(`data:image/png;base64,${result.base64}`, 'clipboard')
+    if (!outcome.ok) {
+      showImageInputError(outcome.error)
+      return
+    }
+    applyImageDraft(outcome.draft)
+  }, [applyImageDraft, showImageInputError, t])
+
+  /**
+   * Paste / drop are window-level so they work even when no input has focus.
+   * Only image payloads are intercepted: a normal text paste is left alone.
+   * File drops are always prevented (otherwise Chromium would navigate the
+   * window to the dropped file), but only drops inside this dialog add an image.
+   */
+  useEffect(() => {
+    if (!isOpen) return
+    const handlePaste = (event: ClipboardEvent) => {
+      const file = pickFirstImageFile(event.clipboardData)
+      if (!file) return
+      event.preventDefault()
+      void acceptImageFile(file, 'paste')
+    }
+    const handleDragOver = (event: DragEvent) => {
+      if (!hasDroppedFiles(event.dataTransfer?.types)) return
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+      const target = event.target
+      setDragOver(target instanceof Node && !!modalRef.current?.contains(target))
+    }
+    const handleDragLeave = (event: DragEvent) => {
+      const related = event.relatedTarget
+      if (!(related instanceof Node) || !modalRef.current?.contains(related)) setDragOver(false)
+    }
+    const handleDrop = (event: DragEvent) => {
+      setDragOver(false)
+      const data = event.dataTransfer
+      if (!data || (!hasDroppedFiles(data.types) && data.files.length === 0)) return
+      event.preventDefault()
+      const target = event.target
+      if (!(target instanceof Node) || !modalRef.current?.contains(target)) return
+      const file = pickFirstImageFile(data)
+      if (file) void acceptImageFile(file, 'drop')
+    }
+    const handleDragEnd = () => setDragOver(false)
+    window.addEventListener('paste', handlePaste)
+    window.addEventListener('dragover', handleDragOver)
+    window.addEventListener('dragleave', handleDragLeave)
+    window.addEventListener('drop', handleDrop)
+    window.addEventListener('dragend', handleDragEnd)
+    return () => {
+      window.removeEventListener('paste', handlePaste)
+      window.removeEventListener('dragover', handleDragOver)
+      window.removeEventListener('dragleave', handleDragLeave)
+      window.removeEventListener('drop', handleDrop)
+      window.removeEventListener('dragend', handleDragEnd)
+    }
+  }, [isOpen, acceptImageFile])
 
   const copyText = useMemo(() => formatArchiveCopyText(catalogNumber, form, {
     catalogNumber: t('detail.catalogNumber'),
@@ -262,6 +348,7 @@ export function ArchiveModal({
   return (
     <div className="detail-modal-overlay" onClick={onClose}>
       <div
+        ref={modalRef}
         className="detail-modal archive-modal"
         onClick={e => e.stopPropagation()}
         role="dialog"
@@ -309,7 +396,7 @@ export function ArchiveModal({
 
           <div className="archive-section-title">{t('archive.image')}</div>
           <div className="archive-image-hint">{t('archive.imageHint')}</div>
-          <div className="archive-images">
+          <div className={`archive-images ${dragOver ? 'drag-over' : ''}`}>
             <label className={`archive-image-option ${!form.localImage && form.imageUrl === null ? 'selected' : ''}`}>
               <input
                 type="radio"
@@ -347,16 +434,25 @@ export function ArchiveModal({
             {candidates.length === 0 && !form.localImage && (
               <span className="archive-image-empty">{t('result.noImage')}</span>
             )}
-            <button type="button" className="archive-upload-button" onClick={() => fileInputRef.current?.click()}>
-              {t('archive.uploadLocalImage')}
-            </button>
-            <input
-              ref={fileInputRef}
-              className="archive-file-input"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={event => void handlePickLocalImage(event)}
-            />
+            <div className="archive-image-actions">
+              <button type="button" className="archive-upload-button" onClick={() => fileInputRef.current?.click()}>
+                {t('archive.uploadLocalImage')}
+              </button>
+              <button
+                type="button"
+                className="archive-upload-button archive-paste-button"
+                onClick={() => void handlePasteFromClipboard()}
+              >
+                {t('archive.pasteImage')}
+              </button>
+              <input
+                ref={fileInputRef}
+                className="archive-file-input"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handlePickLocalImage}
+              />
+            </div>
           </div>
           {imageError && <div className="archive-image-error">{imageError}</div>}
 

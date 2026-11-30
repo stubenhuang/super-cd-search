@@ -2321,7 +2321,24 @@ html[data-platform='win32'] .app-header {
   font-size: 12px;
 }
 
-/* 入库 dialog: local image upload. */
+/* 入库 dialog: file picker, clipboard paste and drag & drop. */
+.archive-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-self: center;
+}
+
+.archive-image-actions .archive-upload-button { align-self: auto; }
+.archive-paste-button { border-style: solid; }
+
+.archive-images.drag-over {
+  outline: 2px dashed var(--accent-primary);
+  outline-offset: 2px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+
 .archive-upload-button {
   align-self: center;
   padding: 8px 12px;

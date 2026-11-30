@@ -32,6 +32,7 @@ import type {
   ListingActionResult
 } from '../../shared/listing'
 import type { UpdateState } from '../../shared/updater'
+import type { ClipboardImageResult } from '../../shared/image'
 import type {
   FeishuManualFields,
   FeishuRecordSnapshot,
@@ -61,6 +62,7 @@ export type {
   LanSearchState,
   BarcodeProvider,
   SettingsTransferResult,
+  ClipboardImageResult,
   FeishuSettings,
   FeishuSyncPayload,
   FeishuSyncResult,
@@ -119,6 +121,8 @@ export interface IElectronAPI {
   cancelBatchQuery: () => Promise<void>
   openExternal: (url: string) => Promise<void>
   fetchImage: (url: string, size?: number) => Promise<{ base64: string; mimeType: string } | null>
+  /** PNG bytes from the OS clipboard, or a reason why none are available. */
+  readClipboardImage: () => Promise<ClipboardImageResult>
   getLanStatus: () => Promise<LanServerStatus>
   getLanCandidates: () => Promise<LanCandidate[]>
   applyLanServer: () => Promise<LanServerStatus>

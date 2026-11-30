@@ -764,10 +764,63 @@ try {
       (await window.locator('.archive-modal textarea').count()) === 0 &&
       (await window.locator('.archive-modal .archive-field-wide input[type="text"]').count()) === 1 &&
       (await window.locator('.archive-modal .archive-condition-field input').count()) === 1)
-  check('入库弹窗提供本地图片上传按钮',
-    (await window.locator('.archive-modal .archive-upload-button').count()) === 1)
+  check('入库弹窗提供本地图片上传与剪贴板粘贴按钮',
+    (await window.locator('.archive-modal .archive-upload-button').count()) === 2 &&
+      (await window.locator('.archive-modal .archive-paste-button').count()) === 1)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-8c-archive.png') })
   checkScreenshot('入库弹窗新增字段', join(ARTIFACTS, 'shot-8c-archive.png'))
+
+  // 8c-1. Paste / drop / clipboard-button image inputs. A synthetic event with
+  //       a real File avoids depending on the OS clipboard or the filesystem.
+  const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=='
+  // No eval/new Function here: the renderer ships a strict CSP.
+  const pastePrevented = await window.evaluate(async base64 => {
+    const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
+    const data = new DataTransfer()
+    data.items.add(new File([bytes], 'pasted.png', { type: 'image/png' }))
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })
+    if (event.clipboardData !== data) Object.defineProperty(event, 'clipboardData', { value: data })
+    document.querySelector('.archive-modal .archive-images').dispatchEvent(event)
+    return event.defaultPrevented
+  }, TINY_PNG)
+  check('粘贴图片事件被入库弹窗拦截', pastePrevented === true)
+  await window.waitForSelector('.archive-modal .archive-image-option.selected img[src^="data:image/png"]', { timeout: 5000 })
+  check('粘贴图片成为选中的本地图片',
+    (await window.locator('.archive-modal .archive-image-option.selected img[src^="data:image/png"]').count()) === 1)
+
+  const textPrevented = await window.evaluate(() => {
+    const data = new DataTransfer()
+    data.setData('text/plain', '纯文本粘贴')
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })
+    if (event.clipboardData !== data) Object.defineProperty(event, 'clipboardData', { value: data })
+    document.querySelector('.archive-modal').dispatchEvent(event)
+    return event.defaultPrevented
+  })
+  check('纯文本粘贴不被图片逻辑拦截', textPrevented === false)
+
+  const dropResult = await window.evaluate(async base64 => {
+    const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
+    const data = new DataTransfer()
+    data.items.add(new File([bytes], 'dropped.png', { type: 'image/png' }))
+    const target = document.querySelector('.archive-modal .archive-images')
+    const over = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data })
+    if (over.dataTransfer !== data) Object.defineProperty(over, 'dataTransfer', { value: data })
+    target.dispatchEvent(over)
+    await new Promise(resolve => setTimeout(resolve, 80))
+    const highlighted = !!document.querySelector('.archive-modal .archive-images.drag-over')
+    const drop = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })
+    if (drop.dataTransfer !== data) Object.defineProperty(drop, 'dataTransfer', { value: data })
+    target.dispatchEvent(drop)
+    return { highlighted, prevented: drop.defaultPrevented }
+  }, TINY_PNG)
+  check('拖入文件时图片区显示高亮', dropResult.highlighted === true)
+  check('拖入图片时阻止浏览器默认打开文件', dropResult.prevented === true)
+  check('拖入图片后仍选中本地图片',
+    (await window.locator('.archive-modal .archive-image-option.selected img[src^="data:image/png"]').count()) === 1)
+
+  await window.locator('.archive-modal .archive-paste-button').click()
+  check('剪贴板粘贴按钮可点击且弹窗保持可用',
+    (await window.locator('.archive-modal').count()) === 1)
 
   const archiveNameInput = window.locator('.archive-modal .archive-grid input').first()
   await archiveNameInput.fill('冒烟草稿-未提交内容')
