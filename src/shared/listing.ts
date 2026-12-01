@@ -6,10 +6,20 @@ export interface ArchivedListing {
   name: string | null
   artist: string | null
   coverUrl: string | null
+  /**
+   * file_token of the Feishu `coverUrl` attachment. A locally uploaded cover
+   * has no public URL at all, so the token is the only way to display/inject
+   * it. Also kept for rows with a URL so a dead CDN link can fall back to it.
+   */
+  coverFileToken: string | null
   status: QueryStatus | null
   details: CDDetails
   /** Full platform results, restored from the resultsJson column. */
   results: QueryResult[]
+  /** 品相 column, maintained in the 入库 dialog / Feishu table. */
+  condition: string | null
+  /** 库存位置 column, maintained in the 入库 dialog / Feishu table. */
+  stockLocation: string | null
   /** Feishu record creation time (ms epoch); fallback for legacy rows. */
   createdAt: number | null
   /** Manual 国内价格 (CNY) from the 入库 dialog. */
@@ -86,8 +96,15 @@ export interface ListingViewBounds {
 export interface ListingCoverContext {
   catalogNumber: string
   coverUrl: string | null
+  /** Feishu attachment token for a locally uploaded cover (no public URL). */
+  attachmentToken?: string | null
   /** Tab that owns this context, when known. */
   tabId?: string | null
+}
+
+/** Feishu file_tokens are opaque but shape-safe: no path separators or URL characters. */
+export function isValidFeishuFileToken(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)
 }
 
 export type ListingNavigateAction = 'back' | 'forward' | 'reload' | 'go'

@@ -26,6 +26,7 @@ import {
   ensureFields,
   findArchivedResults,
   findRecordIds,
+  findStoredListingFields,
   isFeishuConfigured,
   normalizeFeishuSettings,
   readFeishuSettings,
@@ -190,6 +191,17 @@ export async function doSync(
         }
       }
     }
+    // 品相 / 库存位置 are only sent by the dialog when the user changed them.
+    // Read the stored cells so the shared `detail` text keeps their old values.
+    // A failed read must not block 入库: the dialog values still win.
+    let storedFields = new Map<string, { condition: string | null; stockLocation: string | null }>()
+    try {
+      storedFields = await findStoredListingFields(settings, catalogNumbers)
+    } catch (err) {
+      logger.warn('feishu', 'stored listing fields read failed, using dialog values', {
+        error: errorMessage(err)
+      })
+    }
     const imageContext = createImageSyncContext(settings)
 
     // A record created moments ago may not be visible to records/search yet.
@@ -207,7 +219,11 @@ export async function doSync(
     let covered = 0
     for (const row of list) {
       const archived = parseArchivedResults(archivedTexts.get(row.catalogNumber.toUpperCase()) ?? '')
-      const base = buildFeishuFields(row, archived)
+      const base = buildFeishuFields(
+        row,
+        archived,
+        storedFields.get(row.catalogNumber.toUpperCase())
+      )
       const localImage = row.manual?.localImage
       const localRef = localImage && 'ref' in localImage ? localImage.ref : null
       const imageType = types.get(FEISHU_IMAGE_FIELD)

@@ -1,5 +1,11 @@
 import type { CDDetails, QueryResult, RawItemValue } from '../../shared/types'
-import { DETAIL_KEYS, aggregateDetails, fillMissingDetails, formatCDDetailText } from '../../shared/details'
+import {
+  DETAIL_KEYS,
+  aggregateDetails,
+  fillMissingDetails,
+  formatCDDetailText,
+  isValidDetailValue
+} from '../../shared/details'
 import {
   FEISHU_PRIMARY_FIELD,
   FEISHU_RESULTS_FIELD,
@@ -14,7 +20,7 @@ import {
   type FeishuSyncRow
 } from '../../shared/feishu'
 import { mergeResults, serializeResults } from './archived'
-import { parsePrimaryFieldText } from './client'
+import { parsePrimaryFieldText, type StoredListingFields } from './client'
 
 /** Best available result for the aggregate row, preferring one with an album name. */
 function pickPrimaryResult(results: readonly QueryResult[]): QueryResult | undefined {
@@ -103,11 +109,14 @@ export function toRecordSnapshot(raw: Record<string, unknown> | undefined): Feis
  * is the previously stored resultsJson values for this catalog; they are merged
  * by platform so a narrower search never erases channels already found.
  * `row.manual` (present only for a confirmed 入库) overrides every editable
- * column with what the user saw in the dialog.
+ * column with what the user saw in the dialog. `stored` carries the Feishu
+ * 品相 / 库存位置 values for fields the dialog deliberately left untouched,
+ * so rebuilding the shared `detail` text never erases them.
  */
 export function buildFeishuFields(
   row: FeishuSyncRow,
-  archived: readonly QueryResult[] = []
+  archived: readonly QueryResult[] = [],
+  stored?: StoredListingFields | null
 ): FeishuRecordFields {
   const fields: FeishuRecordFields = {}
   // One source of truth for the whole row. resultsJson is the lossless, merged
@@ -117,6 +126,11 @@ export function buildFeishuFields(
   const effective = mergeResults(row.results, archived)
   const primary = pickPrimaryResult(effective)
   const manual = row.manual
+  // The dialog only sends changed values; an empty/absent one falls back to the
+  // value already stored in Feishu so rebuilding detail never drops it.
+  const detailCondition = [manual?.condition, stored?.condition].find(isValidDetailValue) ?? null
+  const detailStockLocation = [manual?.stockLocation, stored?.stockLocation]
+    .find(isValidDetailValue) ?? null
 
   putField(fields, FEISHU_PRIMARY_FIELD, row.catalogNumber)
   if (primary) {
@@ -145,6 +159,8 @@ export function buildFeishuFields(
       name: manual ? manual.name : primary?.name,
       artist: manual ? manual.artist : primary?.artist,
       details: merged,
+      condition: detailCondition,
+      stockLocation: detailStockLocation,
       requireContent: true
     }) ?? undefined
   )

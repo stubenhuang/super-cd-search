@@ -4,12 +4,16 @@ interface UseCoverImageOptions {
   size?: number
   /** When true, defer loading until the element scrolls into view. */
   lazy?: boolean
+  /** Feishu attachment token, used when there is no URL or the URL fails. */
+  attachmentToken?: string | null
 }
 
 /**
  * Unified cover-image loading: fetch via the main-process image service
  * (which dedupes by URL and persists to disk), expose base64 data URL plus
- * loading/error state. Reused by the result card and the detail modal.
+ * loading/error state. A Feishu attachment token covers locally uploaded
+ * images, which have no public URL. Reused by the result card and the detail
+ * modal.
  */
 export function useCoverImage(
   url: string | null | undefined,
@@ -22,7 +26,7 @@ export function useCoverImage(
   onLoad: () => void
   onError: () => void
 } {
-  const { size = 160, lazy = false } = options
+  const { size = 160, lazy = false, attachmentToken = null } = options
   const [imageData, setImageData] = useState<string | null>(null)
   const [error, setError] = useState(false)
   const [loaded, setLoaded] = useState(false)
@@ -33,23 +37,33 @@ export function useCoverImage(
     setError(false)
     setLoaded(false)
 
-    if (!url) {
+    if (!url && !attachmentToken) {
       setError(true)
       return
     }
 
     let cancelled = false
     const load = async () => {
-      try {
-        const data = await window.electronAPI.fetchImage(url, size)
-        if (cancelled) return
-        if (data) {
-          setImageData(`data:${data.mimeType};base64,${data.base64}`)
-        } else {
-          setError(true)
+      let data: { base64: string; mimeType: string } | null = null
+      if (url) {
+        try {
+          data = await window.electronAPI.fetchImage(url, size)
+        } catch {
+          // A dead CDN link may still have a usable Feishu attachment below.
         }
-      } catch {
-        if (!cancelled) setError(true)
+      }
+      if (!data && attachmentToken) {
+        try {
+          data = await window.electronAPI.fetchListingCoverAttachment(attachmentToken)
+        } catch {
+          // Degrade to the placeholder; never break the whole listing page.
+        }
+      }
+      if (cancelled) return
+      if (data) {
+        setImageData(`data:${data.mimeType};base64,${data.base64}`)
+      } else {
+        setError(true)
       }
     }
 
@@ -76,7 +90,7 @@ export function useCoverImage(
       cancelled = true
       observer.disconnect()
     }
-  }, [url, size, lazy])
+  }, [url, attachmentToken, size, lazy])
 
   return {
     containerRef,

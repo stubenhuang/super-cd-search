@@ -1,6 +1,7 @@
 import { app, dialog, type WebContents } from 'electron'
 import type { ListingCoverContext } from '../../shared/listing'
 import { errorMessage } from '../../shared/utils'
+import { loadAttachmentImage } from '../feishu/attachment-image'
 import { fetchImageBuffer } from '../image'
 import { logger } from '../logger'
 
@@ -508,10 +509,23 @@ async function handleChooser(
         logger.warn(TAG, 'cover fetch threw', { tabId: state.tabId, error: errorMessage(err) })
       }
       if (!image) {
-        logger.warn(TAG, 'cover bytes unavailable, degrading to file dialog', { tabId: state.tabId })
+        logger.warn(TAG, 'cover bytes unavailable, trying Feishu attachment', { tabId: state.tabId })
       }
-    } else {
+    } else if (!context?.attachmentToken) {
       logger.debug(TAG, 'no cover context / coverUrl, degrading to file dialog', { tabId: state.tabId })
+    }
+
+    // A locally uploaded cover has no public URL: its bytes live in the
+    // `coverUrl` attachment cell. Prefer the URL above, then fall back here so
+    // not_found products can still be published with their chosen image.
+    if (!image && context?.attachmentToken) {
+      logger.debug(TAG, 'loading Feishu cover attachment', { tabId: state.tabId })
+      const attachment = await loadAttachmentImage(context.attachmentToken)
+      if (attachment) {
+        image = { buffer: attachment.buffer, mimeType: attachment.mimeType }
+      } else {
+        logger.warn(TAG, 'cover attachment unavailable, degrading to file dialog', { tabId: state.tabId })
+      }
     }
 
     if (image && context) {

@@ -52,6 +52,9 @@ function item(extra: Partial<ArchivedListing> = {}): ArchivedListing {
     name: 'Animals',
     artist: 'Pink Floyd',
     coverUrl: 'https://img.example/cover.jpg',
+    coverFileToken: null,
+    condition: '良好',
+    stockLocation: 'xy-1',
     status: 'found',
     details: {
       label: 'EMI', format: 'CD', country: 'Japan', released: '1977', genre: 'Rock'
@@ -231,13 +234,34 @@ describe('listing copy helpers', () => {
 
   it('builds title, image list, detail and price copy', () => {
     const target = item()
-    expect(buildListingTitleText(target)).toBe('SICP-6480 Animals Pink Floyd')
+    expect(buildListingTitleText(target)).toBe('Pink Floyd Animals')
+    expect(buildListingTitleText(item({ artist: null }))).toBe('Animals')
+    expect(buildListingTitleText(item({ name: null, artist: null }))).toBe('')
     expect(buildListingImageUrls(target)).toEqual(['https://img.example/cover.jpg'])
     expect(buildListingImageUrls(item({ coverUrl: null, results: [] }))).toEqual([])
 
     const detail = buildListingDetailText({ item: target, currency: 'CNY', rate: 7 })
-    expect(detail).toContain('目录号: SICP-6480')
-    expect(detail).toContain('厂牌: EMI')
+    expect(detail).toBe([
+      '品相: 良好',
+      '',
+      '目录号: SICP-6480',
+      '标题: Pink Floyd Animals',
+      '厂牌: EMI',
+      '格式: CD',
+      '类型: Rock',
+      '国家: Japan',
+      '发行时间: 1977',
+      '',
+      '库存位置: xy-1'
+    ].join('\n'))
+    // Missing attributes are dashes, never skipped rows.
+    expect(buildListingDetailText({
+      item: item({ condition: null, stockLocation: null, details: {
+        label: null, format: null, country: null, released: null, genre: null
+      } }),
+      currency: 'CNY',
+      rate: 7
+    })).toContain('品相: —\n\n目录号: SICP-6480')
     // Prices must not leak into the marketplace description.
     expect(detail).not.toContain('参考价格')
     expect(detail).not.toContain('¥70.00')

@@ -27,10 +27,10 @@ interface Notice {
   ok: boolean
 }
 
-function ListingCover({ url }: { url: string | null }) {
-  const { imageData } = useCoverImage(url, { size: 64, lazy: true })
+function ListingCover({ url, attachmentToken }: { url: string | null; attachmentToken: string | null }) {
+  const { imageData, containerRef } = useCoverImage(url, { size: 64, lazy: true, attachmentToken })
   return (
-    <div className="listing-cover-cell">
+    <div className="listing-cover-cell" ref={containerRef}>
       {imageData
         ? <img src={imageData} alt="" />
         : <span className="listing-cover-fallback">—</span>}
@@ -100,6 +100,7 @@ export function ListingPage() {
    */
   const selectedCatalog = selected?.catalogNumber ?? null
   const selectedCoverUrl = selected?.coverUrl ?? null
+  const selectedAttachmentToken = selected?.coverFileToken ?? null
   const coverTabId = selected ? browser.activeTabId : null
   useEffect(() => {
     if (selectedCatalog === null) {
@@ -109,9 +110,10 @@ export function ListingPage() {
     void window.electronAPI.setListingCoverContext({
       catalogNumber: selectedCatalog,
       coverUrl: selectedCoverUrl,
+      attachmentToken: selectedAttachmentToken,
       tabId: coverTabId ?? undefined
     }).catch(() => {})
-  }, [selectedCatalog, selectedCoverUrl, coverTabId])
+  }, [selectedCatalog, selectedCoverUrl, selectedAttachmentToken, coverTabId])
 
   useEffect(() => () => {
     void window.electronAPI.setListingCoverContext(null).catch(() => {})
@@ -382,7 +384,7 @@ export function ListingPage() {
                 }}
                 className={`listing-row ${focusCatalog === item.catalogNumber ? 'listing-row-focused' : ''}`}
               >
-                <ListingCover url={item.coverUrl} />
+                <ListingCover url={item.coverUrl} attachmentToken={item.coverFileToken} />
                 <div className="listing-row-main">
                   <strong>{item.name || item.catalogNumber}</strong>
                   <span>{item.catalogNumber}{item.artist ? ` — ${item.artist}` : ''}</span>

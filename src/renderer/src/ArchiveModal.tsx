@@ -286,17 +286,12 @@ export function ArchiveModal({
     }
   }, [isOpen, acceptImageFile])
 
-  const copyText = useMemo(() => formatArchiveCopyText(catalogNumber, form, {
-    catalogNumber: t('detail.catalogNumber'),
-    album: t('detail.album'),
-    artist: t('detail.artist'),
-    label: t('detail.label'),
-    format: t('detail.format'),
-    country: t('detail.country'),
-    released: t('detail.released'),
-    genre: t('detail.genre'),
-    condition: t('archive.condition')
-  }), [catalogNumber, form, t])
+  // Use the shared default labels so this copy, the 上架页「复制详情」 and the
+  // Feishu `detail` column always produce exactly the same text.
+  const copyText = useMemo(
+    () => formatArchiveCopyText(catalogNumber, form),
+    [catalogNumber, form]
+  )
 
   const handleCopy = useCallback(async () => {
     try {

@@ -21,6 +21,34 @@ function details(overrides: Partial<CDDetails> = {}): CDDetails {
   return { label: null, format: null, country: null, released: null, genre: null, ...overrides }
 }
 
+/** Expected shared detail text: fixed rows, dashes for missing attributes. */
+function detailText(options: {
+  catalog: string
+  title?: string
+  condition?: string
+  stockLocation?: string
+  label?: string
+  format?: string
+  genre?: string
+  country?: string
+  released?: string
+}): string {
+  const d = (value?: string): string => value || '—'
+  return [
+    `品相: ${d(options.condition)}`,
+    '',
+    `目录号: ${options.catalog}`,
+    `标题: ${d(options.title)}`,
+    `厂牌: ${d(options.label)}`,
+    `格式: ${d(options.format)}`,
+    `类型: ${d(options.genre)}`,
+    `国家: ${d(options.country)}`,
+    `发行时间: ${d(options.released)}`,
+    '',
+    `库存位置: ${d(options.stockLocation)}`
+  ].join('\n')
+}
+
 describe('buildPriceAll', () => {
   it('records every platform in the batch, with nulls for missing prices', () => {
     const json = buildPriceAll([
@@ -61,7 +89,7 @@ describe('buildFeishuFields', () => {
     expect(fields.artist).toBe('Pink Floyd')
     expect(fields.coverUrl).toBe('https://img.example/a.jpg')
     expect(fields.status).toBe('found')
-    expect(fields.detail).toBe('目录号: SICP-6480\n专辑: Animals\n艺术家: Pink Floyd')
+    expect(fields.detail).toBe(detailText({ catalog: 'SICP-6480', title: 'Pink Floyd Animals' }))
     expect(JSON.parse(fields.priceAll)).toEqual({ discogs: { priceMin: 10, priceMax: 20 } })
   })
 
@@ -119,15 +147,10 @@ describe('buildFeishuFields', () => {
     expect(fields.genre).toBe('Prog')
     expect(fields.format).toBe('CD')
     expect(fields.country).toBe('US')
-    expect(fields.detail).toBe([
-      '目录号: X-3',
-      '专辑: A',
-      '厂牌: EMI',
-      '格式: CD',
-      '国家: US',
-      '发行: 1977',
-      '类型: Prog'
-    ].join('\n'))
+    expect(fields.detail).toBe(detailText({
+      catalog: 'X-3', title: 'A', label: 'EMI', format: 'CD',
+      genre: 'Prog', country: 'US', released: '1977'
+    }))
   })
 
   it('uses LLM details when no source carries any detail field', () => {
@@ -137,17 +160,24 @@ describe('buildFeishuFields', () => {
       enrichedDetails: details({ genre: 'Jazz' })
     })
     expect(fields.genre).toBe('Jazz')
-    expect(fields.detail).toBe('目录号: X-4\n类型: Jazz')
+    expect(fields.detail).toBe(detailText({ catalog: 'X-4', genre: 'Jazz' }))
     expect(fields).not.toHaveProperty('label')
   })
 
-  it('omits detail when name equals catalogNumber and no artist/details exist', () => {
+  it('omits detail only when no title / details / 品相 / 库存位置 exist', () => {
     const fields = buildFeishuFields({
       catalogNumber: 'X-4B',
       results: [result({ status: 'found', name: 'X-4B' })]
     })
     expect(fields.name).toBe('X-4B')
-    expect(fields).not.toHaveProperty('detail')
+    // The album name is used verbatim now, even when it equals 目录号.
+    expect(fields.detail).toBe(detailText({ catalog: 'X-4B', title: 'X-4B' }))
+
+    const empty = buildFeishuFields({
+      catalogNumber: 'X-4C',
+      results: [result({ status: 'not_found' })]
+    })
+    expect(empty).not.toHaveProperty('detail')
   })
 
   it('never emits a column outside the configured fields', () => {
@@ -200,7 +230,7 @@ describe('buildFeishuFields', () => {
     // The primary result comes from the merged set in canonical platform order.
     expect(fields.name).toBe('Fresh Discogs')
     expect(fields.status).toBe('found')
-    expect(fields.detail).toBe('目录号: X-7\n专辑: Fresh Discogs\n厂牌: Toshiba')
+    expect(fields.detail).toBe(detailText({ catalog: 'X-7', title: 'Fresh Discogs', label: 'Toshiba' }))
   })
 
   it('does not downgrade an archived found channel with a not_found result, in any column', () => {
@@ -297,6 +327,47 @@ describe('manual 入库 fields', () => {
     expect(fields).not.toHaveProperty('库存位置')
     expect(fields).not.toHaveProperty('品相')
     expect(FEISHU_FIELDS).toContain('品相')
+  })
+})
+
+describe('stored 品相 / 库存位置 fallback for the detail column', () => {
+  const baseManual = {
+    name: 'Edited Album',
+    artist: 'Edited Artist',
+    details: details({ label: 'Edited Label' }),
+    coverUrl: null,
+    priceCNY: null,
+    priceUSD: null
+  }
+
+  it('reads stored values into detail when the dialog left them untouched', () => {
+    const fields = buildFeishuFields(
+      { catalogNumber: 'X-20', results: [result()], manual: { ...baseManual, condition: '' } },
+      [],
+      { condition: '九成新', stockLocation: 'B-2' }
+    )
+    expect(fields.detail).toBe(detailText({
+      catalog: 'X-20', title: 'Edited Artist Edited Album', label: 'Edited Label',
+      condition: '九成新', stockLocation: 'B-2'
+    }))
+    // Only the detail text is rebuilt; the stored columns are not overwritten.
+    expect(fields).not.toHaveProperty('品相')
+    expect(fields).not.toHaveProperty('库存位置')
+  })
+
+  it('prefers dialog values over stored ones', () => {
+    const fields = buildFeishuFields(
+      {
+        catalogNumber: 'X-21',
+        results: [result()],
+        manual: { ...baseManual, condition: '全新', stockLocation: 'C-3' }
+      },
+      [],
+      { condition: '九成新', stockLocation: 'B-2' }
+    )
+    expect(fields.detail).toContain('品相: 全新')
+    expect(fields.detail).toContain('库存位置: C-3')
+    expect(fields.detail).not.toContain('九成新')
   })
 })
 

@@ -150,6 +150,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Tell the main process which product's cover should fill a captured file chooser. */
   setListingCoverContext: (context: ListingCoverContext | null): Promise<boolean> =>
     ipcRenderer.invoke('listing:set-cover-context', context),
+  /** Bytes of a Feishu attachment cover (locally uploaded images have no URL). */
+  fetchListingCoverAttachment: (token: string): Promise<{ base64: string; mimeType: string } | null> =>
+    ipcRenderer.invoke('listing:cover-attachment', token),
   openListingBrowser: (accountId: string, url?: string): Promise<ListingBrowserState> =>
     ipcRenderer.invoke('listing:open', accountId, url),
   closeListingBrowser: (): Promise<ListingBrowserState> =>

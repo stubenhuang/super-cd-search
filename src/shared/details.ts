@@ -99,24 +99,32 @@ export function aggregateDetails(sources: readonly DetailSource[]): DetailAggreg
 }
 
 export const DETAIL_TEXT_LABELS = {
+  condition: '品相',
   catalogNumber: '目录号',
-  album: '专辑',
-  artist: '艺术家',
+  title: '标题',
   label: '厂牌',
   format: '格式',
+  genre: '类型',
   country: '国家',
-  released: '发行',
-  genre: '类型'
+  released: '发行时间',
+  stockLocation: '库存位置'
 } as const
 
 export type DetailTextLabels = Record<keyof typeof DETAIL_TEXT_LABELS, string>
+
+/** Placeholder for a missing attribute in every copy/detail text. */
+export const DETAIL_TEXT_MISSING = '—'
 
 export interface FormatCDDetailTextInput {
   catalogNumber: string
   name?: string | null
   artist?: string | null
   details?: CDDetails | null
-  /** Omit catalog-only output when no album/artist/detail field is present. */
+  /** 品相 column; empty renders as a dash. */
+  condition?: string | null
+  /** 库存位置 column; empty renders as a dash. */
+  stockLocation?: string | null
+  /** Omit the whole block when no product data beyond the catalog number exists. */
   requireContent?: boolean
   labels?: Partial<DetailTextLabels>
 }
@@ -125,42 +133,47 @@ function detailTextLabel(key: keyof DetailTextLabels, custom?: Partial<DetailTex
   return custom?.[key] ?? DETAIL_TEXT_LABELS[key]
 }
 
+/** Marketplace title: `歌手名 专辑名`, skipping whichever part is missing. */
+export function buildCDTitleText(name?: string | null, artist?: string | null): string {
+  const parts: string[] = []
+  if (isValidDetailValue(artist)) parts.push(artist.trim())
+  if (isValidDetailValue(name)) parts.push(name.trim())
+  return parts.join(' ')
+}
+
 /**
- * Format a catalog number's summary and detail fields into the multi-line plain
- * text shared by the 入库 dialog's copy action and Feishu's `detail` column.
+ * The one copy/detail format shared by the 上架页「复制详情」, the 入库 dialog's
+ * copy action and Feishu's `detail` column. Attributes are always present (a
+ * missing one becomes a dash); 品相 and 库存位置 are separated by blank lines.
  */
 export function formatCDDetailText(input: FormatCDDetailTextInput & { requireContent: true }): string | null
 export function formatCDDetailText(input: FormatCDDetailTextInput & { requireContent?: false }): string
 export function formatCDDetailText(input: FormatCDDetailTextInput): string | null {
   const catalog = input.catalogNumber.trim()
-  const lines: string[] = []
-  if (catalog.length > 0) {
-    lines.push(`${detailTextLabel('catalogNumber', input.labels)}: ${catalog}`)
-  }
+  const title = buildCDTitleText(input.name, input.artist)
+  const details = input.details
+  const value = (raw: string | null | undefined): string =>
+    isValidDetailValue(raw) ? raw.trim() : DETAIL_TEXT_MISSING
+  const label = (key: keyof DetailTextLabels): string => detailTextLabel(key, input.labels)
 
-  let hasContent = false
-  if (isValidDetailValue(input.name)) {
-    const trimmedName = input.name.trim()
-    if (trimmedName !== catalog) {
-      lines.push(`${detailTextLabel('album', input.labels)}: ${trimmedName}`)
-      hasContent = true
-    }
-  }
-  if (isValidDetailValue(input.artist)) {
-    lines.push(`${detailTextLabel('artist', input.labels)}: ${input.artist.trim()}`)
-    hasContent = true
-  }
-  if (input.details) {
-    for (const key of DETAIL_KEYS) {
-      const value = input.details[key]
-      if (isValidDetailValue(value)) {
-        lines.push(`${detailTextLabel(key, input.labels)}: ${value.trim()}`)
-        hasContent = true
-      }
-    }
-  }
-
+  const hasContent = title.length > 0 ||
+    isValidDetailValue(input.condition) ||
+    isValidDetailValue(input.stockLocation) ||
+    (details ? DETAIL_KEYS.some(key => isValidDetailValue(details[key])) : false)
   if (input.requireContent && !hasContent) return null
-  return lines.join('\n')
+
+  return [
+    `${label('condition')}: ${value(input.condition)}`,
+    '',
+    `${label('catalogNumber')}: ${catalog || DETAIL_TEXT_MISSING}`,
+    `${label('title')}: ${title || DETAIL_TEXT_MISSING}`,
+    `${label('label')}: ${value(details?.label)}`,
+    `${label('format')}: ${value(details?.format)}`,
+    `${label('genre')}: ${value(details?.genre)}`,
+    `${label('country')}: ${value(details?.country)}`,
+    `${label('released')}: ${value(details?.released)}`,
+    '',
+    `${label('stockLocation')}: ${value(input.stockLocation)}`
+  ].join('\n')
 }
 

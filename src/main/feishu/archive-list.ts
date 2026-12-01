@@ -1,14 +1,22 @@
 import { aggregateDetails } from '../../shared/details'
 import {
+  FEISHU_CONDITION_FIELD,
+  FEISHU_IMAGE_FIELD,
   FEISHU_LAST_UPDATED_FIELD,
   FEISHU_LISTED_FIELD,
   FEISHU_PRIMARY_FIELD,
   FEISHU_PRICE_CNY_FIELD,
   FEISHU_PRICE_USD_FIELD,
   FEISHU_RESULTS_FIELD,
+  FEISHU_STOCK_LOCATION_FIELD,
   parseListedFlag
 } from '../../shared/feishu'
-import { sortArchivedByTime, type ArchivedListing, type ListingArchiveResult } from '../../shared/listing'
+import {
+  isValidFeishuFileToken,
+  sortArchivedByTime,
+  type ArchivedListing,
+  type ListingArchiveResult
+} from '../../shared/listing'
 import type { CDDetails, QueryResult, QueryStatus } from '../../shared/types'
 import { errorMessage } from '../../shared/utils'
 import { logger } from '../logger'
@@ -27,6 +35,21 @@ const QUERY_STATUSES: ReadonlySet<string> = new Set(['found', 'not_found', 'erro
 
 function cellText(value: unknown): string {
   return parsePrimaryFieldText(value)
+}
+
+/**
+ * The `coverUrl` column is normally an attachment cell holding
+ * `[{ file_token }]`; legacy tables may still hold a plain URL string. A token
+ * is the only way back to a locally uploaded image (which has no URL at all).
+ */
+function coverAttachmentToken(raw: unknown): string | null {
+  const segments = Array.isArray(raw) ? raw : [raw]
+  for (const segment of segments) {
+    if (!segment || typeof segment !== 'object' || Array.isArray(segment)) continue
+    const token = (segment as Record<string, unknown>).file_token
+    if (isValidFeishuFileToken(token)) return token
+  }
+  return null
 }
 
 /**
@@ -115,15 +138,25 @@ export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedL
       ? statusText as QueryStatus
       : (primary?.status ?? null)
 
+    const coverCell = fields[FEISHU_IMAGE_FIELD]
+    const coverText = cellText(coverCell)
+    // A hand-made text column still stores the image URL directly.
+    const legacyCoverUrl = /^https?:\/\//i.test(coverText) ? coverText : null
+
     out.push({
       catalogNumber,
       name: primary?.name || cellText(fields['name']) || null,
       artist: primary?.artist || cellText(fields['artist']) || null,
-      // The coverUrl column may be a Feishu attachment token, never a URL.
-      coverUrl: primary?.coverUrl || null,
+      // resultsJson is the source of truth for platform URLs; the attachment
+      // token stays available as a fallback (and as the only source for a
+      // locally uploaded cover on a not_found product).
+      coverUrl: primary?.coverUrl || legacyCoverUrl || null,
+      coverFileToken: coverAttachmentToken(coverCell),
       status,
       details,
       results,
+      condition: cellText(fields[FEISHU_CONDITION_FIELD]) || null,
+      stockLocation: cellText(fields[FEISHU_STOCK_LOCATION_FIELD]) || null,
       createdAt: typeof record.createdTime === 'number' ? record.createdTime : null,
       // Dedicated columns, not part of resultsJson: manual prices and the
       // 入库-stamped update time. Anything malformed degrades to null.

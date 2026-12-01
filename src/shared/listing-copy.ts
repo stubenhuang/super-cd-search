@@ -1,4 +1,4 @@
-import { formatCDDetailText } from './details'
+import { buildCDTitleText, formatCDDetailText } from './details'
 import type { ArchivedListing } from './listing'
 import { platformLabel } from './platforms'
 import type { DisplayCurrency, QueryResult } from './types'
@@ -61,12 +61,9 @@ export function buildListingPriceLines(results: readonly QueryResult[], currency
   return lines
 }
 
-/** Short title suitable for a marketplace title input. */
+/** Marketplace title: `歌手名 专辑名` (no catalog number, no format suffix). */
 export function buildListingTitleText(item: ArchivedListing): string {
-  const parts = [item.catalogNumber.trim()]
-  if (item.name && item.name.trim()) parts.push(item.name.trim())
-  if (item.artist && item.artist.trim()) parts.push(item.artist.trim())
-  return parts.join(' ')
+  return buildCDTitleText(item.name, item.artist)
 }
 
 /** All distinct cover URLs available for this listing. */
@@ -83,6 +80,7 @@ export function buildListingImageUrls(item: ArchivedListing): string[] {
 /**
  * Detail-only description: prices are deliberately excluded so the text can be
  * pasted into a marketplace form without exposing our reference price table.
+ * 品相 / 库存位置 come from the Feishu columns; missing attributes show a dash.
  */
 export function buildListingDetailText(context: ListingCopyContext): string {
   const { item } = context
@@ -90,7 +88,9 @@ export function buildListingDetailText(context: ListingCopyContext): string {
     catalogNumber: item.catalogNumber,
     name: item.name,
     artist: item.artist,
-    details: item.details
+    details: item.details,
+    condition: item.condition,
+    stockLocation: item.stockLocation
   })
 }
 

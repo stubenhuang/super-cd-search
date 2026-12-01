@@ -12,6 +12,7 @@ const {
   mockEnsureFields,
   mockFindRecordIds,
   mockFindArchivedResults,
+  mockFindStoredListingFields,
   mockBatchCreate,
   mockBatchUpdate,
   mockTestConnection,
@@ -21,6 +22,7 @@ const {
   mockEnsureFields: vi.fn(),
   mockFindRecordIds: vi.fn(),
   mockFindArchivedResults: vi.fn(),
+  mockFindStoredListingFields: vi.fn(),
   mockBatchCreate: vi.fn(),
   mockBatchUpdate: vi.fn(),
   mockTestConnection: vi.fn(),
@@ -35,6 +37,7 @@ vi.mock('../src/main/feishu/client', async (importOriginal) => {
     ensureFields: mockEnsureFields,
     findRecordIds: mockFindRecordIds,
     findArchivedResults: mockFindArchivedResults,
+    findStoredListingFields: mockFindStoredListingFields,
     batchCreate: mockBatchCreate,
     batchUpdate: mockBatchUpdate,
     testFeishuConnection: mockTestConnection
@@ -67,6 +70,22 @@ function found(name: string): QueryResult {
 
 const oneRow = (name: string) => ({ catalogNumber: 'X-1', results: [found(name)] })
 
+function syncDetail(catalog: string, name: string, condition = '—', stockLocation = '—'): string {
+  return [
+    `品相: ${condition}`,
+    '',
+    `目录号: ${catalog}`,
+    `标题: Artist ${name}`,
+    '厂牌: —',
+    '格式: —',
+    '类型: —',
+    '国家: —',
+    '发行时间: —',
+    '',
+    `库存位置: ${stockLocation}`
+  ].join('\n')
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
   deleteSetting('feishu')
@@ -74,6 +93,7 @@ beforeEach(() => {
   mockEnsureFields.mockResolvedValue(new Map<string, number>())
   mockFindRecordIds.mockResolvedValue(new Map())
   mockFindArchivedResults.mockResolvedValue(new Map())
+  mockFindStoredListingFields.mockResolvedValue(new Map())
   mockBatchCreate.mockImplementation(async (_settings, records: unknown[]) =>
     (records as unknown[]).map((_, index) => `rec-new-${index}`))
   mockBatchUpdate.mockImplementation(async (_settings, updates: unknown[]) => (updates as unknown[]).length)
@@ -153,11 +173,30 @@ describe('syncToFeishu', () => {
     const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, string>>
     expect(created).toHaveLength(1)
     expect(created[0]['编号']).toBe('X-1')
-    expect(created[0].detail).toBe('目录号: X-1\n专辑: New\n艺术家: Artist')
+    expect(created[0].detail).toBe(syncDetail('X-1', 'New'))
     expect(JSON.parse(created[0].priceAll)).toEqual({ discogs: { priceMin: 10, priceMax: 20 } })
     const updated = mockBatchUpdate.mock.calls[0][1] as Array<{ record_id: string; fields: Record<string, string> }>
     expect(updated[0].record_id).toBe('rec-2')
-    expect(updated[0].fields.detail).toBe('目录号: X-2\n专辑: Existing\n艺术家: Artist')
+    expect(updated[0].fields.detail).toBe(syncDetail('X-2', 'Existing'))
+  })
+
+  it('rebuilds detail with stored 品相 / 库存位置 the dialog did not send', async () => {
+    setSetting('feishu', CONFIG)
+    mockFindStoredListingFields.mockResolvedValue(
+      new Map([['X-1', { condition: '九成新', stockLocation: 'B-2' }]])
+    )
+    await syncToFeishu({ rows: [oneRow('New')] })
+    const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, string>>
+    expect(created[0].detail).toBe(syncDetail('X-1', 'New', '九成新', 'B-2'))
+  })
+
+  it('still archives when the stored-fields read fails', async () => {
+    setSetting('feishu', CONFIG)
+    mockFindStoredListingFields.mockRejectedValue(new Error('offline'))
+    const result = await syncToFeishu({ rows: [oneRow('New')] })
+    expect(result.status).toBe('ok')
+    const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, string>>
+    expect(created[0].detail).toBe(syncDetail('X-1', 'New'))
   })
 
   it('creates the 已上架 checkbox column but never overwrites its value on sync', async () => {

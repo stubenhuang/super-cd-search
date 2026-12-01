@@ -133,6 +133,55 @@ describe('parseArchiveRecords', () => {
     expect(rows[1]).toMatchObject({ priceCNY: 99, priceUSD: null, lastUpdated: null })
     expect(rows[0]).toMatchObject({ priceCNY: null, priceUSD: null, lastUpdated: null })
   })
+
+  it('restores attachment covers, 品相 and 库存位置 for not_found rows', () => {
+    const rows = parseArchiveRecords([
+      record('NF-1', {
+        '编号': 'NF-1',
+        status: 'not_found',
+        coverUrl: [{ file_token: 'token_abc-123' }],
+        '品相': [{ text: '良好', type: 'text' }],
+        '库存位置': 'xy-1',
+        resultsJson: JSON.stringify([queryResult({ status: 'not_found', coverUrl: null, name: null })])
+      })
+    ])
+    expect(rows[0]).toMatchObject({
+      status: 'not_found',
+      coverUrl: null,
+      coverFileToken: 'token_abc-123',
+      condition: '良好',
+      stockLocation: 'xy-1'
+    })
+  })
+
+  it('keeps an attachment fallback and accepts legacy text URL columns', () => {
+    const rows = parseArchiveRecords([
+      record('A-1', {
+        '编号': 'A-1',
+        coverUrl: [{ file_token: 'tok_1' }],
+        resultsJson: JSON.stringify([queryResult()])
+      }),
+      record('A-2', {
+        '编号': 'A-2',
+        coverUrl: 'https://img.example/legacy.jpg'
+      }),
+      record('A-3', {
+        '编号': 'A-3',
+        coverUrl: [{ file_token: '../evil' }]
+      })
+    ])
+    expect(rows.find(row => row.catalogNumber === 'A-1')).toMatchObject({
+      coverUrl: 'https://img.example/cover.jpg',
+      coverFileToken: 'tok_1'
+    })
+    expect(rows.find(row => row.catalogNumber === 'A-2')).toMatchObject({
+      coverUrl: 'https://img.example/legacy.jpg',
+      coverFileToken: null,
+      condition: null,
+      stockLocation: null
+    })
+    expect(rows.find(row => row.catalogNumber === 'A-3')?.coverFileToken).toBeNull()
+  })
 })
 
 describe('loadListingArchive', () => {

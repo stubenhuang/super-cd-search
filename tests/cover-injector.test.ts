@@ -3,11 +3,18 @@ import { dialog } from 'electron'
 import type { WebContents } from 'electron'
 import type { ListingCoverContext } from '../src/shared/listing'
 
-const { mockFetchImageBuffer } = vi.hoisted(() => ({ mockFetchImageBuffer: vi.fn() }))
+const { mockFetchImageBuffer, mockLoadAttachmentImage } = vi.hoisted(() => ({
+  mockFetchImageBuffer: vi.fn(),
+  mockLoadAttachmentImage: vi.fn()
+}))
 
 vi.mock('../src/main/image', () => ({
   fetchImageBuffer: mockFetchImageBuffer,
   downloadImage: vi.fn()
+}))
+
+vi.mock('../src/main/feishu/attachment-image', () => ({
+  loadAttachmentImage: mockLoadAttachmentImage
 }))
 
 vi.mock('../src/main/logger', () => ({
@@ -100,6 +107,7 @@ beforeEach(() => {
     buffer: Buffer.from('img'),
     mimeType: 'image/jpeg'
   })
+  mockLoadAttachmentImage.mockResolvedValue(null)
   vi.mocked(dialog.showOpenDialog).mockResolvedValue({
     canceled: false,
     filePaths: ['/tmp/manual.jpg']
@@ -143,6 +151,34 @@ describe('zero-disk cover injection', () => {
     await vi.waitFor(() => {
       expect(interceptCalls(dbg).some(call => call.enabled === false)).toBe(true)
     }, { timeout: 2000 })
+    detachCoverInjector(wc)
+  })
+
+  it('injects a locally uploaded Feishu attachment when no URL exists', async () => {
+    mockLoadAttachmentImage.mockResolvedValue({
+      buffer: Buffer.from('local-cover'),
+      mimeType: 'image/png'
+    })
+    const attachmentContext: ListingCoverContext = {
+      catalogNumber: 'NF-1',
+      coverUrl: null,
+      attachmentToken: 'tok_1',
+      tabId: 'tab-1'
+    }
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => attachmentContext)
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 48 })
+    await flush()
+
+    expect(mockFetchImageBuffer).not.toHaveBeenCalled()
+    expect(mockLoadAttachmentImage).toHaveBeenCalledWith('tok_1')
+    const call = dbg.sendCommand.mock.calls.find(([method]) => method === 'Runtime.callFunctionOn')
+    const params = call?.[1] as { arguments: Array<{ value: Record<string, unknown> }> }
+    expect(params.arguments[0].value.base64).toBe(Buffer.from('local-cover').toString('base64'))
+    expect(params.arguments[0].value.mimeType).toBe('image/png')
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
     detachCoverInjector(wc)
   })
 

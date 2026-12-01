@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import type { ArchivedListing } from './electron-api'
-import { DETAIL_KEYS } from '../../shared/details'
+import { DETAIL_KEYS, DETAIL_TEXT_MISSING } from '../../shared/details'
 import {
   buildListingDetailText,
   buildListingPriceText,
@@ -39,7 +39,10 @@ export function ListingDetailDrawer({
   onNotice
 }: ListingDetailDrawerProps) {
   const { t } = useI18n()
-  const { imageData } = useCoverImage(item.coverUrl, { size: 320 })
+  const { imageData } = useCoverImage(item.coverUrl, {
+    size: 320,
+    attachmentToken: item.coverFileToken
+  })
 
   const titleText = useMemo(() => buildListingTitleText(item), [item])
   // The shared copy helpers only read `item` now; currency/rate remain required
@@ -107,12 +110,24 @@ export function ListingDetailDrawer({
 
       <h4>{t('listing.detail.fields')}</h4>
       <div className="listing-detail-fields">
+        <div className="listing-detail-field">
+          <span>{t('archive.condition')}</span>
+          <span className={item.condition ? '' : 'missing'}>{item.condition || DETAIL_TEXT_MISSING}</span>
+        </div>
         {DETAIL_KEYS.map(key => (
           <div key={key} className="listing-detail-field">
             <span>{t(DETAIL_LABEL_KEYS[key])}</span>
-            <span className={item.details[key] ? '' : 'missing'}>{item.details[key] || '—'}</span>
+            <span className={item.details[key] ? '' : 'missing'}>
+              {item.details[key] || DETAIL_TEXT_MISSING}
+            </span>
           </div>
         ))}
+        <div className="listing-detail-field">
+          <span>{t('archive.stockLocation')}</span>
+          <span className={item.stockLocation ? '' : 'missing'}>
+            {item.stockLocation || DETAIL_TEXT_MISSING}
+          </span>
+        </div>
       </div>
 
       <h4>{t('listing.detail.price')}</h4>

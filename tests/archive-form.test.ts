@@ -185,7 +185,7 @@ describe('form validation and payload', () => {
 })
 
 describe('formatArchiveCopyText', () => {
-  it('copies the detail text without prices or stock and appends 品相 at the end', () => {
+  it('uses the same format as 上架页复制详情 / 飞书 detail 列', () => {
     const base = buildInitialForm([], null, { exists: false })
     const form = {
       ...base,
@@ -196,15 +196,33 @@ describe('formatArchiveCopyText', () => {
       priceCNY: '99',
       stockLocation: 'A-1'
     }
-    const text = formatArchiveCopyText('X-1', form, { condition: '品相' })
-    expect(text).toBe('目录号: X-1\n专辑: Album\n艺术家: Artist\n厂牌: Label\n品相: 九成新')
+    const text = formatArchiveCopyText('X-1', form)
+    expect(text).toBe([
+      '品相: 九成新',
+      '',
+      '目录号: X-1',
+      '标题: Artist Album',
+      '厂牌: Label',
+      '格式: —',
+      '类型: —',
+      '国家: —',
+      '发行时间: —',
+      '',
+      '库存位置: A-1'
+    ].join('\n'))
     expect(text).not.toContain('99')
-    expect(text).not.toContain('A-1')
+    expect(text).toContain('A-1')
   })
 
-  it('leaves the text unchanged when 品相 is empty', () => {
+  it('writes dashes for missing 品相 / 库存位置 and supports custom labels', () => {
     const base = buildInitialForm([], null, { exists: false })
-    expect(formatArchiveCopyText('X-1', { ...base, condition: '  ' }, {}))
-      .toBe('目录号: X-1')
+    const text = formatArchiveCopyText('X-1', {
+      ...base,
+      condition: '  ',
+      stockLocation: ''
+    }, { catalogNumber: 'Cat' })
+    expect(text).toContain('品相: —')
+    expect(text).toContain('Cat: X-1')
+    expect(text).toContain('库存位置: —')
   })
 })

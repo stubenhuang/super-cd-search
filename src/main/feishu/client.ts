@@ -2,13 +2,16 @@ import type { FeishuSettings } from '../../shared/types'
 import {
   DEFAULT_FEISHU_SETTINGS,
   FEISHU_AUTO_FIELDS,
+  FEISHU_CONDITION_FIELD,
   FEISHU_FIELD_TYPE_TEXT,
   FEISHU_PRIMARY_FIELD,
   FEISHU_RESULTS_FIELD,
+  FEISHU_STOCK_LOCATION_FIELD,
   type FeishuRecordFields,
   type FeishuTestResult
 } from '../../shared/feishu'
 import { errorMessage } from '../../shared/utils'
+import { isValidFeishuFileToken } from '../../shared/listing'
 import { createAbortError, throwIfAborted } from '../browser/abort'
 import { logger } from '../logger'
 import { getSetting } from '../settings'
@@ -138,6 +141,13 @@ interface FetchOptions {
   token?: string
   signal?: AbortSignal
   timeoutMs?: number
+  /** Return raw bytes instead of parsing the response as JSON (media download). */
+  binary?: boolean
+}
+
+interface MediaDownloadResult {
+  bytes: Buffer
+  mimeType: string
 }
 
 /**
@@ -185,6 +195,12 @@ async function rawFetch<T>(path: string, options: FetchOptions): Promise<T> {
         throw new FeishuClientError('飞书请求过于频繁，请稍后重试', 'http', { status: 429 })
       }
       throw new FeishuClientError(`飞书 API ${response.status}: ${errorText.slice(0, 200)}`, 'http', { status: response.status })
+    }
+
+    if (options.binary) {
+      const bytes = Buffer.from(await response.arrayBuffer())
+      const mimeType = (response.headers.get('content-type') ?? '').split(';')[0]?.trim() ?? ''
+      return { bytes, mimeType } as T
     }
 
     try {
@@ -512,6 +528,54 @@ export async function findArchivedResults(
   return result
 }
 
+/** Human-maintained columns needed to rebuild the `detail` text on re-archive. */
+export interface StoredListingFields {
+  condition: string | null
+  stockLocation: string | null
+}
+
+/**
+ * Batch-read 品相 / 库存位置 for catalog numbers whose 入库 dialog left them
+ * untouched. The dialog only sends changed values, so without this the shared
+ * detail text would replace a stored value with a dash on the next archive.
+ * field_names is omitted for the same legacy-table reason as findArchivedResults.
+ */
+export async function findStoredListingFields(
+  settings: FeishuSettings,
+  catalogNumbers: string[],
+  signal?: AbortSignal
+): Promise<Map<string, StoredListingFields>> {
+  const result = new Map<string, StoredListingFields>()
+  if (catalogNumbers.length === 0) return result
+
+  const conditions = catalogNumbers.map(catalogNumber => ({
+    field_name: FEISHU_PRIMARY_FIELD,
+    operator: 'is',
+    value: [catalogNumber]
+  }))
+  let pageToken: string | undefined
+  do {
+    const params = new URLSearchParams({ page_size: '100' })
+    if (pageToken) params.set('page_token', pageToken)
+    const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records/search')}?${params}`, {
+      method: 'POST',
+      body: { filter: { conjunction: 'or', conditions }, automatic_fields: false },
+      signal,
+      timeoutMs: ARCHIVED_LOOKUP_TIMEOUT_MS
+    })
+    for (const item of body.data?.items ?? []) {
+      const catalogNumber = parsePrimaryFieldText(item.fields?.[FEISHU_PRIMARY_FIELD])
+      if (!catalogNumber) continue
+      result.set(catalogNumber.toUpperCase(), {
+        condition: parsePrimaryFieldText(item.fields?.[FEISHU_CONDITION_FIELD]) || null,
+        stockLocation: parsePrimaryFieldText(item.fields?.[FEISHU_STOCK_LOCATION_FIELD]) || null
+      })
+    }
+    pageToken = body.data?.has_more ? body.data?.page_token : undefined
+  } while (pageToken)
+  return result
+}
+
 /**
  * Read one existing row by catalog number for the 入库 dialog. field_names is
  * omitted so a table that has not been migrated yet (no price/stock columns)
@@ -606,6 +670,76 @@ export async function uploadMedia(
   const fileToken = body.data?.file_token
   if (!fileToken) throw new FeishuClientError('飞书上传素材成功但未返回 file_token', 'invalid_response')
   return fileToken
+}
+
+/** Bitable attachments are capped; never let a mislabelled cell buffer grow unbounded. */
+export const MAX_FEISHU_ATTACHMENT_BYTES = 8 * 1024 * 1024
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+/** Sniff image bytes so a JSON error body can never be treated as a cover. */
+function imageMimeType(bytes: Buffer, contentType: string): string | null {
+  if (bytes.length < 8) return null
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (bytes.subarray(0, 8).equals(PNG_MAGIC)) return 'image/png'
+  const head = bytes.subarray(0, 12).toString('ascii')
+  if (head.startsWith('GIF87a') || head.startsWith('GIF89a')) return 'image/gif'
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return 'image/webp'
+  if (head.startsWith('BM')) return 'image/bmp'
+  // A few Feishu responses omit Content-Type but still carry a valid image;
+  // only trust the header when the bytes themselves could not be identified.
+  return /^image\//i.test(contentType) ? contentType.toLowerCase() : null
+}
+
+/**
+ * Same token-refresh behaviour as callApi, but returns the untouched bytes of
+ * a media download instead of a JSON envelope.
+ */
+async function callBinaryApi(
+  settings: FeishuSettings,
+  path: string,
+  options: { signal?: AbortSignal; timeoutMs?: number },
+  forceRefresh = false
+): Promise<MediaDownloadResult> {
+  const token = await getTenantAccessToken(settings, options.signal, forceRefresh)
+  try {
+    return await rawFetch<MediaDownloadResult>(path, {
+      method: 'GET',
+      token,
+      signal: options.signal,
+      timeoutMs: options.timeoutMs,
+      binary: true
+    })
+  } catch (err) {
+    if (!forceRefresh && err instanceof FeishuClientError && err.code === 'auth' && err.status === 401) {
+      return callBinaryApi(settings, path, options, true)
+    }
+    throw err
+  }
+}
+
+/**
+ * Download a Bitable attachment (e.g. a locally uploaded 入库 cover) by its
+ * file_token. `extra` mirrors the upload route so Drive can resolve the app's
+ * bitable_image parent. Requires the app to have media-download permission.
+ */
+export async function downloadMedia(
+  settings: FeishuSettings,
+  fileToken: string,
+  signal?: AbortSignal
+): Promise<MediaDownloadResult> {
+  if (!isValidFeishuFileToken(fileToken)) {
+    throw new FeishuClientError('无效的飞书附件 token', 'invalid_response')
+  }
+  const appToken = normalizeFeishuSettings(settings).appToken
+  const extra = JSON.stringify({ drive_route_token: appToken })
+  const path = `/drive/v1/medias/${encodeURIComponent(fileToken)}/download?extra=${encodeURIComponent(extra)}`
+  const result = await callBinaryApi(settings, path, { signal })
+  const mimeType = imageMimeType(result.bytes, result.mimeType)
+  if (!mimeType || result.bytes.length > MAX_FEISHU_ATTACHMENT_BYTES) {
+    throw new FeishuClientError('飞书附件不是可用的图片', 'invalid_response')
+  }
+  return { bytes: result.bytes, mimeType }
 }
 
 /** Read-only probe used by the settings "测试连接" button; never rejects. */

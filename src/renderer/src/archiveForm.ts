@@ -44,7 +44,7 @@ export interface ArchiveFormValues {
   stockLocationDirty: boolean
 }
 
-export type ArchiveCopyLabels = Partial<DetailTextLabels> & { condition?: string }
+export type ArchiveCopyLabels = Partial<DetailTextLabels>
 
 function firstNonEmpty(...values: string[]): string {
   return values.find(value => value.trim().length > 0)?.trim() ?? ''
@@ -215,21 +215,24 @@ export function toManualFields(form: ArchiveFormValues): FeishuManualFields {
   }
 }
 
-/** Copy action: catalogue / album / artist / five details, plus 品相 when set. */
+/**
+ * Same detail format as the 上架页「复制详情」 and the Feishu `detail` column:
+ * 品相 / blank / 目录号…发行时间 / blank / 库存位置, dashes for missing values.
+ */
 export function formatArchiveCopyText(
   catalogNumber: string,
   form: ArchiveFormValues,
-  labels: ArchiveCopyLabels
+  labels: ArchiveCopyLabels = {}
 ): string {
   const details = {} as CDDetails
   for (const key of DETAIL_KEYS) details[key] = form.details[key].trim() || null
-  const text = formatCDDetailText({
+  return formatCDDetailText({
     catalogNumber,
     name: form.name,
     artist: form.artist,
     details,
+    condition: form.condition,
+    stockLocation: form.stockLocation,
     labels
   })
-  const condition = form.condition.trim()
-  return condition ? `${text}\n${labels.condition ?? '品相'}: ${condition}` : text
 }

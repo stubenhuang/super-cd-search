@@ -10,6 +10,7 @@ import {
   findArchivedResults,
   findRecordByCatalogNumber,
   findRecordIds,
+  findStoredListingFields,
   isFeishuConfigured,
   listRecords,
   normalizeFeishuSettings,
@@ -573,5 +574,49 @@ describe('findRecordByCatalogNumber', () => {
       'POST /records/search': () => json({ code: 0, data: { items: [], has_more: false } })
     })
     expect(await findRecordByCatalogNumber(CONFIG, 'MISSING')).toBeNull()
+  })
+})
+
+describe('findStoredListingFields', () => {
+  it('short-circuits an empty catalog list without a request', async () => {
+    expect(await findStoredListingFields(CONFIG, [])).toEqual(new Map())
+    expect(calls('POST', '/records/search')).toHaveLength(0)
+  })
+
+  it('flattens 品相 / 库存位置 text cells and uppercases keys', async () => {
+    setupRoutes({
+      'POST /auth/v3/tenant_access_token/internal': okToken,
+      'POST /records/search': () => json({
+        code: 0,
+        data: {
+          items: [{
+            record_id: 'rec-1',
+            fields: {
+              '编号': [{ text: 'x-1', type: 'text' }],
+              '品相': [{ text: '九成新', type: 'text' }],
+              '库存位置': 'B-2'
+            }
+          }],
+          has_more: false
+        }
+      })
+    })
+    const map = await findStoredListingFields(CONFIG, ['X-1'])
+    expect(map.get('X-1')).toEqual({ condition: '九成新', stockLocation: 'B-2' })
+    const body = JSON.parse((calls('POST', '/records/search')[0][1] as { body: string }).body)
+    expect(body).not.toHaveProperty('field_names')
+    expect(body.automatic_fields).toBe(false)
+  })
+
+  it('returns nulls for rows that have never had those columns filled', async () => {
+    setupRoutes({
+      'POST /auth/v3/tenant_access_token/internal': okToken,
+      'POST /records/search': () => json({
+        code: 0,
+        data: { items: [{ record_id: 'rec-2', fields: { '编号': 'X-2' } }], has_more: false }
+      })
+    })
+    const map = await findStoredListingFields(CONFIG, ['X-2'])
+    expect(map.get('X-2')).toEqual({ condition: null, stockLocation: null })
   })
 })

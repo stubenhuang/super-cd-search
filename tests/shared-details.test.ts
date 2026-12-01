@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   aggregateDetails,
+  buildCDTitleText,
   countValidDetailFields,
   emptyCDDetails,
   formatCDDetailText,
@@ -81,73 +82,89 @@ describe('aggregateDetails', () => {
   })
 })
 
+describe('buildCDTitleText', () => {
+  it('joins artist and album with a space, skipping empty parts', () => {
+    expect(buildCDTitleText('Animals', 'Pink Floyd')).toBe('Pink Floyd Animals')
+    expect(buildCDTitleText('Animals', null)).toBe('Animals')
+    expect(buildCDTitleText(null, 'Pink Floyd')).toBe('Pink Floyd')
+    expect(buildCDTitleText('  ', '  ')).toBe('')
+  })
+})
+
 describe('formatCDDetailText', () => {
-  it('formats non-empty summary and detail fields in the 入库 dialog copy order', () => {
-    const text = formatCDDetailText({
-      catalogNumber: ' SICP-6480 ',
-      name: ' Animals ',
-      artist: ' Pink Floyd ',
-      details: all({
-        label: 'Sony Music',
-        format: 'CD',
-        country: 'Japan',
-        released: '2022',
-        genre: 'Rock'
-      })
+  const full = {
+    catalogNumber: ' TWSA-1137 ',
+    artist: '河合奈保子',
+    name: 'Brilliant Naoko Kawai in Concert 2【SACD】',
+    condition: '良好',
+    stockLocation: 'xy-1',
+    details: all({
+      label: 'TWSA-1137',
+      format: 'SACD Hybrid',
+      genre: 'J-Pop',
+      country: 'Japan',
+      released: '2023年01月25日'
     })
-    expect(text).toBe([
-      '目录号: SICP-6480',
-      '专辑: Animals',
-      '艺术家: Pink Floyd',
-      '厂牌: Sony Music',
-      '格式: CD',
+  }
+
+  it('uses the shared 上架/入库/飞书 format with blank-line separated groups', () => {
+    expect(formatCDDetailText(full)).toBe([
+      '品相: 良好',
+      '',
+      '目录号: TWSA-1137',
+      '标题: 河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】',
+      '厂牌: TWSA-1137',
+      '格式: SACD Hybrid',
+      '类型: J-Pop',
       '国家: Japan',
-      '发行: 2022',
-      '类型: Rock'
+      '发行时间: 2023年01月25日',
+      '',
+      '库存位置: xy-1'
     ].join('\n'))
   })
 
-  it('skips album when name equals catalogNumber or is whitespace-only', () => {
+  it('writes a dash for every missing attribute and keeps the row order', () => {
     expect(formatCDDetailText({
-      catalogNumber: 'X-1',
-      name: 'X-1',
-      artist: 'Artist'
-    })).toBe('目录号: X-1\n艺术家: Artist')
-
-    expect(formatCDDetailText({
-      catalogNumber: 'X-1',
-      name: '   ',
-      details: all({ format: 'CD' })
-    })).toBe('目录号: X-1\n格式: CD')
+      catalogNumber: 'X-1', name: '  ', artist: null, details: all()
+    })).toBe([
+      '品相: —',
+      '',
+      '目录号: X-1',
+      '标题: —',
+      '厂牌: —',
+      '格式: —',
+      '类型: —',
+      '国家: —',
+      '发行时间: —',
+      '',
+      '库存位置: —'
+    ].join('\n'))
   })
 
-  it('returns null when requireContent is true and no content beyond catalogNumber exists', () => {
+  it('returns null with requireContent only when every product attribute is empty', () => {
     expect(formatCDDetailText({
-      catalogNumber: 'X-1',
-      name: null,
-      artist: '  ',
-      details: all(),
-      requireContent: true
+      catalogNumber: 'X-1', name: null, artist: '  ', details: all(), requireContent: true
     })).toBeNull()
-
     expect(formatCDDetailText({
-      catalogNumber: 'X-1',
-      name: 'X-1',
-      requireContent: true
-    })).toBeNull()
-
+      catalogNumber: 'X-1', condition: '良好', requireContent: true
+    })).toContain('品相: 良好')
     expect(formatCDDetailText({
-      catalogNumber: 'X-1',
-      requireContent: false
-    })).toBe('目录号: X-1')
+      catalogNumber: 'X-1', stockLocation: 'A-1', requireContent: true
+    })).toContain('库存位置: A-1')
+    expect(formatCDDetailText({ catalogNumber: 'X-1', requireContent: false }))
+      .toContain('目录号: X-1')
   })
 
   it('supports custom labels while falling back to defaults for omitted keys', () => {
-    expect(formatCDDetailText({
+    const text = formatCDDetailText({
       catalogNumber: 'X-1',
       name: 'Album',
       details: all({ label: 'EMI' }),
-      labels: { catalogNumber: 'Cat', album: 'Title' }
-    })).toBe('Cat: X-1\nTitle: Album\n厂牌: EMI')
+      labels: { catalogNumber: 'Cat', title: 'Title', released: 'Release' }
+    })
+    expect(text).toContain('Cat: X-1')
+    expect(text).toContain('Title: Album')
+    expect(text).toContain('厂牌: EMI')
+    expect(text).toContain('Release: —')
   })
 })

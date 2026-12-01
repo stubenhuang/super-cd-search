@@ -158,6 +158,8 @@ export interface IElectronAPI {
   clearListingSession: (accountId: string) => Promise<boolean>
   /** Bind the cover image of the product currently open in the 上架 drawer. */
   setListingCoverContext: (context: ListingCoverContext | null) => Promise<boolean>
+  /** Bytes of a Feishu attachment cover (locally uploaded images have no URL). */
+  fetchListingCoverAttachment: (token: string) => Promise<{ base64: string; mimeType: string } | null>
   /** Open the right-hand drawer and load that account's publish page. */
   openListingBrowser: (accountId: string, url?: string) => Promise<ListingBrowserState>
   closeListingBrowser: () => Promise<ListingBrowserState>

@@ -1,10 +1,12 @@
 import { ipcMain } from 'electron'
 import {
   isAllowedListingUrl,
+  isValidFeishuFileToken,
   type ListingActionResult,
   type ListingCoverContext,
   type ListingViewBounds
 } from '../../shared/listing'
+import { loadAttachmentImage } from '../feishu/attachment-image'
 import { loadListingArchive } from '../feishu/archive-list'
 import { setListingListed } from '../feishu/listed'
 import * as browser from '../listing/browser-shell'
@@ -80,6 +82,7 @@ export function registerListingIpc(): void {
     const normalized: ListingCoverContext = {
       catalogNumber: rawCatalog.trim().slice(0, 200),
       coverUrl: /^https?:\/\//i.test(rawUrl) ? rawUrl.slice(0, 2048) : null,
+      attachmentToken: isValidFeishuFileToken(context.attachmentToken) ? context.attachmentToken : null,
       tabId: rawTabId.slice(0, 120) || null
     }
 
@@ -96,9 +99,22 @@ export function registerListingIpc(): void {
     // Host/catalog number are not secrets; the full signed URL never reaches logs.
     logger.debug('listing.cover', 'cover context updated', {
       tabId: normalized.tabId ?? null,
-      hasCover: Boolean(normalized.coverUrl)
+      hasCover: Boolean(normalized.coverUrl),
+      hasAttachment: Boolean(normalized.attachmentToken)
     })
     return true
+  })
+
+  /** Locally uploaded covers have no URL; the renderer asks for their bytes. */
+  ipcMain.handle('listing:cover-attachment', async (
+    _event,
+    token: unknown
+  ): Promise<{ base64: string; mimeType: string } | null> => {
+    if (!isValidFeishuFileToken(token)) return null
+    const image = await loadAttachmentImage(token)
+    return image
+      ? { base64: image.buffer.toString('base64'), mimeType: image.mimeType }
+      : null
   })
 
   ipcMain.handle('listing:bounds', (_event, bounds: ListingViewBounds) => {
