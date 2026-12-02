@@ -154,9 +154,10 @@ export type ListingCopyValueKey = 'domestic' | 'international' | 'stockLocation'
 
 /**
  * Value for a clickable drawer row, or null when the cell is empty (the row
- * shows a dash and must not put `—` on the clipboard). Prices keep their
- * currency formatting; 库存位置 is trimmed so whitespace-only cells count as
- * empty too.
+ * shows a dash and must not put `—` on the clipboard). Prices are copied as
+ * bare two-decimal numbers without the ¥ / $ prefix, while the rows themselves
+ * still display the currency symbol; 库存位置 is trimmed so whitespace-only
+ * cells count as empty too.
  */
 export function buildListingCopyValue(
   item: Pick<ArchivedListing, 'priceCNY' | 'priceUSD' | 'stockLocation'>,
@@ -168,5 +169,7 @@ export function buildListingCopyValue(
   }
   const value = key === 'domestic' ? item.priceCNY : item.priceUSD
   if (typeof value !== 'number' || !Number.isFinite(value)) return null
-  return formatReferencePrice(value, key === 'domestic' ? 'CNY' : 'USD')
+  // Marketplace price fields take digits only. `toFixed(2)` preserves the
+  // precision shown on the row while dropping the currency symbol.
+  return value.toFixed(2)
 }

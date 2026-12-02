@@ -362,11 +362,14 @@ describe('discogsReleaseUrl', () => {
 })
 
 describe('clickable listing row copy', () => {
-  it('copies bare formatted prices and a trimmed stock location', () => {
+  it('copies prices as bare two-decimal numbers and a trimmed stock location', () => {
     const target = item({ priceCNY: 88, priceUSD: 12.5, stockLocation: '  xy-1  ' })
-    expect(buildListingCopyValue(target, 'domestic')).toBe('¥88.00')
-    expect(buildListingCopyValue(target, 'international')).toBe('$12.50')
+    expect(buildListingCopyValue(target, 'domestic')).toBe('88.00')
+    expect(buildListingCopyValue(target, 'international')).toBe('12.50')
     expect(buildListingCopyValue(target, 'stockLocation')).toBe('xy-1')
+    // Currency symbols stay on screen, never on the clipboard.
+    expect(buildListingCopyValue(target, 'domestic')).not.toMatch(/[¥$]/)
+    expect(buildListingCopyValue(target, 'international')).not.toMatch(/[¥$]/)
   })
 
   it('returns null for empty cells so a dash is never copied', () => {
@@ -379,7 +382,7 @@ describe('clickable listing row copy', () => {
 
   it('keeps zero prices, which are valid values', () => {
     const target = item({ priceCNY: 0, priceUSD: 0 })
-    expect(buildListingCopyValue(target, 'domestic')).toBe('¥0.00')
-    expect(buildListingCopyValue(target, 'international')).toBe('$0.00')
+    expect(buildListingCopyValue(target, 'domestic')).toBe('0.00')
+    expect(buildListingCopyValue(target, 'international')).toBe('0.00')
   })
 })

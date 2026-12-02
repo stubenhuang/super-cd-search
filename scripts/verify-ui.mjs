@@ -1069,13 +1069,19 @@ try {
     (await window.evaluate(() => window.__copied.at(-1) ?? '')) ===
       '河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】')
 
+  const priceRowTexts = await window.locator('.listing-price-row').allInnerTexts()
+  check('价格行仍显示 ¥ / $ 货币符号',
+    priceRowTexts.length === 2 && priceRowTexts[0].includes('¥88.00') &&
+    priceRowTexts[1].includes('$12.50'), JSON.stringify(priceRowTexts))
   const priceRows = window.locator('.listing-price-row')
   await priceRows.first().click()
-  check('点击国内价格行复制纯值 ¥88.00',
-    (await window.evaluate(() => window.__copied.at(-1) ?? '')) === '¥88.00')
+  const cnyCopied = await window.evaluate(() => window.__copied.at(-1) ?? '')
+  check('点击国内价格行只复制数字 88.00',
+    cnyCopied === '88.00' && !/[¥$]/.test(cnyCopied), cnyCopied)
   await priceRows.nth(1).click()
-  check('点击国际价格行复制纯值 $12.50',
-    (await window.evaluate(() => window.__copied.at(-1) ?? '')) === '$12.50')
+  const usdCopied = await window.evaluate(() => window.__copied.at(-1) ?? '')
+  check('点击国际价格行只复制数字 12.50',
+    usdCopied === '12.50' && !/[¥$]/.test(usdCopied), usdCopied)
   await window.locator('.listing-detail-fields button.listing-copy-row').click()
   check('点击库存位置行复制纯值 xy-1',
     (await window.evaluate(() => window.__copied.at(-1) ?? '')) === 'xy-1')
