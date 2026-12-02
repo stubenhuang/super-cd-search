@@ -49,6 +49,8 @@ let attachedTabId: string | null = null
 let lastBounds: ListingViewBounds | null = null
 let stateError: string | null = null
 let tabSeq = 0
+/** A renderer overlay is open; the native view must step aside. */
+let overlayOpen = false
 
 function getAccounts(): ListingAccount[] {
   return normalizeListingAccounts(getSetting('listingAccounts'))
@@ -191,10 +193,15 @@ function applyBounds(): void {
   const win = getMainWindow()
   const entry = attachedTabId ? tabs.get(attachedTabId) : null
   if (!win || !entry || entry.wc.isDestroyed()) return
-  const usable = isUsableBounds(lastBounds)
+  // An overlay (账号管理) lives in the renderer DOM, which a WebContentsView
+  // always paints above. While it is open the view shrinks to 1x1; `lastBounds`
+  // is kept so closing the overlay restores the exact same slot.
+  const usable = !overlayOpen && isUsableBounds(lastBounds)
   // Narrow inline: `lastBounds` is mutable, so a boolean alias does not keep
   // the type guard alive for TypeScript.
-  const bounds: ListingViewBounds = isUsableBounds(lastBounds) ? lastBounds : hiddenBounds()
+  const bounds: ListingViewBounds = !overlayOpen && isUsableBounds(lastBounds)
+    ? lastBounds
+    : hiddenBounds()
   try {
     entry.view.setBounds({
       x: Math.max(0, Math.round(bounds.x)),
@@ -208,6 +215,17 @@ function applyBounds(): void {
   } catch (err) {
     logger.warn('listing.view', 'failed to apply view bounds', { error: errorMessage(err) })
   }
+}
+
+/**
+ * Hide/show the attached native view while a renderer overlay is open. Tabs,
+ * sessions and scroll positions stay alive; only the on-screen rect changes.
+ */
+export function setListingOverlayOpen(open: boolean): boolean {
+  overlayOpen = open === true
+  logger.debug('listing.view', 'overlay visibility changed', { overlayOpen })
+  applyBounds()
+  return overlayOpen
 }
 
 function persist(): void {
@@ -568,6 +586,7 @@ export function disposeListingViews(): void {
   }
   releaseResizeHook()
   lastBounds = null
+  overlayOpen = false
   tabs.clear()
   orderByAccount.clear()
   activeByAccount.clear()

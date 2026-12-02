@@ -2,8 +2,8 @@ import { useCallback, useMemo } from 'react'
 import type { ArchivedListing } from './electron-api'
 import { DETAIL_KEYS, DETAIL_TEXT_MISSING } from '../../shared/details'
 import {
+  buildListingCopyValue,
   buildListingDetailText,
-  buildListingPriceText,
   buildListingReferencePrices,
   buildListingTitleText
 } from '../../shared/listing-copy'
@@ -51,10 +51,6 @@ export function ListingDetailDrawer({
     () => buildListingDetailText({ item, currency: 'CNY', rate: null }),
     [item]
   )
-  const priceText = useMemo(
-    () => buildListingPriceText({ item, currency: 'CNY', rate: null }),
-    [item]
-  )
   const prices = useMemo(() => buildListingReferencePrices(item), [item])
 
   const copy = useCallback(async (text: string) => {
@@ -72,6 +68,17 @@ export function ListingDetailDrawer({
     }
     onNotice(t('listing.detail.copied'), true)
   }, [onNotice, t])
+
+  /** Clickable rows copy their bare value; an empty cell shows a hint instead. */
+  const copyValue = useCallback((value: string | null) => {
+    if (value === null) {
+      onNotice(t('listing.detail.empty'), false)
+      return
+    }
+    void copy(value)
+  }, [copy, onNotice, t])
+
+  const copyHint = t('listing.detail.clickToCopy')
 
   return (
     <section className="listing-detail" aria-label={t('listing.detail.title')}>
@@ -105,7 +112,6 @@ export function ListingDetailDrawer({
       <div className="listing-copy-actions">
         <button type="button" onClick={() => void copy(titleText)}>{t('listing.detail.copyTitle')}</button>
         <button type="button" onClick={() => void copy(detailText)}>{t('listing.detail.copyDetail')}</button>
-        <button type="button" onClick={() => void copy(priceText)}>{t('listing.detail.copyPrice')}</button>
       </div>
 
       <h4>{t('listing.detail.fields')}</h4>
@@ -122,21 +128,34 @@ export function ListingDetailDrawer({
             </span>
           </div>
         ))}
-        <div className="listing-detail-field">
+        <button
+          type="button"
+          className="listing-detail-field listing-copy-row"
+          title={copyHint}
+          aria-label={`${t('archive.stockLocation')} ${copyHint}`}
+          onClick={() => copyValue(buildListingCopyValue(item, 'stockLocation'))}
+        >
           <span>{t('archive.stockLocation')}</span>
           <span className={item.stockLocation ? '' : 'missing'}>
             {item.stockLocation || DETAIL_TEXT_MISSING}
           </span>
-        </div>
+        </button>
       </div>
 
       <h4>{t('listing.detail.price')}</h4>
       <div className="listing-price-list">
         {prices.map(price => (
-          <div key={price.key} className="listing-price-row">
+          <button
+            key={price.key}
+            type="button"
+            className="listing-price-row listing-copy-row"
+            title={copyHint}
+            aria-label={`${t(PRICE_LABEL_KEYS[price.key])} ${copyHint}`}
+            onClick={() => copyValue(buildListingCopyValue(item, price.key))}
+          >
             <span>{t(PRICE_LABEL_KEYS[price.key])}</span>
             <span>{price.text}</span>
-          </div>
+          </button>
         ))}
       </div>
     </section>

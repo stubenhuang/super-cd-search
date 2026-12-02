@@ -331,6 +331,8 @@ try {
   check('顶部导航出现「上架」标签', (await listingTab.count()) === 1)
   await listingTab.click()
   await window.waitForSelector('.listing-page', { timeout: 10000 })
+  check('上架页暴露原生视图让位接口',
+    await window.evaluate(() => typeof window.electronAPI.setListingOverlayOpen === 'function'))
   check('上架页渲染（搜索框 / 刷新 / 账号管理）',
     (await window.locator('.listing-search').count()) === 1 &&
     (await window.locator('.listing-toolbar button', { hasText: '刷新' }).count()) === 1 &&
@@ -348,8 +350,14 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-2-listing.png') })
   checkScreenshot('上架页', join(ARTIFACTS, 'shot-2-listing.png'))
 
+  const browserStateBefore = await window.evaluate(() => window.electronAPI.getListingBrowserState())
   await window.locator('.listing-toolbar button', { hasText: '账号管理' }).click()
   await window.waitForSelector('.listing-modal', { timeout: 5000 })
+  const browserStateDuring = await window.evaluate(() => window.electronAPI.getListingBrowserState())
+  check('账号管理弹窗让位不关闭内嵌浏览器标签',
+    browserStateDuring.open === browserStateBefore.open &&
+    browserStateDuring.tabs.length === browserStateBefore.tabs.length,
+    JSON.stringify({ before: browserStateBefore.tabs.length, during: browserStateDuring.tabs.length }))
   check('账号管理弹窗提供平台 / 备注名 / 发布页地址',
     (await window.locator('.listing-account-form select').count()) === 1 &&
     (await window.locator('.listing-account-form input').count()) === 2)

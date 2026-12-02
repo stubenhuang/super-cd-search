@@ -20,6 +20,7 @@ import {
 } from '../src/shared/listing'
 import { parseListedFlag } from '../src/shared/feishu'
 import {
+  buildListingCopyValue,
   buildListingDetailText,
   buildListingImageUrls,
   buildListingPriceLines,
@@ -242,10 +243,11 @@ describe('listing copy helpers', () => {
 
     const detail = buildListingDetailText({ item: target, currency: 'CNY', rate: 7 })
     expect(detail).toBe([
+      '标题: Pink Floyd Animals',
+      '',
       '品相: 良好',
       '',
       '目录号: SICP-6480',
-      '标题: Pink Floyd Animals',
       '厂牌: EMI',
       '格式: CD',
       '类型: Rock',
@@ -356,5 +358,28 @@ describe('discogsReleaseUrl', () => {
     expect(discogsReleaseUrl({ results: [result('ebay')] })).toBeNull()
     expect(discogsReleaseUrl({ results: [discogsResult({ rawItems: [{ id: 'not-a-number' }] })] })).toBeNull()
     expect(discogsReleaseUrl({ results: [discogsResult({ status: 'not_found', link: null })] })).toBeNull()
+  })
+})
+
+describe('clickable listing row copy', () => {
+  it('copies bare formatted prices and a trimmed stock location', () => {
+    const target = item({ priceCNY: 88, priceUSD: 12.5, stockLocation: '  xy-1  ' })
+    expect(buildListingCopyValue(target, 'domestic')).toBe('¥88.00')
+    expect(buildListingCopyValue(target, 'international')).toBe('$12.50')
+    expect(buildListingCopyValue(target, 'stockLocation')).toBe('xy-1')
+  })
+
+  it('returns null for empty cells so a dash is never copied', () => {
+    const target = item({ priceCNY: null, priceUSD: Number.NaN, stockLocation: '   ' })
+    expect(buildListingCopyValue(target, 'domestic')).toBeNull()
+    expect(buildListingCopyValue(target, 'international')).toBeNull()
+    expect(buildListingCopyValue(target, 'stockLocation')).toBeNull()
+    expect(buildListingCopyValue(item({ stockLocation: null }), 'stockLocation')).toBeNull()
+  })
+
+  it('keeps zero prices, which are valid values', () => {
+    const target = item({ priceCNY: 0, priceUSD: 0 })
+    expect(buildListingCopyValue(target, 'domestic')).toBe('¥0.00')
+    expect(buildListingCopyValue(target, 'international')).toBe('$0.00')
   })
 })

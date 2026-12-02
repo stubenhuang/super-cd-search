@@ -107,12 +107,13 @@ describe('formatCDDetailText', () => {
     })
   }
 
-  it('uses the shared 上架/入库/飞书 format with blank-line separated groups', () => {
+  it('leads with the title and keeps the shared 上架/入库/飞书 grouping', () => {
     expect(formatCDDetailText(full)).toBe([
+      '标题: 河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】',
+      '',
       '品相: 良好',
       '',
       '目录号: TWSA-1137',
-      '标题: 河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】',
       '厂牌: TWSA-1137',
       '格式: SACD Hybrid',
       '类型: J-Pop',
@@ -127,10 +128,11 @@ describe('formatCDDetailText', () => {
     expect(formatCDDetailText({
       catalogNumber: 'X-1', name: '  ', artist: null, details: all()
     })).toBe([
+      '标题: —',
+      '',
       '品相: —',
       '',
       '目录号: X-1',
-      '标题: —',
       '厂牌: —',
       '格式: —',
       '类型: —',

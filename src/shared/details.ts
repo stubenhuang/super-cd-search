@@ -143,8 +143,10 @@ export function buildCDTitleText(name?: string | null, artist?: string | null): 
 
 /**
  * The one copy/detail format shared by the 上架页「复制详情」, the 入库 dialog's
- * copy action and Feishu's `detail` column. Attributes are always present (a
- * missing one becomes a dash); 品相 and 库存位置 are separated by blank lines.
+ * copy action and Feishu's `detail` column. The marketplace title leads as its
+ * own line, then 品相, the album attributes and 库存位置; each group is
+ * separated by a blank line. Attributes are always present (a missing one
+ * becomes a dash).
  */
 export function formatCDDetailText(input: FormatCDDetailTextInput & { requireContent: true }): string | null
 export function formatCDDetailText(input: FormatCDDetailTextInput & { requireContent?: false }): string
@@ -163,10 +165,11 @@ export function formatCDDetailText(input: FormatCDDetailTextInput): string | nul
   if (input.requireContent && !hasContent) return null
 
   return [
+    `${label('title')}: ${title || DETAIL_TEXT_MISSING}`,
+    '',
     `${label('condition')}: ${value(input.condition)}`,
     '',
     `${label('catalogNumber')}: ${catalog || DETAIL_TEXT_MISSING}`,
-    `${label('title')}: ${title || DETAIL_TEXT_MISSING}`,
     `${label('label')}: ${value(details?.label)}`,
     `${label('format')}: ${value(details?.format)}`,
     `${label('genre')}: ${value(details?.genre)}`,

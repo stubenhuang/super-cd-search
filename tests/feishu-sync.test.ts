@@ -72,10 +72,11 @@ const oneRow = (name: string) => ({ catalogNumber: 'X-1', results: [found(name)]
 
 function syncDetail(catalog: string, name: string, condition = '—', stockLocation = '—'): string {
   return [
+    `标题: Artist ${name}`,
+    '',
     `品相: ${condition}`,
     '',
     `目录号: ${catalog}`,
-    `标题: Artist ${name}`,
     '厂牌: —',
     '格式: —',
     '类型: —',

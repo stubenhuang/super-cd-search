@@ -310,6 +310,28 @@
 .listing-detail-field span:first-child { color: var(--text-muted); }
 .listing-detail-field .missing { color: var(--text-muted); }
 
+/* 整行可点击复制：保持原排版，只覆盖 button 的浏览器默认样式 */
+button.listing-detail-field,
+button.listing-price-row {
+  width: 100%;
+  font-family: var(--font-body);
+  font-weight: inherit;
+  line-height: inherit;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+button.listing-detail-field {
+  border: 0;
+  border-bottom: 1px solid var(--border-light);
+  border-radius: 0;
+  background: transparent;
+  font-size: 13px;
+}
+button.listing-price-row { font-size: 12px; }
+.listing-copy-row:hover { border-color: var(--accent-primary); background: var(--bg-tertiary); }
+.listing-copy-row:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+
 /* 两行固定的参考价格 */
 .listing-price-list { display: flex; flex-direction: column; gap: 6px; }
 .listing-price-row {
@@ -428,16 +450,19 @@
   font-size: 11px;
 }
 
+/* 左下角：不落在右侧 WebContentsView 覆盖的区域，提示永远可见 */
 .listing-toast {
   position: absolute;
-  left: 50%;
+  left: 20px;
   bottom: 20px;
-  transform: translateX(-50%);
+  z-index: 45;
+  max-width: min(320px, 30vw);
   padding: 8px 14px;
   border-radius: 7px;
   background: var(--success);
   color: var(--bg-card);
   font-size: 12px;
+  line-height: 1.5;
   box-shadow: var(--shadow-md);
 }
 .listing-toast.error { background: var(--error); }

@@ -198,10 +198,11 @@ describe('formatArchiveCopyText', () => {
     }
     const text = formatArchiveCopyText('X-1', form)
     expect(text).toBe([
+      '标题: Artist Album',
+      '',
       '品相: 九成新',
       '',
       '目录号: X-1',
-      '标题: Artist Album',
       '厂牌: Label',
       '格式: —',
       '类型: —',

@@ -161,6 +161,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('listing:state'),
   setListingBounds: (bounds: ListingViewBounds): Promise<boolean> =>
     ipcRenderer.invoke('listing:bounds', bounds),
+  /** Hide the native view while a renderer overlay (账号管理) is open. */
+  setListingOverlayOpen: (open: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('listing:overlay', open),
   newListingTab: (accountId: string, url?: string): Promise<ListingBrowserState> =>
     ipcRenderer.invoke('listing:new-tab', accountId, url),
   activateListingTab: (tabId: string): Promise<ListingBrowserState> =>

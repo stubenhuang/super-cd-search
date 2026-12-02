@@ -35,10 +35,11 @@ function detailText(options: {
 }): string {
   const d = (value?: string): string => value || '—'
   return [
+    `标题: ${d(options.title)}`,
+    '',
     `品相: ${d(options.condition)}`,
     '',
     `目录号: ${options.catalog}`,
-    `标题: ${d(options.title)}`,
     `厂牌: ${d(options.label)}`,
     `格式: ${d(options.format)}`,
     `类型: ${d(options.genre)}`,

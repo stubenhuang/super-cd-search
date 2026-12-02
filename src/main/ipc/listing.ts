@@ -121,6 +121,9 @@ export function registerListingIpc(): void {
     browser.setListingBounds(bounds)
     return true
   })
+  /** Renderer overlays cannot paint above the native view; hide it on demand. */
+  ipcMain.handle('listing:overlay', (_event, open: unknown): boolean =>
+    browser.setListingOverlayOpen(open === true))
   ipcMain.handle('listing:new-tab', (_event, accountId: string, url?: string) =>
     browser.newListingTab(String(accountId ?? ''), url))
   ipcMain.handle('listing:activate-tab', (_event, tabId: string) =>

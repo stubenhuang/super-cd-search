@@ -11,6 +11,7 @@ import {
   openListingBrowser,
   setListingAccounts,
   setListingBounds,
+  setListingOverlayOpen,
   listingZoomFactor,
   LISTING_DESIGN_WIDTH
 } from '../src/main/listing/browser-shell'
@@ -95,6 +96,14 @@ describe('listing IPC', () => {
     const result = await handler('listing:archive')(null) as { status: string }
     expect(result.status).toBe('unconfigured')
   })
+
+  it('only accepts real booleans on the overlay channel', () => {
+    const overlay = handler('listing:overlay')
+    expect(overlay(null, true)).toBe(true)
+    expect(overlay(null, 'true')).toBe(false)
+    expect(overlay(null, null)).toBe(false)
+    expect(overlay(null, false)).toBe(false)
+  })
 })
 
 describe('listing view adaptive zoom', () => {
@@ -131,6 +140,68 @@ describe('listing view adaptive zoom', () => {
     setListingBounds({ x: 300, y: 100, width: 1400, height: 600 })
     expect(added.webContents.setZoomFactor).toHaveBeenLastCalledWith(1)
 
+    disposeListingViews()
+    setMainWindow(null)
+  })
+})
+
+describe('listing overlay visibility', () => {
+  it('shrinks the attached view while an overlay is open and restores the exact rect', () => {
+    const win = {
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+      on: vi.fn(),
+      removeListener: vi.fn(),
+      isDestroyed: vi.fn(() => false)
+    }
+    disposeListingViews()
+    setMainWindow(win as unknown as BrowserWindow)
+    setListingAccounts(ACCOUNTS)
+    expect(openListingBrowser('xy-shop').open).toBe(true)
+    const added = win.contentView.addChildView.mock.calls.at(-1)?.[0] as {
+      setBounds: ReturnType<typeof vi.fn>
+      webContents: { setZoomFactor: ReturnType<typeof vi.fn> }
+    }
+    expect(added).toBeDefined()
+
+    const bounds = { x: 400, y: 100, width: 700, height: 600 }
+    setListingBounds(bounds)
+    expect(added.setBounds).toHaveBeenLastCalledWith(bounds)
+    expect(added.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.55)
+    const zoomCalls = added.webContents.setZoomFactor.mock.calls.length
+
+    expect(setListingOverlayOpen(true)).toBe(true)
+    expect(added.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 1, height: 1 })
+    // A 1px slot must never shrink the page to the 50% zoom floor.
+    expect(added.webContents.setZoomFactor.mock.calls.length).toBe(zoomCalls)
+    // Opening twice is idempotent; the renderer may re-announce the state.
+    expect(setListingOverlayOpen(true)).toBe(true)
+    expect(added.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 1, height: 1 })
+
+    expect(setListingOverlayOpen(false)).toBe(false)
+    expect(added.setBounds).toHaveBeenLastCalledWith(bounds)
+
+    disposeListingViews()
+    setMainWindow(null)
+  })
+
+  it('clears a pending overlay when all views are disposed', () => {
+    expect(setListingOverlayOpen(true)).toBe(true)
+    disposeListingViews()
+    // Re-attaching after disposal must not inherit a hidden-view flag.
+    const win = {
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+      on: vi.fn(),
+      removeListener: vi.fn(),
+      isDestroyed: vi.fn(() => false)
+    }
+    setMainWindow(win as unknown as BrowserWindow)
+    setListingAccounts(ACCOUNTS)
+    expect(openListingBrowser('xy-shop').open).toBe(true)
+    const added = win.contentView.addChildView.mock.calls.at(-1)?.[0] as {
+      setBounds: ReturnType<typeof vi.fn>
+    }
+    setListingBounds({ x: 10, y: 20, width: 640, height: 480 })
+    expect(added.setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 640, height: 480 })
     disposeListingViews()
     setMainWindow(null)
   })

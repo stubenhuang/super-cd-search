@@ -80,7 +80,8 @@ export function buildListingImageUrls(item: ArchivedListing): string[] {
 /**
  * Detail-only description: prices are deliberately excluded so the text can be
  * pasted into a marketplace form without exposing our reference price table.
- * 品相 / 库存位置 come from the Feishu columns; missing attributes show a dash.
+ * The marketplace title leads as its own line, followed by 品相 / 库存位置 from
+ * the Feishu columns; missing attributes show a dash.
  */
 export function buildListingDetailText(context: ListingCopyContext): string {
   const { item } = context
@@ -146,4 +147,26 @@ export function buildListingReferencePriceText(
 /** Price-only copy: 国内价格 / 国际价格, one per line. */
 export function buildListingPriceText(context: ListingCopyContext): string {
   return buildListingReferencePriceText(context.item)
+}
+
+/** Rows in the 上架 drawer that copy their bare value when clicked. */
+export type ListingCopyValueKey = 'domestic' | 'international' | 'stockLocation'
+
+/**
+ * Value for a clickable drawer row, or null when the cell is empty (the row
+ * shows a dash and must not put `—` on the clipboard). Prices keep their
+ * currency formatting; 库存位置 is trimmed so whitespace-only cells count as
+ * empty too.
+ */
+export function buildListingCopyValue(
+  item: Pick<ArchivedListing, 'priceCNY' | 'priceUSD' | 'stockLocation'>,
+  key: ListingCopyValueKey
+): string | null {
+  if (key === 'stockLocation') {
+    const trimmed = typeof item.stockLocation === 'string' ? item.stockLocation.trim() : ''
+    return trimmed || null
+  }
+  const value = key === 'domestic' ? item.priceCNY : item.priceUSD
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return formatReferencePrice(value, key === 'domestic' ? 'CNY' : 'USD')
 }

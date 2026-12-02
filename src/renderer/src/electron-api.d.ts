@@ -165,6 +165,8 @@ export interface IElectronAPI {
   closeListingBrowser: () => Promise<ListingBrowserState>
   getListingBrowserState: () => Promise<ListingBrowserState>
   setListingBounds: (bounds: ListingViewBounds) => Promise<boolean>
+  /** Hide the native view while a renderer overlay (账号管理) is open. */
+  setListingOverlayOpen: (open: boolean) => Promise<boolean>
   newListingTab: (accountId: string, url?: string) => Promise<ListingBrowserState>
   activateListingTab: (tabId: string) => Promise<ListingBrowserState>
   closeListingTab: (tabId: string) => Promise<ListingBrowserState>

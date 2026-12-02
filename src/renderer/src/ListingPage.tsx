@@ -119,6 +119,18 @@ export function ListingPage() {
     void window.electronAPI.setListingCoverContext(null).catch(() => {})
   }, [])
 
+  /**
+   * A WebContentsView always paints above the renderer, so the 账号管理 dialog
+   * is only visible while the native view steps aside. A separate unmount hook
+   * clears the flag: switching tabs must never leave the view hidden forever.
+   */
+  useEffect(() => {
+    void window.electronAPI.setListingOverlayOpen(showAccounts).catch(() => {})
+  }, [showAccounts])
+  useEffect(() => () => {
+    void window.electronAPI.setListingOverlayOpen(false).catch(() => {})
+  }, [])
+
   /** Keep the native WebContentsView aligned with its DOM placeholder. */
   useEffect(() => {
     const element = viewSlotRef.current
