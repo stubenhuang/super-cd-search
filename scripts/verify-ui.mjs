@@ -29,7 +29,10 @@
  *   artifacts/ui/console.log         main-process + renderer console output
  *
  * Everything runs against a throwaway profile inside `artifacts/`, so the
- * user's real app data (settings, logs, login session) is never touched.
+ * user's real app data (settings, logs, login session) is never touched. The
+ * launched app must confirm its userData path is that profile; otherwise the
+ * run aborts before any UI action, so a stray switch can never reset real
+ * (encrypted) settings to defaults.
  *
  * Usage:
  *   npm run verify:ui
@@ -43,7 +46,7 @@
 import { _electron as electron } from 'playwright-core'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -74,7 +77,15 @@ if (!existsSync(ENTRY)) {
 }
 
 // Fresh, workspace-local profile every run keeps the check deterministic and
-// guarantees the real userData directory is never read or written.
+// guarantees the real userData directory is never read or written. Refuse to
+// wipe anything outside artifacts/ before the recursive delete is even attempted.
+const artifactRoot = resolve(REPO_ROOT, 'artifacts')
+for (const dir of [PROFILE, ISOLATED_HOME]) {
+  const rel = relative(artifactRoot, resolve(dir))
+  if (!rel || rel.startsWith('..')) {
+    throw new Error(`refusing to wipe a path outside ${artifactRoot}: ${dir}`)
+  }
+}
 for (const dir of [PROFILE, ISOLATED_HOME]) {
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
@@ -220,8 +231,12 @@ try {
   app = await electron.launch({
     cwd: REPO_ROOT,
     args: [
-      '.',
+      // Chromium switches belong BEFORE the app path. When placed after '.',
+      // Electron can treat them as app arguments and silently fall back to the
+      // real userData directory, which would mix these writes into the user's
+      // encrypted settings.json.
       `--user-data-dir=${PROFILE}`,
+      '.',
       // Required under a restricted sandbox, and keeps Chromium's own profile
       // writes inside the throwaway directory.
       '--no-sandbox',
@@ -233,6 +248,31 @@ try {
     env: childEnv,
     timeout: 60000
   })
+
+  // Fail fast before any UI action: if the launched app is not using the
+  // isolated userData directory, abort instead of writing settings/accounts
+  // into the real one. Two independent signals: the main process' own path,
+  // and the settings.json conf writes into the isolated profile on startup.
+  let smokeUserData = ''
+  try {
+    smokeUserData = String(await app.evaluate(({ app: electronApp }) =>
+      typeof electronApp?.getPath === 'function' ? electronApp.getPath('userData') : ''))
+  } catch (err) {
+    logLines.push(`[verify-ui] userData probe failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  const isolatedSettings = join(PROFILE, 'settings.json')
+  for (let attempt = 0; attempt < 40 && !existsSync(isolatedSettings); attempt++) {
+    await new Promise(done => setTimeout(done, 100))
+  }
+  const isolatedSettingsExists = existsSync(isolatedSettings)
+  const pathMatches = !!smokeUserData && resolve(smokeUserData) === resolve(PROFILE)
+  if (!isolatedSettingsExists || (smokeUserData && !pathMatches)) {
+    throw new Error(
+      `冒烟隔离失败：userData=${smokeUserData || '(unknown)'}，隔离配置存在=${isolatedSettingsExists}；已中止以避免写入真实配置`
+    )
+  }
+  check('界面冒烟使用隔离 userData（不读写真实配置）', true,
+    smokeUserData || isolatedSettings)
 
   app.process().stdout?.on('data', data => logLines.push(`[main:out] ${data}`))
   app.process().stderr?.on('data', data => logLines.push(`[main:err] ${data}`))
