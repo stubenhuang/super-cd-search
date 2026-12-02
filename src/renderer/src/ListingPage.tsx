@@ -6,13 +6,16 @@ import {
   filterArchivedListings,
   formatListingTime,
   listingEffectiveTime,
-  parseListingTimeInput
+  LISTING_COVER_PROGRESS_CHANNEL,
+  parseListingTimeInput,
+  type ListingCoverProgress
 } from '../../shared/listing'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import { LISTING_PLATFORMS, LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
 import { AccountManager } from './AccountManager'
 import { ListingBrowserBar } from './ListingBrowserBar'
+import { ListingCoverProgressToast } from './ListingCoverProgress'
 import { ListingDetailDrawer } from './ListingDetailDrawer'
 import './Listing.css'
 
@@ -53,8 +56,11 @@ export function ListingPage() {
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busyListed, setBusyListed] = useState(false)
   const [focusCatalog, setFocusCatalog] = useState<string | null>(null)
+  const [coverProgress, setCoverProgress] = useState<ListingCoverProgress | null>(null)
   const viewSlotRef = useRef<HTMLDivElement>(null)
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  /** Latest progress run; stale frames from an older chooser are ignored. */
+  const coverRunRef = useRef<string | null>(null)
 
   const showNotice = useCallback((text: string, ok: boolean) => {
     setNotice({ text, ok })
@@ -92,6 +98,29 @@ export function ListingPage() {
       if (state) setBrowser(state)
     })
   }, [])
+
+  /** Cover-injection frames arrive from the main process on a push channel. */
+  useEffect(() => {
+    return window.electronAPI.receive(LISTING_COVER_PROGRESS_CHANNEL, (...args: unknown[]) => {
+      const frame = args[0] as ListingCoverProgress | undefined
+      if (!frame || typeof frame.runId !== 'string' || typeof frame.tabId !== 'string') return
+      // Another account's tab must not hijack this workspace's progress bar.
+      if (browser.activeTabId && frame.tabId !== browser.activeTabId) return
+      // Publish pages often fire two choosers in quick succession: only the
+      // newest run may paint, so a late frame from the previous run is dropped.
+      if (frame.phase === 'start') coverRunRef.current = frame.runId
+      else if (coverRunRef.current && frame.runId !== coverRunRef.current) return
+      setCoverProgress(frame)
+    })
+  }, [browser.activeTabId])
+
+  /** Terminal frames clear themselves; a new run replaces the pending timer. */
+  useEffect(() => {
+    if (!coverProgress || (coverProgress.phase !== 'done' && coverProgress.phase !== 'error')) return
+    const delay = coverProgress.phase === 'done' ? 2000 : 5000
+    const timer = window.setTimeout(() => setCoverProgress(null), delay)
+    return () => window.clearTimeout(timer)
+  }, [coverProgress])
 
   /**
    * Bind the product open in the drawer to the native file chooser. Primitive
@@ -176,6 +205,8 @@ export function ListingPage() {
   }, [focusCatalog, selected, filtered])
 
   const handleSelect = useCallback((item: ArchivedListing) => {
+    setCoverProgress(null)
+    coverRunRef.current = null
     setSelected(item)
     setActiveAccount(null)
     setFocusCatalog(null)
@@ -213,6 +244,8 @@ export function ListingPage() {
   const backToList = useCallback(async (focus = false, revealListed = false) => {
     await window.electronAPI.closeListingBrowser().catch(() => {})
     const catalog = selected?.catalogNumber ?? null
+    setCoverProgress(null)
+    coverRunRef.current = null
     setSelected(null)
     setActiveAccount(null)
     if (!focus || !catalog) return
@@ -422,7 +455,12 @@ export function ListingPage() {
           onClose={() => setShowAccounts(false)}
         />
       )}
-      {notice && <div className={`listing-toast ${notice.ok ? '' : 'error'}`}>{notice.text}</div>}
+      {coverProgress && <ListingCoverProgressToast progress={coverProgress} />}
+      {notice && (
+        <div className={`listing-toast ${notice.ok ? '' : 'error'} ${coverProgress ? 'above' : ''}`}>
+          {notice.text}
+        </div>
+      )}
     </div>
   )
 }

@@ -102,6 +102,39 @@ export interface ListingCoverContext {
   tabId?: string | null
 }
 
+/** Channel used to push cover-injection progress from main to the renderer. */
+export const LISTING_COVER_PROGRESS_CHANNEL = 'listing:cover-progress'
+
+export type ListingCoverProgressPhase =
+  | 'start'
+  | 'downloading'
+  | 'attachment'
+  | 'injecting'
+  | 'done'
+  | 'error'
+
+/** Why automatic cover filling failed; drives the renderer's failure hint. */
+export type ListingCoverProgressReason =
+  | 'no-cover'
+  | 'fetch-failed'
+  | 'inject-failed'
+  | 'failed'
+
+/**
+ * One frame of the 封面自动填入 progress shown in the 上架 page. `runId`
+ * separates consecutive file choosers (publish pages often fire two), so a
+ * late frame from an older run cannot overwrite the current one. `percent`
+ * is a fixed stage value, never a measured byte count.
+ */
+export interface ListingCoverProgress {
+  tabId: string
+  runId: string
+  phase: ListingCoverProgressPhase
+  /** 0-100. */
+  percent: number
+  reason?: ListingCoverProgressReason
+}
+
 /** Feishu file_tokens are opaque but shape-safe: no path separators or URL characters. */
 export function isValidFeishuFileToken(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value)

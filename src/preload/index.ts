@@ -37,6 +37,7 @@ const validReceiveChannels = [
   'lan:flow-close',
   'updater:state',
   'listing:tabs',
+  'listing:cover-progress',
   'feishu:progress'
 ] as const
 

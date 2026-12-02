@@ -7,7 +7,9 @@ import {
   MAX_LISTING_TABS_PER_ACCOUNT,
   mergeAccountTabs,
   normalizeListingAccounts,
+  LISTING_COVER_PROGRESS_CHANNEL,
   type ListingBrowserState,
+  type ListingCoverProgress,
   type ListingTabSnapshot,
   type ListingTabView,
   type ListingTabsState,
@@ -320,6 +322,8 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
 
   // Zero-disk cover injection. Each tab owns its own wc.debugger; the cover
   // context arrives through a callback so no CDP state is shared across tabs.
+  // Progress frames are broadcast to the renderer; the channel carries the
+  // tabId so the 上架 page can ignore frames from inactive tabs.
   attachCoverInjector(wc, tabId, (id) => {
     try {
       return getListingCoverContext(id)
@@ -330,6 +334,8 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
       })
       return null
     }
+  }, (progress: ListingCoverProgress) => {
+    broadcastToWindows(LISTING_COVER_PROGRESS_CHANNEL, progress)
   })
 
   wc.on('will-navigate', (event, nextUrl) => {

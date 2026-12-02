@@ -35,7 +35,7 @@ function detailText(options: {
 }): string {
   const d = (value?: string): string => value || '—'
   return [
-    `标题: ${d(options.title)}`,
+    `${d(options.title)}`,
     '',
     `品相: ${d(options.condition)}`,
     '',

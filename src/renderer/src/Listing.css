@@ -466,6 +466,43 @@ button.listing-price-row { font-size: 12px; }
   box-shadow: var(--shadow-md);
 }
 .listing-toast.error { background: var(--error); }
+/* 封面进度浮层出现时把复制提示上移，两者不重叠 */
+.listing-toast.above { bottom: 98px; }
+
+/* 封面自动填入进度：固定在左下角，避开右侧原生 WebContentsView */
+.listing-cover-progress {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  z-index: 46;
+  width: min(320px, 30vw);
+  padding: 10px 14px;
+  border: 1px solid var(--border-medium);
+  border-radius: 7px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: var(--shadow-md);
+}
+.listing-cover-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.listing-cover-progress-head span:last-child { color: var(--text-muted); font-family: var(--font-mono); }
+.listing-cover-progress-track {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: var(--border-light);
+  overflow: hidden;
+}
+.listing-cover-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  transition: width .25s ease;
+}
+.listing-cover-progress.done .listing-cover-progress-fill { background: var(--success); }
+.listing-cover-progress.error { border-color: var(--error); color: var(--error); }
+.listing-cover-progress.error .listing-cover-progress-fill { background: var(--error); }
 
 /* 账号管理弹窗 */
 .listing-modal-overlay {

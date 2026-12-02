@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { dialog } from 'electron'
 import type { WebContents } from 'electron'
-import type { ListingCoverContext } from '../src/shared/listing'
+import type { ListingCoverContext, ListingCoverProgress } from '../src/shared/listing'
 
 const { mockFetchImageBuffer, mockLoadAttachmentImage } = vi.hoisted(() => ({
   mockFetchImageBuffer: vi.fn(),
@@ -262,6 +262,80 @@ describe('zero-disk cover injection', () => {
       const resolved = dbg.sendCommand.mock.calls.filter(([method]) => method === 'DOM.resolveNode')
       expect(resolved.length).toBeGreaterThanOrEqual(2)
     }, { timeout: 2000 })
+    detachCoverInjector(wc)
+  })
+
+  it('emits staged progress frames for a successful cover injection', async () => {
+    const { wc, emitMessage } = fakeWebContents()
+    const frames: ListingCoverProgress[] = []
+    attachCoverInjector(wc, 'tab-1', () => context, frame => frames.push(frame))
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 61 })
+    await vi.waitFor(() => {
+      expect(frames.some(frame => frame.phase === 'done')).toBe(true)
+    }, { timeout: 2000 })
+
+    expect(frames.map(frame => frame.phase)).toEqual(['start', 'downloading', 'injecting', 'done'])
+    expect(frames.map(frame => frame.percent)).toEqual([10, 30, 80, 100])
+    expect(frames.every(frame => frame.tabId === 'tab-1')).toBe(true)
+    // One chooser == one run, so a stale frame can never repaint an older run.
+    expect(new Set(frames.map(frame => frame.runId)).size).toBe(1)
+    detachCoverInjector(wc)
+  })
+
+  it('reports the attachment stage for a locally uploaded cover', async () => {
+    mockLoadAttachmentImage.mockResolvedValue({
+      buffer: Buffer.from('local'),
+      mimeType: 'image/png'
+    })
+    const { wc, emitMessage } = fakeWebContents()
+    const frames: ListingCoverProgress[] = []
+    const attachmentContext: ListingCoverContext = {
+      catalogNumber: 'NF-2', coverUrl: null, attachmentToken: 'tok_2', tabId: 'tab-1'
+    }
+    attachCoverInjector(wc, 'tab-1', () => attachmentContext, frame => frames.push(frame))
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 62 })
+    await vi.waitFor(() => {
+      expect(frames.some(frame => frame.phase === 'done')).toBe(true)
+    }, { timeout: 2000 })
+
+    expect(frames.map(frame => frame.phase)).toEqual(['start', 'attachment', 'injecting', 'done'])
+    expect(frames.map(frame => frame.percent)).toEqual([10, 50, 80, 100])
+    detachCoverInjector(wc)
+  })
+
+  it('ends in one error frame when no cover is bound and the dialog fallback is used', async () => {
+    const { wc, emitMessage } = fakeWebContents()
+    const frames: ListingCoverProgress[] = []
+    attachCoverInjector(wc, 'tab-1', () => null, frame => frames.push(frame))
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 63 })
+    await vi.waitFor(() => {
+      expect(frames.some(frame => frame.phase === 'error')).toBe(true)
+    }, { timeout: 2000 })
+
+    expect(frames.at(-1)?.reason).toBe('no-cover')
+    expect(frames.at(-1)?.percent).toBe(100)
+    expect(frames.filter(frame => frame.phase === 'error')).toHaveLength(1)
+    detachCoverInjector(wc)
+  })
+
+  it('keeps injecting when the progress listener throws', async () => {
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => context, () => {
+      throw new Error('renderer listener failed')
+    })
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 64 })
+    await vi.waitFor(() => {
+      expect(hasMethod(dbg, 'Runtime.callFunctionOn')).toBe(true)
+    }, { timeout: 2000 })
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
     detachCoverInjector(wc)
   })
 })

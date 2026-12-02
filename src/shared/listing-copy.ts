@@ -61,9 +61,15 @@ export function buildListingPriceLines(results: readonly QueryResult[], currency
   return lines
 }
 
-/** Marketplace title: `歌手名 专辑名` (no catalog number, no format suffix). */
+/**
+ * Marketplace title for the 上架页「复制标题」 button: `歌手名 专辑名 专辑`.
+ * The suffix is deliberately local to this copy action — `formatCDDetailText`
+ * (复制详情 / 入库弹窗 / 飞书 detail 列) keeps the bare title as its first
+ * line. An empty title stays empty instead of copying a lone "专辑".
+ */
 export function buildListingTitleText(item: ArchivedListing): string {
-  return buildCDTitleText(item.name, item.artist)
+  const title = buildCDTitleText(item.name, item.artist)
+  return title ? `${title} 专辑` : ''
 }
 
 /** All distinct cover URLs available for this listing. */

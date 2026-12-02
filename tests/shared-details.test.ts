@@ -109,7 +109,7 @@ describe('formatCDDetailText', () => {
 
   it('leads with the title and keeps the shared 上架/入库/飞书 grouping', () => {
     expect(formatCDDetailText(full)).toBe([
-      '标题: 河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】',
+      '河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】',
       '',
       '品相: 良好',
       '',
@@ -128,7 +128,7 @@ describe('formatCDDetailText', () => {
     expect(formatCDDetailText({
       catalogNumber: 'X-1', name: '  ', artist: null, details: all()
     })).toBe([
-      '标题: —',
+      '—',
       '',
       '品相: —',
       '',
@@ -165,7 +165,9 @@ describe('formatCDDetailText', () => {
       labels: { catalogNumber: 'Cat', title: 'Title', released: 'Release' }
     })
     expect(text).toContain('Cat: X-1')
-    expect(text).toContain('Title: Album')
+    // The leading title carries no label, so a custom title label is ignored.
+    expect(text.startsWith('Album\n')).toBe(true)
+    expect(text).not.toContain('Title:')
     expect(text).toContain('厂牌: EMI')
     expect(text).toContain('Release: —')
   })

@@ -46,6 +46,7 @@ describe('preload API', () => {
     api.receive('query:progress', fn)
     api.receive('fromMain', fn)
     api.receive('detail:enrich-progress', fn)
+    api.receive('listing:cover-progress', fn)
     api.receive('lan:catalog-added', fn)
     api.receive('lan:input-changed', fn)
     api.receive('lan:search-requested', fn)
@@ -55,7 +56,7 @@ describe('preload API', () => {
     api.receive('lan:flow-confirm', fn)
     api.receive('lan:flow-skip', fn)
     api.receive('danger', fn)
-    expect(ipcRenderer.on).toHaveBeenCalledTimes(7)
+    expect(ipcRenderer.on).toHaveBeenCalledTimes(8)
   })
 
   it('forwards settings calls to ipcRenderer.invoke', async () => {

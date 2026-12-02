@@ -1,5 +1,10 @@
 import { app, dialog, type WebContents } from 'electron'
-import type { ListingCoverContext } from '../../shared/listing'
+import type {
+  ListingCoverContext,
+  ListingCoverProgress,
+  ListingCoverProgressPhase,
+  ListingCoverProgressReason
+} from '../../shared/listing'
 import { errorMessage } from '../../shared/utils'
 import { loadAttachmentImage } from '../feishu/attachment-image'
 import { fetchImageBuffer } from '../image'
@@ -40,6 +45,9 @@ interface DebuggerLike {
 
 export type CoverContextProvider = (tabId: string) => ListingCoverContext | null
 
+/** Optional, injected by browser-shell so this module never imports the IPC layer. */
+export type CoverProgressEmitter = (progress: ListingCoverProgress) => void
+
 interface ChooserParams {
   frameId?: string
   mode?: string
@@ -70,12 +78,17 @@ interface InjectorState {
   /** Bounded so a debugger that keeps detaching cannot spin forever. */
   reconnectAttempts: number
   rearmTimer?: ReturnType<typeof setTimeout>
+  /** Set by browser-shell; absent in tests and in sandboxed views. */
+  onProgress?: CoverProgressEmitter
   onMessage: (...args: unknown[]) => void
   onDetach: (...args: unknown[]) => void
 }
 
 /** One state per WebContents (each tab owns its own `wc.debugger`). */
 const injectors = new WeakMap<WebContents, InjectorState>()
+
+/** Monotonic id so consecutive choosers in one tab never share a progress run. */
+let progressSeq = 0
 
 function debuggerOf(wc: WebContents): DebuggerLike | null {
   try {
@@ -487,7 +500,34 @@ async function handleChooser(
   }
   state.handling = true
   let handled = false
+  const runId = `${state.tabId}-${++progressSeq}`
+  let finalSent = false
+  /**
+   * Fire-and-forget progress frames. A throwing renderer-side listener must
+   * never break the publish flow, and every run ends in exactly one terminal
+   * frame (see the finally block below).
+   */
+  const progress = (
+    phase: ListingCoverProgressPhase,
+    percent: number,
+    reason?: ListingCoverProgressReason
+  ): void => {
+    if (phase === 'done' || phase === 'error') finalSent = true
+    const frame: ListingCoverProgress = {
+      tabId: state.tabId,
+      runId,
+      phase,
+      percent,
+      ...(reason ? { reason } : {})
+    }
+    try {
+      state.onProgress?.(frame)
+    } catch (err) {
+      logger.debug(TAG, 'progress listener threw', { tabId: state.tabId, error: errorMessage(err) })
+    }
+  }
   try {
+    progress('start', 10)
     let context: ListingCoverContext | null = null
     try {
       context = state.getContext(state.tabId)
@@ -497,6 +537,7 @@ async function handleChooser(
 
     let image: { buffer: Buffer; mimeType: string } | null = null
     if (context?.coverUrl) {
+      progress('downloading', 30)
       // Public images only (allowPrivateNetwork=false); host-only logging keeps
       // signed CDN URLs out of the log file.
       logger.debug(TAG, 'fetching cover bytes', {
@@ -519,6 +560,7 @@ async function handleChooser(
     // `coverUrl` attachment cell. Prefer the URL above, then fall back here so
     // not_found products can still be published with their chosen image.
     if (!image && context?.attachmentToken) {
+      progress('attachment', 50)
       logger.debug(TAG, 'loading Feishu cover attachment', { tabId: state.tabId })
       const attachment = await loadAttachmentImage(context.attachmentToken)
       if (attachment) {
@@ -529,11 +571,17 @@ async function handleChooser(
     }
 
     if (image && context) {
+      progress('injecting', 80)
       handled = await injectBytes(state, chooser, sessionId, image, context)
-      if (!handled) logger.warn(TAG, 'injection failed, degrading to file dialog', { tabId: state.tabId })
+      if (handled) progress('done', 100)
+      else logger.warn(TAG, 'injection failed, degrading to file dialog', { tabId: state.tabId })
     }
 
     if (!handled) {
+      const reason: ListingCoverProgressReason = !image
+        ? (context ? 'fetch-failed' : 'no-cover')
+        : 'inject-failed'
+      progress('error', 100, reason)
       const fallback = await fallbackToFileDialog(state, chooser, sessionId)
       // A deliberate cancel is not a failure: re-arm interception right away
       // instead of surprising the user with a native dialog on the next click.
@@ -548,6 +596,9 @@ async function handleChooser(
     // Never block the publish flow: every failure is caught and logged.
     logger.warn(TAG, 'file chooser handling failed', { tabId: state.tabId, error: errorMessage(err) })
   } finally {
+    // A thrown CDP error or an unexpected early return must not leave the
+    // renderer waiting on a half-finished progress bar.
+    if (!finalSent) progress('error', 100, 'failed')
     try {
       // If everything failed, leave interception off so the native dialog can
       // appear; otherwise do the brief disable -> re-enable cycle.
@@ -579,14 +630,20 @@ function fallbackTabId(wc: WebContents): string {
  * Attach CDP file-chooser interception to one tab. `getContext` is injected by
  * the caller (browser-shell) so this module never imports the IPC layer.
  *
+ * `onProgress` is optional and injected by browser-shell; when omitted the
+ * injector behaves exactly as before. Stage frames are fire-and-forget, so a
+ * slow or broken renderer listener can never delay the CDP work.
+ *
  * Accepted forms:
- *   attachCoverInjector(wc, tabId, getContext)  -- used by browser-shell
- *   attachCoverInjector(wc, getContext)         -- example form in the contract
+ *   attachCoverInjector(wc, tabId, getContext, onProgress) -- used by browser-shell
+ *   attachCoverInjector(wc, tabId, getContext)             -- used by tests
+ *   attachCoverInjector(wc, getContext)                    -- example form in the contract
  */
 export function attachCoverInjector(
   wc: WebContents,
   tabIdOrProvider: string | CoverContextProvider,
-  maybeProvider?: CoverContextProvider
+  maybeProvider?: CoverContextProvider,
+  onProgress?: CoverProgressEmitter
 ): void {
   const tabId = typeof tabIdOrProvider === 'string' ? tabIdOrProvider : fallbackTabId(wc)
   const getContext: CoverContextProvider = typeof tabIdOrProvider === 'function'
@@ -618,6 +675,7 @@ export function attachCoverInjector(
       interceptEnabled: false,
       cancelSupported: true,
       reconnectAttempts: 0,
+      onProgress,
       onMessage: () => {},
       onDetach: () => {}
     }

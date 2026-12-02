@@ -235,15 +235,15 @@ describe('listing copy helpers', () => {
 
   it('builds title, image list, detail and price copy', () => {
     const target = item()
-    expect(buildListingTitleText(target)).toBe('Pink Floyd Animals')
-    expect(buildListingTitleText(item({ artist: null }))).toBe('Animals')
+    expect(buildListingTitleText(target)).toBe('Pink Floyd Animals 专辑')
+    expect(buildListingTitleText(item({ artist: null }))).toBe('Animals 专辑')
     expect(buildListingTitleText(item({ name: null, artist: null }))).toBe('')
     expect(buildListingImageUrls(target)).toEqual(['https://img.example/cover.jpg'])
     expect(buildListingImageUrls(item({ coverUrl: null, results: [] }))).toEqual([])
 
     const detail = buildListingDetailText({ item: target, currency: 'CNY', rate: 7 })
     expect(detail).toBe([
-      '标题: Pink Floyd Animals',
+      'Pink Floyd Animals',
       '',
       '品相: 良好',
       '',
@@ -256,6 +256,8 @@ describe('listing copy helpers', () => {
       '',
       '库存位置: xy-1'
     ].join('\n'))
+    // 复制详情首行保持纯标题，不带「复制标题」的「专辑」后缀。
+    expect(detail.split('\n')[0]).toBe('Pink Floyd Animals')
     // Missing attributes are dashes, never skipped rows.
     expect(buildListingDetailText({
       item: item({ condition: null, stockLocation: null, details: {

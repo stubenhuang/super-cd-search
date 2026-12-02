@@ -1056,18 +1056,18 @@ try {
 
   await window.locator('.listing-copy-actions button', { hasText: '复制详情' }).click()
   const detailCopied = await window.evaluate(() => window.__copied.at(-1) ?? '')
-  check('复制详情标题首行 + 空行 + 原有分组',
+  check('复制详情纯标题首行 + 空行 + 原有分组',
     detailCopied.startsWith(
-      '标题: 河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】\n\n品相: 良好\n\n目录号: TWSA-1137'
-    ) && detailCopied.includes('类型: J-Pop') &&
+      '河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】\n\n品相: 良好\n\n目录号: TWSA-1137'
+    ) && !detailCopied.startsWith('标题:') && detailCopied.includes('类型: J-Pop') &&
     detailCopied.includes('\n\n库存位置: xy-1'),
     detailCopied.split('\n')[0])
   check('复制详情不含参考价格',
     !detailCopied.includes('国内价格') && !detailCopied.includes('国际价格') && !detailCopied.includes('¥'))
   await window.locator('.listing-copy-actions button', { hasText: '复制标题' }).click()
-  check('复制标题只输出「歌手 专辑」',
+  check('复制标题只输出「歌手 专辑名 专辑」',
     (await window.evaluate(() => window.__copied.at(-1) ?? '')) ===
-      '河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】')
+      '河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】 专辑')
 
   const priceRowTexts = await window.locator('.listing-price-row').allInnerTexts()
   check('价格行仍显示 ¥ / $ 货币符号',
@@ -1104,6 +1104,51 @@ try {
     toastPlacement.toastRight <= toastPlacement.leftRight &&
     toastPlacement.transform === 'none',
     JSON.stringify(toastPlacement))
+
+  // 封面自动填入进度：从主进程推送阶段帧，验证左下角浮层的文案 / 百分比 /
+  // 失败提示与自动收起（只测渲染层，不触发真实文件选择器）。
+  const listingViewState = await window.evaluate(() => window.electronAPI.getListingBrowserState())
+  const progressTabId = listingViewState.activeTabId ?? 'smoke-tab'
+  const progressFrame = (phase, percent, reason) => ({
+    tabId: progressTabId,
+    runId: 'smoke-cover-run-1',
+    phase,
+    percent,
+    ...(reason ? { reason } : {})
+  })
+  const sendCoverProgress = frame => app.evaluate(({ BrowserWindow }, payload) => {
+    const wins = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed())
+    const win = wins.find(w => {
+      try { return w.webContents?.getURL().includes('/out/renderer/index.html') } catch { return false }
+    }) || wins[0]
+    if (!win) return false
+    win.webContents.send('listing:cover-progress', payload)
+    return true
+  }, frame)
+
+  check('主进程可推送封面进度帧（无需真实上传）',
+    await sendCoverProgress(progressFrame('injecting', 80)))
+  await window.waitForSelector('.listing-cover-progress', { timeout: 5000 })
+  const progressText = await window.locator('.listing-cover-progress').innerText()
+  check('封面进度浮层显示阶段文案与百分比',
+    progressText.includes('正在填入上传控件') && progressText.includes('80%'), progressText)
+  const fillWidth = await window.locator('.listing-cover-progress-fill')
+    .evaluate(node => node.style.width)
+  check('封面进度条填充到当前阶段百分比', fillWidth === '80%', fillWidth)
+
+  await sendCoverProgress(progressFrame('error', 100, 'no-cover'))
+  await window.waitForSelector('.listing-cover-progress.error', { timeout: 5000 })
+  const errorText = await window.locator('.listing-cover-progress').innerText()
+  check('封面获取失败时提示手动选图',
+    errorText.includes('未找到封面，请手动选择图片'), errorText)
+
+  await sendCoverProgress(progressFrame('done', 100))
+  await window.waitForSelector('.listing-cover-progress.done', { timeout: 5000 })
+  const doneText = await window.locator('.listing-cover-progress').innerText()
+  check('封面填入完成显示 100%',
+    doneText.includes('封面已填入') && doneText.includes('100%'), doneText)
+  await window.waitForSelector('.listing-cover-progress', { state: 'detached', timeout: 6000 })
+  check('封面进度完成后自动收起', true)
 
   // A real, network-free tab (about:blank) attaches a genuine WebContentsView.
   await window.locator('.listing-account-options button').first().click()
