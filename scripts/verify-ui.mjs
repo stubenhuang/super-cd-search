@@ -25,6 +25,7 @@
  *   artifacts/ui/shot-8-summary-narrow.png     the same table at the 900px min
  *                                               window (still one line per row)
  *   artifacts/ui/shot-7-platform-detail.png    expanded per-platform detail panel
+ *   artifacts/ui/shot-10-listing-workspace.png  上架工作区（mock 归档数据）
  *   artifacts/ui/console.log         main-process + renderer console output
  *
  * Everything runs against a throwaway profile inside `artifacts/`, so the
@@ -917,7 +918,209 @@ try {
   const failedBadge = await window.locator('.fsi-badge').innerText()
   check('进行中结束后失败任务红色高亮', failedBadge.includes('1 失败'), failedBadge)
 
-  // 9. No renderer-side errors across every step above.
+  // 9. 上架工作区，用 mock 归档数据跑通真实交互。归档 IPC 在主进程被替换，
+  //    账号的发布页指向 about:blank，因此既不需要飞书凭证也不访问网络，
+  //    但右侧挂的是真实 WebContentsView —— 弹窗让位可以被直接验证。
+  const mockItems = [
+    {
+      catalogNumber: 'TWSA-1137',
+      name: 'Brilliant Naoko Kawai in Concert 2【SACD】',
+      artist: '河合奈保子',
+      coverUrl: null,
+      coverFileToken: null,
+      status: 'found',
+      details: {
+        label: 'TWSA-1137', format: 'SACD Hybrid', country: 'Japan',
+        released: '2023年01月25日', genre: 'J-Pop'
+      },
+      results: [],
+      condition: '良好',
+      stockLocation: 'xy-1',
+      createdAt: Date.now(),
+      priceCNY: 88,
+      priceUSD: 12.5,
+      lastUpdated: null,
+      listed: false,
+      recordId: 'rec-mock-1'
+    },
+    {
+      catalogNumber: 'EMPTY-1',
+      name: null,
+      artist: null,
+      coverUrl: null,
+      coverFileToken: null,
+      status: null,
+      details: { label: null, format: null, country: null, released: null, genre: null },
+      results: [],
+      condition: null,
+      stockLocation: null,
+      createdAt: Date.now(),
+      priceCNY: null,
+      priceUSD: null,
+      lastUpdated: null,
+      listed: false,
+      recordId: 'rec-mock-2'
+    }
+  ]
+  const mockAccounts = [
+    { id: 'mock-taobao', platform: 'taobao', label: '冒烟淘宝(离线)', publishUrl: 'about:blank' }
+  ]
+
+  await window.evaluate(async accounts => {
+    await window.electronAPI.setListingAccounts(accounts)
+  }, mockAccounts)
+  const archiveMocked = await app.evaluate(({ ipcMain }, items) => {
+    if (!ipcMain || typeof ipcMain.handle !== 'function') return false
+    ipcMain.removeHandler('listing:archive')
+    ipcMain.handle('listing:archive', () => ({ status: 'ok', items }))
+    return true
+  }, mockItems)
+  check('主进程注入 mock 归档数据（无需飞书 / 网络）', archiveMocked)
+
+  await window.locator('.app-tabs button', { hasText: '上架' }).click()
+  await window.waitForSelector('.listing-page')
+  await window.waitForSelector('.listing-row', { timeout: 10000 })
+  const mockRowCount = await window.locator('.listing-row').count()
+  check('mock 归档渲染出两个商品', mockRowCount === 2, String(mockRowCount))
+
+  const clipboardStubbed = await window.evaluate(() => {
+    window.__copied = []
+    try {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async text => { window.__copied.push(String(text)) },
+          readText: async () => window.__copied.at(-1) ?? ''
+        }
+      })
+    } catch { return false }
+    return typeof navigator.clipboard?.writeText === 'function'
+  })
+  check('剪贴板写入已打桩（不碰系统剪贴板）', clipboardStubbed)
+
+  await window.locator('.listing-publish-btn').first().click()
+  await window.waitForSelector('.listing-detail', { timeout: 10000 })
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-10-listing-workspace.png') })
+  checkScreenshot('上架工作区（mock 数据）', join(ARTIFACTS, 'shot-10-listing-workspace.png'))
+
+  const copyLabels = await window.locator('.listing-copy-actions button').allTextContents()
+  check('复制区只剩标题 / 详情两个按钮',
+    copyLabels.length === 2 && copyLabels.includes('复制标题') &&
+    copyLabels.includes('复制详情') && !copyLabels.includes('复制价格'),
+    JSON.stringify(copyLabels))
+  const copyRows = window.locator('.listing-copy-row')
+  check('价格与库存位置三行均可点击并带「点击复制」提示',
+    (await copyRows.count()) === 3 &&
+    (await copyRows.evaluateAll(nodes =>
+      nodes.every(node => node.tagName === 'BUTTON' && node.title === '点击复制'))))
+
+  await window.locator('.listing-copy-actions button', { hasText: '复制详情' }).click()
+  const detailCopied = await window.evaluate(() => window.__copied.at(-1) ?? '')
+  check('复制详情标题首行 + 空行 + 原有分组',
+    detailCopied.startsWith(
+      '标题: 河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】\n\n品相: 良好\n\n目录号: TWSA-1137'
+    ) && detailCopied.includes('类型: J-Pop') &&
+    detailCopied.includes('\n\n库存位置: xy-1'),
+    detailCopied.split('\n')[0])
+  check('复制详情不含参考价格',
+    !detailCopied.includes('国内价格') && !detailCopied.includes('国际价格') && !detailCopied.includes('¥'))
+  await window.locator('.listing-copy-actions button', { hasText: '复制标题' }).click()
+  check('复制标题只输出「歌手 专辑」',
+    (await window.evaluate(() => window.__copied.at(-1) ?? '')) ===
+      '河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】')
+
+  const priceRows = window.locator('.listing-price-row')
+  await priceRows.first().click()
+  check('点击国内价格行复制纯值 ¥88.00',
+    (await window.evaluate(() => window.__copied.at(-1) ?? '')) === '¥88.00')
+  await priceRows.nth(1).click()
+  check('点击国际价格行复制纯值 $12.50',
+    (await window.evaluate(() => window.__copied.at(-1) ?? '')) === '$12.50')
+  await window.locator('.listing-detail-fields button.listing-copy-row').click()
+  check('点击库存位置行复制纯值 xy-1',
+    (await window.evaluate(() => window.__copied.at(-1) ?? '')) === 'xy-1')
+
+  const toastPlacement = await window.evaluate(() => {
+    const toast = document.querySelector('.listing-toast')
+    const left = document.querySelector('.listing-workspace-left')
+    if (!toast || !left) return null
+    const t = toast.getBoundingClientRect()
+    const l = left.getBoundingClientRect()
+    return {
+      text: toast.textContent,
+      toastRight: Math.round(t.right),
+      leftRight: Math.round(l.right),
+      transform: getComputedStyle(toast).transform
+    }
+  })
+  check('复制提示条固定在左侧、不进入右侧原生视图区域',
+    !!toastPlacement && toastPlacement.text.includes('已复制') &&
+    toastPlacement.toastRight <= toastPlacement.leftRight &&
+    toastPlacement.transform === 'none',
+    JSON.stringify(toastPlacement))
+
+  // A real, network-free tab (about:blank) attaches a genuine WebContentsView.
+  await window.locator('.listing-account-options button').first().click()
+  await window.waitForTimeout(600)
+  const readNativeViews = () => app.evaluate(({ BrowserWindow }) => {
+    const wins = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed())
+    const win = wins.find(w => {
+      try { return w.webContents?.getURL().includes('/out/renderer/index.html') } catch { return false }
+    }) || wins[0]
+    if (!win?.contentView?.children) return []
+    return win.contentView.children.map(view => {
+      try {
+        const b = view.getBounds()
+        let url = ''
+        try { url = view.webContents?.getURL?.() ?? '' } catch { /* plain View */ }
+        return { x: b.x, y: b.y, width: b.width, height: b.height, url }
+      } catch { return null }
+    }).filter(Boolean)
+  })
+  const tabView = views => views.find(view => view.url === 'about:blank')
+  const viewBefore = tabView(await readNativeViews())
+  check('真实 WebContentsView 已挂载且有可用尺寸',
+    !!viewBefore && viewBefore.width > 1 && viewBefore.height > 1,
+    JSON.stringify(viewBefore))
+
+  await window.locator('.listing-toolbar button', { hasText: '账号管理' }).click()
+  await window.waitForSelector('.listing-modal')
+  await window.waitForTimeout(300)
+  const viewDuring = tabView(await readNativeViews())
+  check('弹窗打开时原生视图缩到 1×1（不再遮住弹窗）',
+    !!viewDuring && viewDuring.width === 1 && viewDuring.height === 1,
+    JSON.stringify(viewDuring))
+  const modalOnTop = await window.evaluate(() => {
+    const modal = document.querySelector('.listing-modal')
+    if (!modal) return false
+    const box = modal.getBoundingClientRect()
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 30)
+    return !!hit && !!hit.closest('.listing-modal')
+  })
+  check('账号管理弹窗位于页面最上层且可交互', modalOnTop)
+  await window.locator('.listing-modal-footer button', { hasText: '关闭' }).click()
+  await window.waitForTimeout(300)
+  const viewAfter = tabView(await readNativeViews())
+  check('关闭弹窗后原生视图按原尺寸恢复',
+    !!viewAfter && !!viewBefore && viewAfter.x === viewBefore.x &&
+    viewAfter.y === viewBefore.y && viewAfter.width === viewBefore.width &&
+    viewAfter.height === viewBefore.height,
+    JSON.stringify({ before: viewBefore, after: viewAfter }))
+
+  // Empty cells: no dash on the clipboard, just the "暂无数据" hint.
+  await window.locator('.listing-back').click()
+  await window.waitForSelector('.listing-row')
+  await window.locator('.listing-publish-btn').nth(1).click()
+  await window.waitForSelector('.listing-detail')
+  const copiedBeforeEmpty = await window.evaluate(() => window.__copied.length)
+  await window.locator('.listing-price-row').first().click()
+  const emptyNotice = await window.locator('.listing-toast.error').innerText()
+  const copiedAfterEmpty = await window.evaluate(() => window.__copied.length)
+  check('空值行提示「暂无数据」且不写剪贴板',
+    emptyNotice.includes('暂无数据') && copiedAfterEmpty === copiedBeforeEmpty,
+    `${emptyNotice} / ${copiedBeforeEmpty}→${copiedAfterEmpty}`)
+
+  // 10. No renderer-side errors across every step above.
   check('渲染进程无 console.error', consoleErrors.length === 0, consoleErrors.join(' | '))
   check('渲染进程无未捕获异常', pageErrors.length === 0, pageErrors.join(' | '))
 } catch (error) {
