@@ -83,7 +83,7 @@ function syncDetail(catalog: string, name: string, condition = '—', stockLocat
     '国家: —',
     '发行时间: —',
     '',
-    `库存位置: ${stockLocation}`
+    `编号: ${stockLocation}`
   ].join('\n')
 }
 

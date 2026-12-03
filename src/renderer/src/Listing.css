@@ -71,7 +71,7 @@
 }
 
 .listing-toolbar button,
-.listing-back,
+.listing-nav-btn,
 .listing-state-box button {
   padding: 7px 12px;
   border: 1px solid var(--border-medium);
@@ -84,7 +84,7 @@
 }
 
 .listing-toolbar button:hover,
-.listing-back:hover { border-color: var(--accent-primary); color: var(--accent-primary); }
+.listing-nav-btn:hover:not(:disabled) { border-color: var(--accent-primary); color: var(--accent-primary); }
 
 .listing-body { flex: 1; min-height: 0; overflow: hidden; }
 
@@ -189,7 +189,21 @@
   position: relative;
 }
 
-.listing-back { margin-bottom: 12px; }
+/* 上一张 / 下一张：左侧不再提供返回列表入口，右侧浏览器栏的按钮是唯一入口 */
+.listing-workspace-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.listing-workspace-nav .listing-nav-btn { flex: 1; }
+.listing-nav-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.listing-nav-position {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 
 /* 账号面板常驻，支持随时切换平台/账号 */
 .listing-account-panel {

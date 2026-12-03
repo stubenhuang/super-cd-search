@@ -107,7 +107,10 @@ export const DETAIL_TEXT_LABELS = {
   genre: '类型',
   country: '国家',
   released: '发行时间',
-  stockLocation: '库存位置'
+  // Buyer-facing copy uses 编号 (the seller's stock code); the value still
+  // comes from the Feishu 库存位置 column. One label shared by 复制详情, the
+  // 入库 dialog copy and the Feishu `detail` column.
+  stockLocation: '编号'
 } as const
 
 export type DetailTextLabels = Record<keyof typeof DETAIL_TEXT_LABELS, string>
@@ -122,7 +125,7 @@ export interface FormatCDDetailTextInput {
   details?: CDDetails | null
   /** 品相 column; empty renders as a dash. */
   condition?: string | null
-  /** 库存位置 column; empty renders as a dash. */
+  /** 库存位置 column, labelled 编号 in the copy text; empty renders as a dash. */
   stockLocation?: string | null
   /** Omit the whole block when no product data beyond the catalog number exists. */
   requireContent?: boolean
@@ -145,7 +148,8 @@ export function buildCDTitleText(name?: string | null, artist?: string | null): 
  * The one copy/detail format shared by the 上架页「复制详情」, the 入库 dialog's
  * copy action and Feishu's `detail` column. The marketplace title leads as its
  * own line WITHOUT a "标题:" label, then a blank line, 品相, the album
- * attributes and 库存位置; each group is separated by a blank line.
+ * attributes and the buyer-facing 编号 label (whose value is the 库存位置
+ * column); each group is separated by a blank line.
  * Attributes are always present (a missing one becomes a dash).
  *
  * `DETAIL_TEXT_LABELS.title` is kept for label-type compatibility but is no

@@ -7,6 +7,7 @@ import {
   formatListingTime,
   listingEffectiveTime,
   LISTING_COVER_PROGRESS_CHANNEL,
+  nextUnlistedCatalog,
   parseListingTimeInput,
   type ListingCoverProgress
 } from '../../shared/listing'
@@ -50,6 +51,12 @@ export function ListingPage() {
   const [onlyUnlisted, setOnlyUnlisted] = useState(true)
   const [accounts, setAccounts] = useState<ListingAccount[]>([])
   const [selected, setSelected] = useState<ArchivedListing | null>(null)
+  /**
+   * Filtered-list order frozen when the workspace opened. A snapshot keeps
+   * 上一张/下一张 stable: marking a product 已上架 drops it out of `filtered`
+   * under 仅显示未上架, but must not make the current position disappear.
+   */
+  const [workspaceOrder, setWorkspaceOrder] = useState<string[]>([])
   const [activeAccount, setActiveAccount] = useState<ListingAccount | null>(null)
   const [showAccounts, setShowAccounts] = useState(false)
   const [browser, setBrowser] = useState<ListingBrowserState>(emptyBrowserState())
@@ -69,7 +76,8 @@ export function ListingPage() {
 
   const loadArchive = useCallback(async () => {
     setArchive({ kind: 'loading', items: [] })
-    setOnlyUnlisted(true)
+    // A manual refresh must not wipe the user's filters (the initial default
+    // still comes from useState(true) on first mount).
     setFocusCatalog(null)
     try {
       const result = await window.electronAPI.listListingArchive()
@@ -194,6 +202,11 @@ export function ListingPage() {
     [archive.items, query, onlyUnlisted, fromMs, toMs]
   )
 
+  /** Position in the frozen workspace order; boundaries disable the buttons. */
+  const currentIndex = selected ? workspaceOrder.indexOf(selected.catalogNumber) : -1
+  const hasPrev = currentIndex > 0
+  const hasNext = currentIndex >= 0 && currentIndex < workspaceOrder.length - 1
+
   /** Scroll back to the product the user just worked on, with a short highlight. */
   useEffect(() => {
     if (selected || !focusCatalog) return
@@ -204,13 +217,36 @@ export function ListingPage() {
     return () => window.clearTimeout(timer)
   }, [focusCatalog, selected, filtered])
 
+  /** Enter the workspace from the list, freezing the current filtered order. */
   const handleSelect = useCallback((item: ArchivedListing) => {
     setCoverProgress(null)
     coverRunRef.current = null
+    setWorkspaceOrder(filtered.map(entry => entry.catalogNumber))
     setSelected(item)
-    setActiveAccount(null)
+    setFocusCatalog(null)
+  }, [filtered])
+
+  /**
+   * Switch the left-hand product WITHOUT touching the right-hand WebContentsView:
+   * same tabs, same URL, same account, same page state. The cover-context effect
+   * re-binds the new product and the main process re-arms its first-image quota.
+   */
+  const goToItem = useCallback((item: ArchivedListing) => {
+    setCoverProgress(null)
+    coverRunRef.current = null
+    setSelected(item)
     setFocusCatalog(null)
   }, [])
+
+  const goTo = useCallback((offset: number) => {
+    if (!selected) return
+    const index = workspaceOrder.indexOf(selected.catalogNumber)
+    if (index < 0) return
+    const targetIndex = index + offset
+    if (targetIndex < 0 || targetIndex >= workspaceOrder.length) return
+    const target = archive.items.find(item => item.catalogNumber === workspaceOrder[targetIndex])
+    if (target) goToItem(target)
+  }, [archive.items, goToItem, selected, workspaceOrder])
 
   /** Switching accounts restores that account's own tabs and login session. */
   const openAccount = useCallback(async (account: ListingAccount) => {
@@ -241,25 +277,22 @@ export function ListingPage() {
     }
   }, [activeAccount, selected, showNotice, t])
 
-  const backToList = useCallback(async (focus = false, revealListed = false) => {
+  /**
+   * Right-hand drawer's 返回列表: the ONLY way back to the list. It closes the
+   * native view (which always paints above the renderer), keeps every filter as
+   * the user left it, and scroll-highlights the product they just worked on.
+   */
+  const backToList = useCallback(async (focus = false) => {
     await window.electronAPI.closeListingBrowser().catch(() => {})
     const catalog = selected?.catalogNumber ?? null
     setCoverProgress(null)
     coverRunRef.current = null
     setSelected(null)
     setActiveAccount(null)
+    setWorkspaceOrder([])
     if (!focus || !catalog) return
     setFocusCatalog(catalog)
-    // `revealListed` covers the just-marked case, whose new state is not yet in
-    // the captured archive snapshot when this callback runs.
-    const target = archive.items.find(item => item.catalogNumber === catalog)
-    if (onlyUnlisted && (revealListed || target?.listed)) {
-      // The default filter would hide a listed product; reveal it for this
-      // visit only, so returning to the list can still locate it.
-      setOnlyUnlisted(false)
-      showNotice(t('listing.listed.revealed'), true)
-    }
-  }, [archive.items, onlyUnlisted, selected, showNotice, t])
+  }, [selected])
 
   const applyListed = useCallback(async (listed: boolean) => {
     if (!selected || busyListed) return
@@ -280,16 +313,37 @@ export function ListingPage() {
         }
         : previous)
       setSelected(previous => previous ? { ...previous, listed } : previous)
-      showNotice(listed ? t('listing.listed.done') : t('listing.listed.undone'), true)
-      // Marking a product listed ends this visit; undoing keeps the workspace
-      // open so it can be re-listed on another account.
-      if (listed) await backToList(true, true)
+      // Undoing keeps the workspace open so it can be re-listed elsewhere.
+      if (!listed) {
+        showNotice(t('listing.listed.undone'), true)
+        return
+      }
+      // Marking listed jumps to the next 未上架 product in the frozen filtered
+      // order. The WebContentsView and every list filter stay exactly as they
+      // are. Listed products are skipped even when 仅显示未上架 is unchecked.
+      // `archive.items` still holds the pre-update flag for `catalog`, so add
+      // it to the listed set explicitly.
+      const listedCatalogs = new Set(
+        archive.items.filter(item => item.listed).map(item => item.catalogNumber)
+      )
+      listedCatalogs.add(catalog)
+      const nextCatalog = nextUnlistedCatalog(workspaceOrder, catalog, listedCatalogs)
+      const nextItem = nextCatalog
+        ? archive.items.find(item => item.catalogNumber === nextCatalog) ?? null
+        : null
+      if (nextItem) {
+        goToItem(nextItem)
+        showNotice(t('listing.listed.done'), true)
+      } else {
+        // No next 未上架 product: stay on the (now listed) current product.
+        showNotice(t('listing.listed.noNext'), true)
+      }
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err), false)
     } finally {
       setBusyListed(false)
     }
-  }, [backToList, busyListed, selected, showNotice, t])
+  }, [archive.items, busyListed, goToItem, selected, showNotice, t, workspaceOrder])
 
   const saveAccounts = useCallback(async (next: ListingAccount[]) => {
     const saved = await window.electronAPI.setListingAccounts(next)
@@ -345,9 +399,27 @@ export function ListingPage() {
         {selected ? (
           <div className="listing-workspace">
             <div className="listing-workspace-left">
-              <button type="button" className="listing-back" onClick={() => void backToList(true)}>
-                ← {t('listing.backToList')}
-              </button>
+              <div className="listing-workspace-nav">
+                <button
+                  type="button"
+                  className="listing-nav-btn"
+                  disabled={!hasPrev}
+                  onClick={() => goTo(-1)}
+                >
+                  ← {t('listing.prev')}
+                </button>
+                <span className="listing-nav-position">
+                  {currentIndex >= 0 ? `${currentIndex + 1} / ${workspaceOrder.length}` : '—'}
+                </span>
+                <button
+                  type="button"
+                  className="listing-nav-btn"
+                  disabled={!hasNext}
+                  onClick={() => goTo(1)}
+                >
+                  {t('listing.next')} →
+                </button>
+              </div>
 
               <div className="listing-account-panel">
                 <h4>{t('listing.selectAccount')}</h4>

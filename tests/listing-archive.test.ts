@@ -45,23 +45,49 @@ beforeEach(() => {
 })
 
 describe('parseArchiveRecords', () => {
-  it('restores resultsJson as the source of truth', () => {
+  it('prefers 入库-confirmed columns over the older scraper archive', () => {
     const results = [queryResult(), queryResult({ platform: 'ebay' })]
     const rows = parseArchiveRecords([
       record('SICP-6480', {
         '编号': 'SICP-6480',
-        name: '过时标题',
+        name: '重新编辑的标题',
+        artist: '重新编辑的艺术家',
+        label: '新厂牌',
+        format: 'SACD',
         coverUrl: [{ file_token: 'attachment-token' }],
         resultsJson: JSON.stringify(results)
       })
     ])
     expect(rows).toHaveLength(1)
     expect(rows[0]?.catalogNumber).toBe('SICP-6480')
-    expect(rows[0]?.name).toBe('Animals')
-    expect(rows[0]?.coverUrl).toBe('https://img.example/cover.jpg')
+    // A re-入库 must show up immediately: the confirmed columns win.
+    expect(rows[0]?.name).toBe('重新编辑的标题')
+    expect(rows[0]?.artist).toBe('重新编辑的艺术家')
+    expect(rows[0]?.details.label).toBe('新厂牌')
+    expect(rows[0]?.details.format).toBe('SACD')
+    // Columns the dialog did not touch still fall back to the archive.
+    expect(rows[0]?.details.genre).toBe('Rock')
+    // The attachment is the latest cover; no stale CDN URL is exposed.
+    expect(rows[0]?.coverUrl).toBeNull()
+    expect(rows[0]?.coverFileToken).toBe('attachment-token')
     expect(rows[0]?.results).toHaveLength(2)
-    expect(rows[0]?.details.label).toBe('EMI')
     expect(rows[0]?.status).toBe('found')
+  })
+
+  it('falls back to resultsJson for legacy rows without confirmed columns', () => {
+    const rows = parseArchiveRecords([
+      record('OLD-1', {
+        '编号': 'OLD-1',
+        resultsJson: JSON.stringify([queryResult()])
+      })
+    ])
+    expect(rows[0]).toMatchObject({
+      name: 'Animals',
+      artist: 'Pink Floyd',
+      coverUrl: 'https://img.example/cover.jpg',
+      coverFileToken: null
+    })
+    expect(rows[0]?.details.label).toBe('EMI')
   })
 
   it('falls back to readable columns for legacy rows', () => {
@@ -154,7 +180,7 @@ describe('parseArchiveRecords', () => {
     })
   })
 
-  it('keeps an attachment fallback and accepts legacy text URL columns', () => {
+  it('uses the attachment cover and accepts legacy text URL columns', () => {
     const rows = parseArchiveRecords([
       record('A-1', {
         '编号': 'A-1',
@@ -171,7 +197,8 @@ describe('parseArchiveRecords', () => {
       })
     ])
     expect(rows.find(row => row.catalogNumber === 'A-1')).toMatchObject({
-      coverUrl: 'https://img.example/cover.jpg',
+      // Attachment wins: the resultsJson URL may be the previous cover.
+      coverUrl: null,
       coverFileToken: 'tok_1'
     })
     expect(rows.find(row => row.catalogNumber === 'A-2')).toMatchObject({

@@ -24,7 +24,8 @@ vi.mock('../src/main/logger', () => ({
 import {
   attachCoverInjector,
   detachCoverInjector,
-  refreshIntercept
+  refreshIntercept,
+  resetCoverAutoFill
 } from '../src/main/listing/cover-injector'
 
 interface FakeWc {
@@ -146,8 +147,9 @@ describe('zero-disk cover injection', () => {
     expect(hasMethod(dbg, 'DOM.setFileInputFiles')).toBe(false)
     expect(dialog.showOpenDialog).not.toHaveBeenCalled()
 
-    // The held chooser listener is released and interception re-armed.
-    // This happens after several more awaited CDP round-trips, so poll.
+    // The held chooser listener is released and interception stays OFF, so
+    // the user's second upload uses the browser's own picker. Poll because
+    // this happens after several more awaited CDP round-trips.
     await vi.waitFor(() => {
       expect(interceptCalls(dbg).some(call => call.enabled === false)).toBe(true)
     }, { timeout: 2000 })
@@ -252,16 +254,88 @@ describe('zero-disk cover injection', () => {
     detachCoverInjector(wc)
   })
 
-  it('processes a chooser that arrives while another is in flight', async () => {
+  it('discards a duplicate chooser that arrives while another is in flight', async () => {
     const { wc, dbg, emitMessage } = fakeWebContents()
     attachCoverInjector(wc, 'tab-1', () => context)
     await flush()
+    // One user click can fire two chooser events (visible button + hidden
+    // input). Only the first image may be auto-filled.
     emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 46 })
     emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 47 })
     await vi.waitFor(() => {
-      const resolved = dbg.sendCommand.mock.calls.filter(([method]) => method === 'DOM.resolveNode')
-      expect(resolved.length).toBeGreaterThanOrEqual(2)
+      expect(hasMethod(dbg, 'Runtime.callFunctionOn')).toBe(true)
     }, { timeout: 2000 })
+    await flush()
+    const resolved = dbg.sendCommand.mock.calls.filter(([method]) => method === 'DOM.resolveNode')
+    expect(resolved).toHaveLength(1)
+    expect(resolved[0][1]).toEqual({ backendNodeId: 46 })
+    detachCoverInjector(wc)
+  })
+
+  it('only intercepts the first upload and leaves the native picker usable', async () => {
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => context)
+    await flush()
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 70 })
+    await vi.waitFor(() => {
+      expect(interceptCalls(dbg).some(call => call.enabled === false)).toBe(true)
+    }, { timeout: 2000 })
+    await flush()
+
+    // No re-arm after the first chooser: every later image goes native.
+    const calls = interceptCalls(dbg)
+    expect(calls.at(-1)).toEqual({ enabled: false })
+    expect(calls.filter(call => call.enabled === true && !call.cancel)).toHaveLength(1)
+
+    const before = dbg.sendCommand.mock.calls.filter(([m]) => m === 'Runtime.callFunctionOn').length
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 71 })
+    await flush()
+    const after = dbg.sendCommand.mock.calls.filter(([m]) => m === 'Runtime.callFunctionOn').length
+    expect(after).toBe(before)
+    detachCoverInjector(wc)
+  })
+
+  it('re-arms the quota when the page or product is reset', async () => {
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => context)
+    await flush()
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 72 })
+    await vi.waitFor(() => {
+      expect(interceptCalls(dbg).some(call => call.enabled === false)).toBe(true)
+    }, { timeout: 2000 })
+    await flush()
+
+    resetCoverAutoFill('tab-1')
+    await vi.waitFor(() => {
+      expect(interceptCalls(dbg).at(-1)).toEqual({ enabled: true })
+    }, { timeout: 2000 })
+
+    const before = dbg.sendCommand.mock.calls.filter(([m]) => m === 'Runtime.callFunctionOn').length
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 73 })
+    await vi.waitFor(() => {
+      const after = dbg.sendCommand.mock.calls.filter(([m]) => m === 'Runtime.callFunctionOn').length
+      expect(after).toBe(before + 1)
+    }, { timeout: 2000 })
+    detachCoverInjector(wc)
+  })
+
+  it('prefers the Feishu attachment over a stale coverUrl', async () => {
+    mockLoadAttachmentImage.mockResolvedValue({
+      buffer: Buffer.from('fresh-cover'),
+      mimeType: 'image/webp'
+    })
+    const both: ListingCoverContext = { ...context, attachmentToken: 'tok_fresh' }
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => both)
+    await flush()
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 74 })
+    await flush()
+
+    expect(mockLoadAttachmentImage).toHaveBeenCalledWith('tok_fresh')
+    expect(mockFetchImageBuffer).not.toHaveBeenCalled()
+    const call = dbg.sendCommand.mock.calls.find(([m]) => m === 'Runtime.callFunctionOn')
+    const params = call?.[1] as { arguments: Array<{ value: Record<string, unknown> }> }
+    expect(params.arguments[0].value.base64).toBe(Buffer.from('fresh-cover').toString('base64'))
     detachCoverInjector(wc)
   })
 

@@ -46,7 +46,7 @@ function detailText(options: {
     `国家: ${d(options.country)}`,
     `发行时间: ${d(options.released)}`,
     '',
-    `库存位置: ${d(options.stockLocation)}`
+    `编号: ${d(options.stockLocation)}`
   ].join('\n')
 }
 
@@ -367,7 +367,7 @@ describe('stored 品相 / 库存位置 fallback for the detail column', () => {
       { condition: '九成新', stockLocation: 'B-2' }
     )
     expect(fields.detail).toContain('品相: 全新')
-    expect(fields.detail).toContain('库存位置: C-3')
+    expect(fields.detail).toContain('编号: C-3')
     expect(fields.detail).not.toContain('九成新')
   })
 })

@@ -10,6 +10,7 @@ import {
   isAllowedListingUrl,
   listingMatchesQuery,
   mergeAccountTabs,
+  nextUnlistedCatalog,
   parseListingTimeInput,
   normalizeListingAccounts,
   normalizeTabState,
@@ -254,7 +255,7 @@ describe('listing copy helpers', () => {
       '国家: Japan',
       '发行时间: 1977',
       '',
-      '库存位置: xy-1'
+      '编号: xy-1'
     ].join('\n'))
     // 复制详情首行保持纯标题，不带「复制标题」的「专辑」后缀。
     expect(detail.split('\n')[0]).toBe('Pink Floyd Animals')
@@ -386,5 +387,26 @@ describe('clickable listing row copy', () => {
     const target = item({ priceCNY: 0, priceUSD: 0 })
     expect(buildListingCopyValue(target, 'domestic')).toBe('0.00')
     expect(buildListingCopyValue(target, 'international')).toBe('0.00')
+  })
+})
+
+describe('nextUnlistedCatalog', () => {
+  const order = ['A-1', 'B-2', 'C-3', 'D-4']
+
+  it('returns the next unlisted product after the current one', () => {
+    expect(nextUnlistedCatalog(order, 'A-1', new Set(['A-1']))).toBe('B-2')
+  })
+
+  it('skips listed products even when 仅显示未上架 is unchecked', () => {
+    expect(nextUnlistedCatalog(order, 'A-1', new Set(['A-1', 'B-2', 'C-3']))).toBe('D-4')
+  })
+
+  it('returns null at the end of the list', () => {
+    expect(nextUnlistedCatalog(order, 'C-3', new Set(['C-3', 'D-4']))).toBeNull()
+    expect(nextUnlistedCatalog(order, 'D-4', new Set(['D-4']))).toBeNull()
+  })
+
+  it('returns null when the current product is not in the frozen order', () => {
+    expect(nextUnlistedCatalog(order, 'MISSING', new Set())).toBeNull()
   })
 })

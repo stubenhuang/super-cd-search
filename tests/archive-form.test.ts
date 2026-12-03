@@ -209,7 +209,7 @@ describe('formatArchiveCopyText', () => {
       '国家: —',
       '发行时间: —',
       '',
-      '库存位置: A-1'
+      '编号: A-1'
     ].join('\n'))
     expect(text).not.toContain('99')
     expect(text).toContain('A-1')
@@ -224,6 +224,6 @@ describe('formatArchiveCopyText', () => {
     }, { catalogNumber: 'Cat' })
     expect(text).toContain('品相: —')
     expect(text).toContain('Cat: X-1')
-    expect(text).toContain('库存位置: —')
+    expect(text).toContain('编号: —')
   })
 })

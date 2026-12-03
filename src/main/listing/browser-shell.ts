@@ -22,7 +22,7 @@ import { getSetting, setSetting } from '../settings'
 import { getMainWindow } from '../window-ref'
 import { logger } from '../logger'
 import { readListingTabs, writeListingTabs } from './tabs-store'
-import { attachCoverInjector, detachCoverInjector, refreshIntercept } from './cover-injector'
+import { attachCoverInjector, detachCoverInjector, resetCoverAutoFill } from './cover-injector'
 // The IPC module already imports this shell; ES module live bindings keep the
 // cycle safe because each side only touches the other's functions at call time.
 import { getListingCoverContext } from '../ipc/listing'
@@ -347,8 +347,9 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
   })
   wc.on('did-navigate', (_event, nextUrl) => {
     entry.url = nextUrl
-    // A navigation swaps the page target: re-send Page.enable + interception.
-    refreshIntercept(wc)
+    // A navigation swaps the page target: re-send Page.enable + interception
+    // and give the new page its own single automatic cover fill.
+    resetCoverAutoFill(wc)
     // Chromium resets the zoom factor on navigation; re-apply scale-to-fit.
     applyBounds()
     broadcast()
@@ -360,7 +361,7 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
   wc.on('did-finish-load', () => {
     entry.url = wc.getURL()
     stateError = null
-    refreshIntercept(wc)
+    resetCoverAutoFill(wc)
     // Re-apply scale-to-fit once the real page (not about:blank) has loaded.
     applyBounds()
     broadcast()

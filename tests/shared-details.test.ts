@@ -120,7 +120,7 @@ describe('formatCDDetailText', () => {
       '国家: Japan',
       '发行时间: 2023年01月25日',
       '',
-      '库存位置: xy-1'
+      '编号: xy-1'
     ].join('\n'))
   })
 
@@ -139,7 +139,7 @@ describe('formatCDDetailText', () => {
       '国家: —',
       '发行时间: —',
       '',
-      '库存位置: —'
+      '编号: —'
     ].join('\n'))
   })
 
@@ -152,7 +152,7 @@ describe('formatCDDetailText', () => {
     })).toContain('品相: 良好')
     expect(formatCDDetailText({
       catalogNumber: 'X-1', stockLocation: 'A-1', requireContent: true
-    })).toContain('库存位置: A-1')
+    })).toContain('编号: A-1')
     expect(formatCDDetailText({ catalogNumber: 'X-1', requireContent: false }))
       .toContain('目录号: X-1')
   })

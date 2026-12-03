@@ -1043,6 +1043,28 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-10-listing-workspace.png') })
   checkScreenshot('上架工作区（mock 数据）', join(ARTIFACTS, 'shot-10-listing-workspace.png'))
 
+  // 左侧改为「上一张 / 下一张」，返回列表只保留在右侧浏览器栏。
+  const navState = await window.locator('.listing-workspace-nav .listing-nav-btn').evaluateAll(nodes =>
+    nodes.map(node => ({ text: (node.textContent ?? '').trim(), disabled: node.disabled })))
+  const leftBackCount = await window.locator('.listing-workspace-left .listing-back').count()
+  check('左侧只有上一张 / 下一张，不再有返回列表',
+    navState.length === 2 && navState[0].text.includes('上一张') &&
+    navState[1].text.includes('下一张') && leftBackCount === 0,
+    JSON.stringify({ navState, leftBackCount }))
+  check('第一张禁用上一张、可用下一张',
+    navState[0].disabled === true && navState[1].disabled === false,
+    JSON.stringify(navState))
+  await window.locator('.listing-workspace-nav .listing-nav-btn').nth(1).click()
+  const atEnd = await window.locator('.listing-workspace-nav .listing-nav-btn').evaluateAll(nodes =>
+    nodes.map(node => node.disabled))
+  check('下一张切到末张 EMPTY-1 并把下一张置灰',
+    (await window.locator('.listing-detail-catalog').innerText()) === 'EMPTY-1' &&
+    atEnd[0] === false && atEnd[1] === true,
+    JSON.stringify(atEnd))
+  await window.locator('.listing-workspace-nav .listing-nav-btn').first().click()
+  check('上一张回到 TWSA-1137',
+    (await window.locator('.listing-detail-catalog').innerText()) === 'TWSA-1137')
+
   const copyLabels = await window.locator('.listing-copy-actions button').allTextContents()
   check('复制区只剩标题 / 详情两个按钮',
     copyLabels.length === 2 && copyLabels.includes('复制标题') &&
@@ -1060,7 +1082,7 @@ try {
     detailCopied.startsWith(
       '河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】\n\n品相: 良好\n\n目录号: TWSA-1137'
     ) && !detailCopied.startsWith('标题:') && detailCopied.includes('类型: J-Pop') &&
-    detailCopied.includes('\n\n库存位置: xy-1'),
+    detailCopied.includes('\n\n编号: xy-1'),
     detailCopied.split('\n')[0])
   check('复制详情不含参考价格',
     !detailCopied.includes('国内价格') && !detailCopied.includes('国际价格') && !detailCopied.includes('¥'))
@@ -1199,7 +1221,7 @@ try {
     JSON.stringify({ before: viewBefore, after: viewAfter }))
 
   // Empty cells: no dash on the clipboard, just the "暂无数据" hint.
-  await window.locator('.listing-back').click()
+  await window.locator('.listing-drawer-close').click()
   await window.waitForSelector('.listing-row')
   await window.locator('.listing-publish-btn').nth(1).click()
   await window.waitForSelector('.listing-detail')

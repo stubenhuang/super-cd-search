@@ -421,6 +421,25 @@ export function listingEffectiveTime(
   return item.createdAt
 }
 
+/**
+ * Next 未上架 product after `current` in a frozen workspace order. Listed rows
+ * are skipped even when the 仅显示未上架 filter is off, and the current row is
+ * never returned (the caller has just marked it listed). Returns null at the
+ * end of the list, which the 上架 page reports as "no next product".
+ */
+export function nextUnlistedCatalog(
+  order: readonly string[],
+  current: string,
+  listedCatalogs: ReadonlySet<string>
+): string | null {
+  const start = order.indexOf(current)
+  if (start < 0) return null
+  for (const candidate of order.slice(start + 1)) {
+    if (candidate !== current && !listedCatalogs.has(candidate)) return candidate
+  }
+  return null
+}
+
 /** Text + listed-state + effective-time filters, preserving the archive's order. */
 export function filterArchivedListings(
   items: readonly ArchivedListing[],

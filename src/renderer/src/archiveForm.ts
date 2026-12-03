@@ -218,7 +218,7 @@ export function toManualFields(form: ArchiveFormValues): FeishuManualFields {
 /**
  * Same detail format as the 上架页「复制详情」 and the Feishu `detail` column:
  * bare title (no label) / blank / 品相 / blank / 目录号…发行时间 / blank /
- * 库存位置, dashes for missing values.
+ * 编号 (value from 库存位置), dashes for missing values.
  */
 export function formatArchiveCopyText(
   catalogNumber: string,

@@ -10,6 +10,7 @@ import { loadAttachmentImage } from '../feishu/attachment-image'
 import { loadListingArchive } from '../feishu/archive-list'
 import { setListingListed } from '../feishu/listed'
 import * as browser from '../listing/browser-shell'
+import { resetCoverAutoFill } from '../listing/cover-injector'
 import { logger } from '../logger'
 
 /**
@@ -20,6 +21,8 @@ import { logger } from '../logger'
  */
 const coverContextByTab = new Map<string, ListingCoverContext>()
 let defaultCoverContext: ListingCoverContext | null = null
+/** Product whose cover is currently bound; a change starts a new quota. */
+let lastCoverCatalog: string | null = null
 
 /** Read by browser-shell and handed to the per-tab cover injector. */
 export function getListingCoverContext(tabId: string | null): ListingCoverContext | null {
@@ -65,6 +68,7 @@ export function registerListingIpc(): void {
     if (context === null || context === undefined) {
       coverContextByTab.clear()
       defaultCoverContext = null
+      lastCoverCatalog = null
       logger.debug('listing.cover', 'cover context cleared')
       return true
     }
@@ -85,6 +89,16 @@ export function registerListingIpc(): void {
       attachmentToken: isValidFeishuFileToken(context.attachmentToken) ? context.attachmentToken : null,
       tabId: rawTabId.slice(0, 120) || null
     }
+
+    // The 上架 workspace switches products without touching the WebContentsView.
+    // Treat a new product like a new page session: its cover gets one automatic
+    // fill, every later upload stays native. Repeated posts for the SAME product
+    // (cover/token/tab changes) must not re-arm the quota.
+    if (lastCoverCatalog !== normalized.catalogNumber) {
+      resetCoverAutoFill()
+      logger.debug('listing.cover', 'product changed; auto cover quota re-armed')
+    }
+    lastCoverCatalog = normalized.catalogNumber
 
     if (normalized.tabId) {
       coverContextByTab.set(normalized.tabId, normalized)

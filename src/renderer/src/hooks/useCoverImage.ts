@@ -11,9 +11,9 @@ interface UseCoverImageOptions {
 /**
  * Unified cover-image loading: fetch via the main-process image service
  * (which dedupes by URL and persists to disk), expose base64 data URL plus
- * loading/error state. A Feishu attachment token covers locally uploaded
- * images, which have no public URL. Reused by the result card and the detail
- * modal.
+ * loading/error state. A Feishu attachment token is preferred when present:
+ * it is the latest 入库 cover, and locally uploaded images have no public URL.
+ * Reused by the result card and the detail modal.
  */
 export function useCoverImage(
   url: string | null | undefined,
@@ -45,16 +45,19 @@ export function useCoverImage(
     let cancelled = false
     const load = async () => {
       let data: { base64: string; mimeType: string } | null = null
-      if (url) {
-        try {
-          data = await window.electronAPI.fetchImage(url, size)
-        } catch {
-          // A dead CDN link may still have a usable Feishu attachment below.
-        }
-      }
-      if (!data && attachmentToken) {
+      // The Feishu attachment is exactly what the latest 入库 uploaded. Prefer
+      // it over a URL that may still point at an older CDN image (and may be
+      // served from the URL-keyed image cache).
+      if (attachmentToken) {
         try {
           data = await window.electronAPI.fetchListingCoverAttachment(attachmentToken)
+        } catch {
+          // A missing/broken attachment can still fall back to the public URL.
+        }
+      }
+      if (!data && url) {
+        try {
+          data = await window.electronAPI.fetchImage(url, size)
         } catch {
           // Degrade to the placeholder; never break the whole listing page.
         }

@@ -19,6 +19,12 @@ import { logger } from '../logger'
  * `DataTransfer` -> `input.files`. No image file is ever written to disk and
  * the userData/image-cache is bypassed entirely.
  *
+ * Only the FIRST upload of a page/product is intercepted. Once that chooser
+ * has been handled the interception stays OFF, so every later image opens the
+ * browser's own file picker (the user's second image is a local one). The quota
+ * is re-armed by `resetCoverAutoFill()` on navigation/reload and whenever the
+ * 上架 workspace switches to another product.
+ *
  * Note on the File System Access API: `window.showOpenFilePicker()` does not
  * emit `Page.fileChooserOpened`, so this module is simply never involved and
  * the browser's own picker appears. If a chooser-like event does arrive we
@@ -68,9 +74,11 @@ interface InjectorState {
   dbg: DebuggerLike
   disposed: boolean
   handling: boolean
-  /** A chooser that arrived while another was being handled (publish pages
-   * often fire two in quick succession). Processed after the first finishes. */
-  pendingChooser: { params: ChooserParams; sessionId: string | undefined } | null
+  /** Spent after the first chooser of this page/product; keeps the native
+   *  picker available for every later upload. Reset on navigation/product switch. */
+  autoCoverUsed: boolean
+  /** A reset arrived mid-chooser; applied in that chooser's finally block. */
+  resetRequested: boolean
   listenersReady: boolean
   interceptEnabled: boolean
   /** `cancel` is experimental; remember once a target rejects it. */
@@ -86,6 +94,8 @@ interface InjectorState {
 
 /** One state per WebContents (each tab owns its own `wc.debugger`). */
 const injectors = new WeakMap<WebContents, InjectorState>()
+/** Tab-id index: a product switch has no WebContents handle to look up. */
+const injectorsByTab = new Map<string, InjectorState>()
 
 /** Monotonic id so consecutive choosers in one tab never share a progress run. */
 let progressSeq = 0
@@ -243,6 +253,17 @@ async function enableIntercept(state: InjectorState): Promise<void> {
   } catch (err) {
     logger.warn(TAG, 'DOM.enable unavailable', { tabId: state.tabId, error: errorMessage(err) })
   }
+  // The quota is spent: keep interception OFF so the second and later uploads
+  // open the browser's native picker. Only resetCoverAutoFill() may re-arm it.
+  if (state.autoCoverUsed) {
+    try {
+      await cdp(state.dbg, 'Page.setInterceptFileChooserDialog', { enabled: false })
+    } catch {
+      // Already off — native pickers work either way.
+    }
+    state.interceptEnabled = false
+    return
+  }
   try {
     // Parameter name is `enabled` (NOT `enable`) or CDP returns Invalid parameters.
     await cdp(state.dbg, 'Page.setInterceptFileChooserDialog', { enabled: true })
@@ -260,6 +281,13 @@ async function enableIntercept(state: InjectorState): Promise<void> {
 
 function scheduleRearm(state: InjectorState, delayMs: number): void {
   if (state.disposed) return
+  // A spent quota must never be re-armed by a retry/reconnect timer: that would
+  // swallow the native dialog for the user's second image.
+  if (state.autoCoverUsed) {
+    if (state.rearmTimer !== undefined) clearTimeout(state.rearmTimer)
+    state.rearmTimer = undefined
+    return
+  }
   // No attempt cap here: a failed chooser must always be re-armed (the natural
   // fallback is the native dialog, which is still usable). The cap below only
   // bounds automatic detach/re-attach loops.
@@ -282,14 +310,14 @@ function scheduleRearm(state: InjectorState, delayMs: number): void {
  * usual Puppeteer trick `DOM.setFileInputFiles({ files: [] })` is unreliable
  * and does not refill/clear `input.files`, so it cannot be the main path.
  *
- * Chosen strategy: after EVERY chooser we briefly turn interception OFF and
- * back ON. The OFF transition releases the browser-side pending dialog state;
- * we also pass the optional/experimental `cancel: true` so newer Chromium
- * cancels it outright instead of resuming a native picker. The ON transition
- * re-arms a *fresh* interception, so the next chooser is intercepted again.
- * Combined with `refreshIntercept()` on did-navigate / did-finish-load, the
- * BrowserWindow resize hook and the debugger 'detach' reconnect, no chooser
- * can be permanently swallowed.
+ * Chosen strategy: after EVERY chooser we turn interception OFF. The OFF
+ * transition releases the browser-side pending dialog state; we also pass the
+ * optional/experimental `cancel: true` so newer Chromium cancels it outright
+ * instead of resuming a native picker. Unlike the old behaviour, we do NOT
+ * turn it back on: only the first upload per page/product is auto-filled, and
+ * `resetCoverAutoFill()` on navigation/reload or a product switch re-arms a
+ * fresh interception. Every later chooser therefore goes straight to the
+ * browser's native file picker.
  *
  * Risks (documented, accepted):
  *  - `cancel` is experimental; targets that reject it fall back to a plain
@@ -301,8 +329,8 @@ function scheduleRearm(state: InjectorState, delayMs: number): void {
  *    input/change events were already dispatched, so the upload is unaffected.
  *  - Synthetic events have isTrusted=false; sites that require a trusted event
  *    are covered by the showOpenDialog + DOM.setFileInputFiles fallback.
- *  - If the whole handling failed we deliberately leave interception OFF so a
- *    native dialog appears, then re-arm after a short delay / next navigation.
+ *  - A chooser that fails completely still consumes the quota: the user picked
+ *    (or will pick) their first image manually, so later uploads stay native.
  */
 async function settlePendingChooser(state: InjectorState, rearmNow: boolean): Promise<void> {
   if (state.disposed) return
@@ -335,6 +363,10 @@ async function settlePendingChooser(state: InjectorState, rearmNow: boolean): Pr
 
   if (!rearmNow) {
     state.interceptEnabled = false
+    if (state.autoCoverUsed) {
+      logger.debug(TAG, 'auto cover consumed; interception stays off for this page', { tabId: state.tabId })
+      return
+    }
     logger.warn(TAG, 'interception left off so the native file dialog can appear', { tabId: state.tabId })
     scheduleRearm(state, FAILED_REARM_DELAY_MS)
     return
@@ -491,11 +523,16 @@ async function handleChooser(
 ): Promise<void> {
   if (state.disposed || !isAlive(state.wc)) return
   if (state.handling) {
-    // Publish pages frequently fire two choosers in quick succession (visible
-    // button + hidden input). Queue the latest one instead of dropping it —
-    // dropping used to leave the second upload control empty.
-    state.pendingChooser = { params: chooser, sessionId }
-    logger.debug(TAG, 'concurrent file chooser queued', { tabId: state.tabId })
+    // One user click can fire two chooser events (visible button + hidden
+    // input). The first image is already uploading: discard the duplicate so
+    // it can neither inject a second cover nor consume the auto-cover quota.
+    logger.debug(TAG, 'concurrent file chooser discarded', { tabId: state.tabId })
+    return
+  }
+  if (state.autoCoverUsed) {
+    // Defensive: interception should already be off. Release this chooser to
+    // the native picker without injecting anything.
+    void settlePendingChooser(state, false).catch(() => {})
     return
   }
   state.handling = true
@@ -536,7 +573,25 @@ async function handleChooser(
     }
 
     let image: { buffer: Buffer; mimeType: string } | null = null
-    if (context?.coverUrl) {
+    // A locally uploaded cover has no public URL: its bytes live in the
+    // `coverUrl` attachment cell. Prefer the ATTACHMENT — it is exactly what
+    // the latest 入库 wrote — so re-archiving a product never injects the old
+    // CDN image. Legacy rows without an attachment still have a usable URL.
+    if (context?.attachmentToken) {
+      progress('attachment', 50)
+      logger.debug(TAG, 'loading Feishu cover attachment', { tabId: state.tabId })
+      try {
+        const attachment = await loadAttachmentImage(context.attachmentToken)
+        if (attachment) image = { buffer: attachment.buffer, mimeType: attachment.mimeType }
+      } catch (err) {
+        logger.warn(TAG, 'cover attachment load threw', { tabId: state.tabId, error: errorMessage(err) })
+      }
+      if (!image) {
+        logger.warn(TAG, 'cover attachment unavailable, trying cover URL', { tabId: state.tabId })
+      }
+    }
+
+    if (!image && context?.coverUrl) {
       progress('downloading', 30)
       // Public images only (allowPrivateNetwork=false); host-only logging keeps
       // signed CDN URLs out of the log file.
@@ -549,25 +604,9 @@ async function handleChooser(
       } catch (err) {
         logger.warn(TAG, 'cover fetch threw', { tabId: state.tabId, error: errorMessage(err) })
       }
-      if (!image) {
-        logger.warn(TAG, 'cover bytes unavailable, trying Feishu attachment', { tabId: state.tabId })
-      }
-    } else if (!context?.attachmentToken) {
-      logger.debug(TAG, 'no cover context / coverUrl, degrading to file dialog', { tabId: state.tabId })
     }
-
-    // A locally uploaded cover has no public URL: its bytes live in the
-    // `coverUrl` attachment cell. Prefer the URL above, then fall back here so
-    // not_found products can still be published with their chosen image.
-    if (!image && context?.attachmentToken) {
-      progress('attachment', 50)
-      logger.debug(TAG, 'loading Feishu cover attachment', { tabId: state.tabId })
-      const attachment = await loadAttachmentImage(context.attachmentToken)
-      if (attachment) {
-        image = { buffer: attachment.buffer, mimeType: attachment.mimeType }
-      } else {
-        logger.warn(TAG, 'cover attachment unavailable, degrading to file dialog', { tabId: state.tabId })
-      }
+    if (!image && !context) {
+      logger.debug(TAG, 'no cover context, degrading to file dialog', { tabId: state.tabId })
     }
 
     if (image && context) {
@@ -599,20 +638,21 @@ async function handleChooser(
     // A thrown CDP error or an unexpected early return must not leave the
     // renderer waiting on a half-finished progress bar.
     if (!finalSent) progress('error', 100, 'failed')
+    // Exactly one file chooser per page/product consumes the automatic cover.
+    // Even a degraded manual pick counts as the user's "first image"; every
+    // later upload must go through the browser's native picker.
+    state.autoCoverUsed = true
     try {
-      // If everything failed, leave interception off so the native dialog can
-      // appear; otherwise do the brief disable -> re-enable cycle.
-      await settlePendingChooser(state, handled)
+      // Always leave interception OFF (settlePendingChooser cancels the held
+      // listener first). Only resetCoverAutoFill() may re-arm it.
+      await settlePendingChooser(state, false)
     } catch (err) {
       logger.warn(TAG, 'pending chooser cleanup failed', { tabId: state.tabId, error: errorMessage(err) })
     } finally {
       state.handling = false
-      const pending = state.pendingChooser
-      state.pendingChooser = null
-      if (pending) {
-        void handleChooser(state, pending.params, pending.sessionId).catch((err: unknown) => {
-          logger.warn(TAG, 'queued chooser failed', { tabId: state.tabId, error: errorMessage(err) })
-        })
+      if (state.resetRequested) {
+        state.resetRequested = false
+        applyAutoCoverReset(state)
       }
     }
   }
@@ -670,7 +710,8 @@ export function attachCoverInjector(
       dbg,
       disposed: false,
       handling: false,
-      pendingChooser: null,
+      autoCoverUsed: false,
+      resetRequested: false,
       listenersReady: false,
       interceptEnabled: false,
       cancelSupported: true,
@@ -715,11 +756,58 @@ export function attachCoverInjector(
     }
 
     injectors.set(wc, state)
+    injectorsByTab.set(tabId, state)
     void enableIntercept(state).catch((err: unknown) => {
       logger.warn(TAG, 'initial interception setup failed', { tabId, error: errorMessage(err) })
     })
   } catch (err) {
     logger.warn(TAG, 'attachCoverInjector failed', { tabId, error: errorMessage(err) })
+  }
+}
+
+/**
+ * Re-arm the "first image" quota and re-send Page.enable + interception.
+ * A fresh page target after navigation needs the CDP agents re-enabled too.
+ */
+function applyAutoCoverReset(state: InjectorState): void {
+  if (state.disposed || !isAlive(state.wc)) return
+  state.autoCoverUsed = false
+  state.resetRequested = false
+  state.reconnectAttempts = 0
+  if (state.rearmTimer !== undefined) clearTimeout(state.rearmTimer)
+  state.rearmTimer = undefined
+  logger.debug(TAG, 'auto cover quota reset', { tabId: state.tabId })
+  void enableIntercept(state).catch((err: unknown) => {
+    logger.warn(TAG, 'failed to re-enable interception after reset', {
+      tabId: state.tabId,
+      error: errorMessage(err)
+    })
+  })
+}
+
+/**
+ * Reset the automatic-cover quota for one tab / WebContents, or for every
+ * attached tab when called without a target. A product switch has no single
+ * tab id (the WebContentsView is deliberately left untouched), so resetting
+ * all tabs guarantees the next product's cover is the one that gets injected.
+ */
+export function resetCoverAutoFill(target?: WebContents | string): void {
+  try {
+    if (target === undefined) {
+      for (const state of injectorsByTab.values()) {
+        if (state.handling) state.resetRequested = true
+        else applyAutoCoverReset(state)
+      }
+      return
+    }
+    const state = typeof target === 'string'
+      ? injectorsByTab.get(target)
+      : injectors.get(target)
+    if (!state) return
+    if (state.handling) state.resetRequested = true
+    else applyAutoCoverReset(state)
+  } catch (err) {
+    logger.warn(TAG, 'auto cover reset failed', { error: errorMessage(err) })
   }
 }
 
@@ -742,6 +830,7 @@ export function detachCoverInjector(wc: WebContents): void {
   const state = injectors.get(wc)
   if (!state) return
   injectors.delete(wc)
+  injectorsByTab.delete(state.tabId)
   state.disposed = true
   if (state.rearmTimer !== undefined) clearTimeout(state.rearmTimer)
   state.rearmTimer = undefined

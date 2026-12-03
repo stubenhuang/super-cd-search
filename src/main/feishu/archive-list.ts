@@ -96,10 +96,12 @@ function cellNumber(raw: unknown): number | null {
 }
 
 /**
- * Turn Feishu 汇总表 rows into listing-page items. resultsJson is the source of
- * truth for prices/covers/links; the human-readable columns only fill gaps left
- * by legacy rows written before that column existed. Manual prices and the
- * app-stamped 最后更新时间 come from their own columns; missing/invalid cells
+ * Turn Feishu 汇总表 rows into listing-page items. Columns written by 入库
+ * (name / artist / the five detail fields / prices / 品相 / 库存位置 / coverUrl
+ * attachment) are authoritative for display; resultsJson is the scraper archive
+ * used for the platform results and as a fallback for legacy rows written before
+ * those columns existed. This ordering is what makes a re-入库 immediately show
+ * up in the 上架 page instead of the older scraped values. Missing/invalid cells
  * become null so legacy rows still fall back to createdAt via listingEffectiveTime().
  */
 export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedListing[] {
@@ -125,12 +127,15 @@ export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedL
       results.find(result => result.status === 'found') ||
       results[0]
 
+    // 入库 confirms editable values into their own columns. Those columns are
+    // authoritative for display: resultsJson is the SCRAPER archive and must not
+    // win over a later edit (that used to leave the 上架 page showing stale
+    // title/details even though Feishu was up to date). Legacy rows without a
+    // column still fall back to the aggregated scraper results.
     const details: CDDetails = aggregateDetails(results).details
     for (const key of DETAIL_KEYS) {
-      if (!details[key]) {
-        const text = cellText(fields[key])
-        if (text) details[key] = text
-      }
+      const columnValue = cellText(fields[key])
+      if (columnValue) details[key] = columnValue
     }
 
     const statusText = cellText(fields['status'])
@@ -142,16 +147,23 @@ export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedL
     const coverText = cellText(coverCell)
     // A hand-made text column still stores the image URL directly.
     const legacyCoverUrl = /^https?:\/\//i.test(coverText) ? coverText : null
+    const coverFileToken = coverAttachmentToken(coverCell)
+    // The attachment is exactly what the latest 入库 uploaded. When it exists
+    // it wins: the resultsJson URL may be an older CDN image (and may hit the
+    // URL-keyed image cache). Leave coverUrl null so every consumer — the
+    // drawer, the row thumbnail and the auto-fill context — uses the token.
+    const coverUrl = coverFileToken ? null : (primary?.coverUrl || legacyCoverUrl || null)
 
     out.push({
       catalogNumber,
-      name: primary?.name || cellText(fields['name']) || null,
-      artist: primary?.artist || cellText(fields['artist']) || null,
-      // resultsJson is the source of truth for platform URLs; the attachment
-      // token stays available as a fallback (and as the only source for a
-      // locally uploaded cover on a not_found product).
-      coverUrl: primary?.coverUrl || legacyCoverUrl || null,
-      coverFileToken: coverAttachmentToken(coverCell),
+      // Confirmed dialog values first; resultsJson only fills legacy rows.
+      name: cellText(fields['name']) || primary?.name || null,
+      artist: cellText(fields['artist']) || primary?.artist || null,
+      // resultsJson remains the source for platform URLs and the full results
+      // array; the attachment token is the only source for a locally uploaded
+      // cover on a not_found product.
+      coverUrl,
+      coverFileToken,
       status,
       details,
       results,
