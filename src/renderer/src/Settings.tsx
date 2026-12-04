@@ -1009,8 +1009,8 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
   }
 
   return (
-    <div className="settings-overlay" onClick={onClose}>
-      <div className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={e => e.stopPropagation()}>
+    <div className="settings-overlay">
+      <div className="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         {/* Sidebar */}
         <nav className="settings-sidebar">
           <div className="settings-sidebar-header">

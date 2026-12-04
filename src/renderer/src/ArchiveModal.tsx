@@ -51,7 +51,7 @@ interface ArchiveModalProps {
   enrichedDetails?: CDDetails | null
   /** Stock location snapshotted when the current search was started. */
   defaultStockLocation?: string
-  /** Session draft restored after the dialog was closed accidentally. */
+  /** Session draft restored when the dialog is closed via 取消 / Esc / ×. */
   initialDraft?: ArchiveFormValues | null
   /** Real-time draft persistence (called on every form change). */
   onDraftChange?: (catalogNumber: string, form: ArchiveFormValues) => void
@@ -341,11 +341,10 @@ export function ArchiveModal({
   if (!isOpen) return null
 
   return (
-    <div className="detail-modal-overlay" onClick={onClose}>
+    <div className="detail-modal-overlay">
       <div
         ref={modalRef}
         className="detail-modal archive-modal"
-        onClick={e => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={t('archive.title')}

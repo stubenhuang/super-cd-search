@@ -86,8 +86,8 @@ export function AccountManager({ accounts, onSave, onClose }: AccountManagerProp
   }
 
   return (
-    <div className="listing-modal-overlay" onClick={onClose}>
-      <div className="listing-modal" onClick={event => event.stopPropagation()}>
+    <div className="listing-modal-overlay">
+      <div className="listing-modal">
         <div className="listing-modal-head">
           <h3>{t('listing.accounts.title')}</h3>
           <button type="button" onClick={onClose} aria-label={t('listing.accounts.close')}>×</button>

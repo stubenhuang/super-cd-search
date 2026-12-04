@@ -149,8 +149,8 @@ export function LanPanel({ isOpen, onClose }: LanPanelProps) {
   if (!isOpen || !ready) return null
 
   return (
-    <div className="settings-overlay" onClick={onClose}>
-      <div className="settings-panel lan-settings-panel" onClick={e => e.stopPropagation()}>
+    <div className="settings-overlay">
+      <div className="settings-panel lan-settings-panel">
         <div className="settings-main">
           <div className="settings-content-header">
             <h3>{t('nav.lan')}</h3>

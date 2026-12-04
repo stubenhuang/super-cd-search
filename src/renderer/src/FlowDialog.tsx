@@ -49,8 +49,8 @@ export function FlowDialog({
   const { t } = useI18n()
   const busy = flow?.kind === 'smart-running'
 
-  // Dismissing (overlay click / Escape) closes a finished dialog; it never
-  // interrupts a running job.
+  // Escape closes a finished dialog; it never interrupts a running job.
+  // Overlay clicks are deliberately ignored (see the overlay below).
   const dismiss = () => {
     if (!flow || busy) return
     onClose()
@@ -126,13 +126,12 @@ export function FlowDialog({
   }
 
   return (
-    <div className="flow-modal-overlay" onClick={dismiss}>
+    <div className="flow-modal-overlay">
       <div
         className="flow-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="flow-modal-title"
-        onClick={e => e.stopPropagation()}
       >
         <div className="flow-modal-header">
           <div className="flow-modal-title" id="flow-modal-title">{title}</div>

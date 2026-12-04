@@ -194,6 +194,40 @@ function checkScreenshot(name, path) {
   check(`${name}截图`, bytes >= MIN_SCREENSHOT_BYTES, `${bytes} bytes`)
 }
 
+/**
+ * Click the overlay's blank area and assert the dialog stays open.
+ * Dialogs must not dismiss on outside clicks; only their explicit close
+ * controls (and Escape where supported) may close them.
+ *
+ * `window` (the Playwright page) is declared inside the try block below, so
+ * pass it in explicitly instead of closing over it from module scope.
+ */
+async function checkOverlayClickKeepsDialog(page, name, overlaySelector, dialogSelector) {
+  const point = await page.evaluate(({ overlay, dialog }) => {
+    const overlayEl = document.querySelector(overlay)
+    const dialogEl = document.querySelector(dialog)
+    if (!overlayEl || !dialogEl) return null
+    const box = overlayEl.getBoundingClientRect()
+    const candidates = [
+      { x: box.left + 8, y: box.top + box.height / 2 },
+      { x: box.right - 8, y: box.top + box.height / 2 },
+      { x: box.left + box.width / 2, y: box.top + 8 },
+      { x: box.left + box.width / 2, y: box.bottom - 8 }
+    ]
+    return candidates.find(p => {
+      const hit = document.elementFromPoint(p.x, p.y)
+      return !!hit && !!hit.closest(overlay) && !hit.closest(dialog)
+    }) ?? null
+  }, { overlay: overlaySelector, dialog: dialogSelector })
+  if (!point) {
+    check(`点击${name}遮罩不关闭弹窗`, false, '找不到遮罩留白坐标')
+    return
+  }
+  await page.mouse.click(point.x, point.y)
+  check(`点击${name}遮罩不关闭弹窗`,
+    (await page.locator(dialogSelector).count()) === 1, JSON.stringify(point))
+}
+
 async function freePort() {
   return await new Promise((resolve, reject) => {
     const server = createServer()
@@ -435,6 +469,7 @@ try {
     JSON.stringify(closeButtonColors))
   await window.screenshot({ path: join(ARTIFACTS, 'shot-2b-listing-accounts.png') })
   checkScreenshot('账号管理弹窗', join(ARTIFACTS, 'shot-2b-listing-accounts.png'))
+  await checkOverlayClickKeepsDialog(window, '账号管理', '.listing-modal-overlay', '.listing-modal')
   await window.locator('.listing-modal-footer button', { hasText: '关闭' }).click()
   check('关闭账号管理弹窗', (await window.locator('.listing-modal').count()) === 0)
 
@@ -501,6 +536,7 @@ try {
   check('局域网面板首帧即含二维码', (await window.locator('.st-qr-image').count()) === 1)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-3b-lan-panel.png') })
   checkScreenshot('局域网连接面板', join(ARTIFACTS, 'shot-3b-lan-panel.png'))
+  await checkOverlayClickKeepsDialog(window, '局域网面板', '.settings-overlay', '.lan-settings-panel')
   await window.locator('.lan-settings-panel .settings-footer button', { hasText: '取消' }).click()
   await window.waitForTimeout(200)
   // Assert the overlay is gone after closing the LAN panel.
@@ -574,6 +610,7 @@ try {
   check('自动智能生成开关默认关闭',
     !(await window.locator('[data-field="llm-auto-generate"]').isChecked()))
 
+  await checkOverlayClickKeepsDialog(window, '设置', '.settings-overlay', '.settings-panel')
   await settingsSave.click()
   await window.waitForTimeout(400)
   check('点击保存后设置弹窗自动关闭', (await window.locator('.settings-overlay').count()) === 0)
@@ -873,6 +910,7 @@ try {
 
   const archiveNameInput = window.locator('.archive-modal .archive-grid input').first()
   await archiveNameInput.fill('冒烟草稿-未提交内容')
+  await checkOverlayClickKeepsDialog(window, '入库', '.detail-modal-overlay', '.archive-modal')
   await window.locator('.archive-modal .detail-modal-close-btn').click()
   check('可关闭入库弹窗', (await window.locator('.archive-modal').count()) === 0)
 
@@ -882,6 +920,12 @@ try {
     (await window.locator('.archive-modal .archive-grid input').first().inputValue()) === '冒烟草稿-未提交内容')
   await window.locator('.archive-modal .detail-modal-close-btn').click()
   check('再次关闭入库弹窗', (await window.locator('.archive-modal').count()) === 0)
+
+  // Escape remains a valid way out; only outside clicks are ignored.
+  await archiveButton.click()
+  await window.waitForSelector('.archive-modal', { timeout: 5000 })
+  await window.keyboard.press('Escape')
+  check('Esc 仍可关闭入库弹窗', (await window.locator('.archive-modal').count()) === 0)
 
   // 8d. Inject progress frames from the main process (no Feishu config needed
   //     in this throwaway profile) and verify the live indicator: badge, cap,
