@@ -62,6 +62,18 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
     }
   }, [isOpen, section])
 
+  // Overlay clicks never dismiss a dialog, so Escape is the keyboard equivalent
+  // of the footer 取消 button. Register only while open (the panel stays
+  // mounted when closed).
+  useEffect(() => {
+    if (!isOpen) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, onClose])
+
   const handleClearCache = async () => {
     try {
       await window.electronAPI.clearSearchCache()

@@ -197,7 +197,7 @@ function checkScreenshot(name, path) {
 /**
  * Click the overlay's blank area and assert the dialog stays open.
  * Dialogs must not dismiss on outside clicks; only their explicit close
- * controls (and Escape where supported) may close them.
+ * controls and Escape may close them.
  *
  * `window` (the Playwright page) is declared inside the try block below, so
  * pass it in explicitly instead of closing over it from module scope.
@@ -226,6 +226,18 @@ async function checkOverlayClickKeepsDialog(page, name, overlaySelector, dialogS
   await page.mouse.click(point.x, point.y)
   check(`点击${name}遮罩不关闭弹窗`,
     (await page.locator(dialogSelector).count()) === 1, JSON.stringify(point))
+}
+
+/**
+ * Reopen a dialog through its trigger and assert Escape closes it. Overlay
+ * clicks are ignored, so Escape is the keyboard counterpart of the explicit
+ * close buttons checked elsewhere in this script.
+ */
+async function checkEscapeClosesDialog(page, name, openButton, dialogSelector) {
+  await openButton.click()
+  await page.waitForSelector(dialogSelector, { timeout: 5000 })
+  await page.keyboard.press('Escape')
+  check(`Esc 可关闭${name}弹窗`, (await page.locator(dialogSelector).count()) === 0)
 }
 
 async function freePort() {
@@ -499,6 +511,8 @@ try {
   await checkOverlayClickKeepsDialog(window, '账号管理', '.listing-modal-overlay', '.listing-modal')
   await window.locator('.listing-modal-footer button', { hasText: '关闭' }).click()
   check('关闭账号管理弹窗', (await window.locator('.listing-modal').count()) === 0)
+  await checkEscapeClosesDialog(window, '账号管理',
+    window.locator('.listing-toolbar button', { hasText: '账号管理' }), '.listing-modal')
 
   await window.locator('.app-tabs button', { hasText: '搜索' }).click()
   check('切回搜索页后输入区仍可见', await window.locator('.left-panel .catalog-input').isVisible())
@@ -568,6 +582,8 @@ try {
   await window.waitForTimeout(200)
   // Assert the overlay is gone after closing the LAN panel.
   check('关闭局域网面板后弹窗消失', (await window.locator('.lan-settings-panel').count()) === 0)
+  await checkEscapeClosesDialog(window, '局域网面板',
+    window.locator('.lan-button'), '.lan-settings-panel')
 
   // 6b. Settings panel: the redundant bottom-left 关闭 button is gone, the
   //     footer save button reads 保存, and saving closes the panel.
@@ -642,6 +658,8 @@ try {
   await window.waitForTimeout(400)
   check('点击保存后设置弹窗自动关闭', (await window.locator('.settings-overlay').count()) === 0)
   check('关闭设置后回到搜索页', await window.locator('.left-panel .catalog-input').isVisible())
+  await checkEscapeClosesDialog(window, '设置',
+    window.locator('.settings-button'), '.settings-panel')
 
   // 6c. The search page now owns the multi-select source picker in place of
   //     the old 标准/深度 mode selector.
@@ -1304,7 +1322,46 @@ try {
     emptyNotice.includes('暂无数据') && copiedAfterEmpty === copiedBeforeEmpty,
     `${emptyNotice} / ${copiedBeforeEmpty}→${copiedAfterEmpty}`)
 
-  // 10. No renderer-side errors across every step above.
+  // 10. FlowDialog is reachable only through a real search. Seed an offline LLM
+  //     config into the throwaway profile and stub detail:enrich, so no API key
+  //     or network is involved. Reloading makes App re-read autoSmartGenerate
+  //     (it snapshots that setting once on mount) and lands back on 搜索.
+  const flowStubbed = await app.evaluate(({ ipcMain }) => {
+    if (!ipcMain || typeof ipcMain.handle !== 'function') return false
+    ipcMain.removeHandler('detail:enrich')
+    // 'cancelled' ends the run immediately but still renders the result dialog
+    // (smart-cancelled), so no pending IPC is left behind on app.close().
+    ipcMain.handle('detail:enrich', () => ({ status: 'cancelled', details: {} }))
+    return true
+  })
+  check('主进程注入离线智能生成结果（无需 LLM / 网络）', flowStubbed)
+  await window.evaluate(() => window.electronAPI.updateSettings({
+    autoSmartGenerate: true,
+    llm: {
+      enabled: true,
+      apiBaseUrl: 'http://127.0.0.1:9/v1',
+      apiKey: 'smoke-only',
+      model: 'smoke-only',
+      platformEnabled: {
+        discogs: true, ebay: true, kojima: true, hmv: true,
+        yahoo: true, cdjapan: true, tower: true
+      }
+    }
+  }))
+  await window.reload()
+  await window.waitForSelector('.left-panel .catalog-input', { timeout: 15000 })
+  // App reads getSettings() once on mount; let that IPC resolve before searching.
+  await window.waitForTimeout(500)
+  await window.locator('.left-panel .catalog-input').fill(SEEDED_CATALOG)
+  await window.locator('.search-button').click()
+  await window.waitForSelector('.flow-modal', { timeout: 15000 })
+  check('智能生成弹窗由真实搜索链路触发',
+    (await window.locator('.flow-modal').count()) === 1)
+  await checkOverlayClickKeepsDialog(window, '智能生成', '.flow-modal-overlay', '.flow-modal')
+  await window.keyboard.press('Escape')
+  check('Esc 可关闭智能生成弹窗', (await window.locator('.flow-modal').count()) === 0)
+
+  // 11. No renderer-side errors across every step above.
   check('渲染进程无 console.error', consoleErrors.length === 0, consoleErrors.join(' | '))
   check('渲染进程无未捕获异常', pageErrors.length === 0, pageErrors.join(' | '))
 } catch (error) {

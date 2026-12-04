@@ -93,6 +93,17 @@ export function LanPanel({ isOpen, onClose }: LanPanelProps) {
     }
   }, [isOpen, loadLanSettings])
 
+  // Escape closes the panel even during the brief pre-`ready` first paint;
+  // overlay clicks are intentionally ignored.
+  useEffect(() => {
+    if (!isOpen) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isOpen, onClose])
+
   const lanStatusText = () => {
     switch (lanStatus.state) {
       case 'running':
