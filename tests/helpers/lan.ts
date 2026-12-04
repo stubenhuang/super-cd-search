@@ -2,6 +2,7 @@ import { createServer } from 'net'
 import type { AddressInfo } from 'net'
 import { vi } from 'vitest'
 import type { LanSearchState } from '../../src/shared/types'
+import { MAX_SEARCH_INPUT_CATALOGS } from '../../src/shared/search'
 import { closeLanServer, setLanSearchAvailability, setLanSearchCatalogCount } from '../../src/main/lan'
 import { deleteSetting, setLanToken, setSetting } from '../../src/main/settings'
 
@@ -44,6 +45,14 @@ export function mockSearchState(overrides: Partial<LanSearchState> = {}): LanSea
     error: null,
     ...overrides
   }
+}
+
+/** 50 newline-separated catalog numbers, sized to fit both LAN input caps. */
+export function maxCatalogInput(): string {
+  return Array.from(
+    { length: MAX_SEARCH_INPUT_CATALOGS },
+    (_, i) => `CATALOG-${String(i).padStart(12, '0')}`
+  ).join('\n')
 }
 
 /** Reset the settings and the search-availability flags every LAN test needs. */

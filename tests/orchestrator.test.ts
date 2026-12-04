@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { BrowserWindow } from 'electron'
 import type { Platform } from '../src/shared/types'
+import { MAX_SEARCH_INPUT_CATALOGS } from '../src/shared/search'
 
 /** Explicit platform list so these tests don't depend on the default picker selection. */
 const ALL_TEXT_PLATFORMS: Platform[] = [
@@ -150,9 +151,30 @@ describe('executeBatchQuery', () => {
     await expect(executeBatchQuery([])).rejects.toThrow('No catalog numbers provided')
   })
 
-  it('throws when more than 10 catalog numbers are provided', async () => {
-    const tooMany = Array.from({ length: 11 }, (_, i) => `X-${i}`)
-    await expect(executeBatchQuery(tooMany)).rejects.toThrow('Maximum 10 catalog numbers allowed')
+  it(`accepts up to ${MAX_SEARCH_INPUT_CATALOGS} catalog numbers`, async () => {
+    const atLimit = Array.from({ length: MAX_SEARCH_INPUT_CATALOGS }, (_, i) => `X-${i}`)
+
+    const results = await executeBatchQuery(atLimit, ['discogs'])
+
+    expect(results).toHaveLength(MAX_SEARCH_INPUT_CATALOGS)
+    expect(mockQueryDiscogs).toHaveBeenCalledTimes(MAX_SEARCH_INPUT_CATALOGS)
+  })
+
+  it(`throws when more than ${MAX_SEARCH_INPUT_CATALOGS} catalog numbers are provided`, async () => {
+    const tooMany = Array.from({ length: MAX_SEARCH_INPUT_CATALOGS + 1 }, (_, i) => `X-${i}`)
+
+    await expect(executeBatchQuery(tooMany)).rejects.toThrow(
+      `Maximum ${MAX_SEARCH_INPUT_CATALOGS} catalog numbers allowed`
+    )
+    expect(mockQueryDiscogs).not.toHaveBeenCalled()
+  })
+
+  it('counts deduplicated catalog numbers, not raw input lines', async () => {
+    const atLimit = Array.from({ length: MAX_SEARCH_INPUT_CATALOGS }, (_, i) => `X-${i}`)
+
+    const results = await executeBatchQuery([...atLimit, atLimit[0]!], ['discogs'])
+
+    expect(results).toHaveLength(MAX_SEARCH_INPUT_CATALOGS)
   })
 
   it('deduplicates catalog numbers after normalization', async () => {

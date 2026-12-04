@@ -19,6 +19,7 @@ import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
 import { platformLabel, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
 import { makeProgressKey, buildProgressByCatalog } from '../../shared/progress'
 import { QueryEvents } from '../../shared/events'
+import { MAX_SEARCH_INPUT_CATALOGS } from '../../shared/search'
 import {
   FEISHU_SYNC_PROGRESS_CHANNEL,
   type FeishuSyncAck,
@@ -28,9 +29,6 @@ import { useUpdateState } from './hooks/useUpdateState'
 import { UpdateBanner } from './UpdateBanner'
 import { useI18n } from './i18n'
 import './App.css'
-
-/** Renderer-side cap on how many catalog numbers one search accepts. */
-const MAX_SEARCH_INPUT_CATALOGS = 10
 
 function mergePlatformResults(existing: QueryResult[], incoming: QueryResult[]): QueryResult[] {
   const merged = [...existing]
@@ -422,7 +420,7 @@ function App() {
   }, [parseCatalogNumbers, t])
 
   // Phone edits to the search box replace the desktop input. The desktop keeps
-  // owning validation (10-catalog limit, error text); the outcome is reflected
+  // owning validation (shared catalog limit, error text); the outcome is reflected
   // back to the phone through the search state snapshot.
   useEffect(() => {
     return window.electronAPI.receive('lan:input-changed', (...args: unknown[]) => {
@@ -488,7 +486,7 @@ function App() {
   const catalogNumbers = useMemo(() => parseCatalogNumbers(input), [input, parseCatalogNumbers])
 
   // Keep the LAN barcode service aware of how many numbers are already in the
-  // input so phone scans are rejected when the 10-number limit is reached.
+  // input so phone scans are rejected when the shared catalog limit is reached.
   useEffect(() => {
     void window.electronAPI.setLanSearchCatalogCount(catalogNumbers.length).catch(() => {})
   }, [catalogNumbers.length])

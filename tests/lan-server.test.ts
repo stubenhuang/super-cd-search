@@ -11,6 +11,8 @@ import {
   type LanSearchHandlers
 } from '../src/main/lan/server'
 import type { LanSearchState } from '../src/shared/types'
+import { MAX_LAN_JSON_BODY_BYTES, MAX_SEARCH_INPUT_CATALOGS } from '../src/shared/search'
+import { maxCatalogInput } from './helpers/lan'
 
 class MockResponse {
   statusCode = 200
@@ -172,6 +174,8 @@ describe('createLanRequestHandler', () => {
     expect(app.body).not.toContain('/api/search/mode')
     expect(app.body).toContain('/api/search/flow/')
     expect(app.body).not.toContain('barcode-input')
+    expect(page.body).toContain(`最多 ${MAX_SEARCH_INPUT_CATALOGS} 个`)
+    expect(page.body).not.toContain('最多 10 个')
   })
 
   it('serves health checks and 404s unknown paths', () => {
@@ -368,6 +372,45 @@ describe('createLanRequestHandler search routes', () => {
     expect((await callPostHandler(handler, 'not-json', undefined, undefined, '/api/search/input')).statusCode).toBe(400)
     expect((await callPostHandler(handler, JSON.stringify({}), undefined, undefined, '/api/search/input')).statusCode).toBe(400)
     expect((await callPostHandler(handler, JSON.stringify({ text: 42 }), undefined, undefined, '/api/search/input')).statusCode).toBe(400)
+  })
+
+  it('accepts a full 50-catalog JSON body from the phone', async () => {
+    const calls: string[] = []
+    const handler = createLanRequestHandler(
+      '192.168.1.5',
+      'token',
+      undefined,
+      undefined,
+      mockSearchHandlers({
+        setInput: async (text: string) => {
+          calls.push(text)
+          return { status: 'ok' }
+        }
+      })
+    )
+
+    const text = maxCatalogInput()
+    const body = JSON.stringify({ text })
+    expect(Buffer.byteLength(body, 'utf8')).toBeLessThan(MAX_LAN_JSON_BODY_BYTES)
+
+    const ok = await callPostHandler(handler, body, undefined, undefined, '/api/search/input')
+    expect(ok.statusCode).toBe(200)
+    expect(JSON.parse(ok.body).status).toBe('ok')
+    expect(calls).toEqual([text])
+  })
+
+  it('rejects a JSON body beyond the byte cap', async () => {
+    const handler = createLanRequestHandler(
+      '192.168.1.5',
+      'token',
+      undefined,
+      undefined,
+      mockSearchHandlers()
+    )
+
+    const body = JSON.stringify({ text: 'x'.repeat(MAX_LAN_JSON_BODY_BYTES) })
+    const res = await callPostHandler(handler, body, undefined, undefined, '/api/search/input')
+    expect(res.statusCode).toBe(400)
   })
 
   it('maps search-control rejections to the right status codes', async () => {

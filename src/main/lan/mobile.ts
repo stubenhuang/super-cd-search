@@ -1,4 +1,5 @@
 import zxingWasmBundle from './zxing-wasm.browser.js?raw'
+import { MAX_SEARCH_INPUT_CATALOGS } from '../../shared/search'
 
 export const MOBILE_ZXING_JS = zxingWasmBundle
 
@@ -187,7 +188,7 @@ export const MOBILE_PAGE_HTML = `<!doctype html>
     <div class="card search-card">
       <h1>远程搜索</h1>
       <p class="intro">与电脑端搜索框同步，由电脑端执行搜索</p>
-      <textarea id="search-input" rows="10" placeholder="输入目录号，多个用逗号或换行分隔（最多 10 个）" autocomplete="off" enterkeyhint="done"></textarea>
+      <textarea id="search-input" rows="10" placeholder="输入目录号，多个用逗号或换行分隔（最多 ${MAX_SEARCH_INPUT_CATALOGS} 个）" autocomplete="off" enterkeyhint="done"></textarea>
       <div class="search-controls">
         <button id="search-run" class="primary search-run" type="button">🔍 搜索</button>
       </div>

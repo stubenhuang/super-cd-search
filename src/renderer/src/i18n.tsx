@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo } from 'react'
 import type { ReactNode } from 'react'
+import { MAX_SEARCH_INPUT_CATALOGS } from '../../shared/search'
 
 type Params = Record<string, string | number>
 
@@ -43,7 +44,7 @@ const zh = {
 
   // Errors
   'error.noCatalog': '请至少输入一个目录号',
-  'error.maxCatalog': '最多允许 10 个目录号',
+  'error.maxCatalog': `最多允许 ${MAX_SEARCH_INPUT_CATALOGS} 个目录号`,
   'mobile.addedToast': '已从手机添加编号：{catalogNumber}',
   'error.noPlatforms': '请先在搜索页至少勾选一个搜索源',
   'error.queryFailed': '查询失败',

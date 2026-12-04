@@ -11,6 +11,7 @@ import { notFound } from '../queries/types'
 import { normalizeCatalogNumber } from '../../shared/utils'
 import { PLATFORMS, IMAGE_PLATFORMS, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
 import { QueryEvents } from '../../shared/events'
+import { MAX_SEARCH_INPUT_CATALOGS } from '../../shared/search'
 import { logger } from '../logger'
 import { downloadImage } from '../image'
 import { broadcastToWindows } from '../window-broadcast'
@@ -18,7 +19,6 @@ import { loadArchivedFoundResults } from '../feishu/archived'
 import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
 
 const MAX_CONCURRENT_CATALOGS = 3
-const MAX_CATALOG_NUMBERS = 10
 
 export type { BatchQueryProgress, BatchQueryResult }
 
@@ -295,6 +295,8 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
 
   batchQueryRunning = true
   try {
+    // The main process counts normalized, deduplicated numbers while the
+    // renderer counts raw input lines; this difference is intentional.
     const trimmed = [...new Set(
       catalogNumbers.map(c => normalizeCatalogNumber(c)).filter(c => c.length > 0)
     )]
@@ -303,8 +305,8 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
       throw new Error('No catalog numbers provided')
     }
 
-    if (trimmed.length > MAX_CATALOG_NUMBERS) {
-      throw new Error(`Maximum ${MAX_CATALOG_NUMBERS} catalog numbers allowed`)
+    if (trimmed.length > MAX_SEARCH_INPUT_CATALOGS) {
+      throw new Error(`Maximum ${MAX_SEARCH_INPUT_CATALOGS} catalog numbers allowed`)
     }
 
     if (platforms.length === 0) {

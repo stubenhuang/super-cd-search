@@ -9,6 +9,7 @@ import { isBatchQueryRunning } from '../orchestrator'
 import { resolveBarcodeCatalogCached } from '../barcode/resolver'
 import { normalizeDiscogsBarcode } from '../queries/discogs'
 import { BARCODE_PROVIDER_LABELS } from '../../shared/platforms'
+import { MAX_SEARCH_INPUT_CATALOGS, MAX_LAN_SEARCH_INPUT_CHARS } from '../../shared/search'
 import { logger } from '../logger'
 import type {
   BarcodeCatalogCandidate,
@@ -44,8 +45,6 @@ export function setLanSearchAvailability(available: boolean): void {
 export function setLanSearchCatalogCount(count: number): void {
   rendererCatalogCount = count
 }
-
-const MAX_SEARCH_INPUT_CATALOGS = 10
 
 function defaultLanSearchState(): LanSearchState {
   return {
@@ -85,7 +84,7 @@ function canAcceptLanBarcodeLookup(): boolean {
 
 function barcodeUnavailableMessage(): string {
   if (rendererCatalogCount >= MAX_SEARCH_INPUT_CATALOGS) {
-    return '桌面搜索框已达到 10 个编号上限，请先移除一些编号'
+    return `桌面搜索框已达到 ${MAX_SEARCH_INPUT_CATALOGS} 个编号上限，请先移除一些编号`
   }
   return '桌面端正在搜索，请稍后再试'
 }
@@ -227,8 +226,6 @@ export async function handleLanBarcodeSelection(
   }
 }
 
-const MAX_REMOTE_INPUT_LENGTH = 500
-
 /** Phone edits are accepted while the desktop search controls are idle. */
 function canAcceptLanSearchControl(): boolean {
   return (
@@ -241,12 +238,12 @@ function canAcceptLanSearchControl(): boolean {
 
 /**
  * Replace the desktop search box text from the phone. The renderer owns the
- * input state (including the 10-catalog limit and error text), so the text is
+ * input state (including the shared catalog limit and error text), so the text is
  * forwarded as-is; any validation result comes back through the search state
  * snapshot the renderer pushes.
  */
 export function handleLanSearchInput(text: string): LanSearchStatusResponse {
-  if (text.length > MAX_REMOTE_INPUT_LENGTH) {
+  if (text.length > MAX_LAN_SEARCH_INPUT_CHARS) {
     return { status: 'error', message: '输入内容过长' }
   }
   if (!canAcceptLanSearchControl()) {

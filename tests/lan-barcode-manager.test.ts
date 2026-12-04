@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { BrowserWindow } from 'electron'
+import { MAX_SEARCH_INPUT_CATALOGS } from '../src/shared/search'
 
 const { mockResolveBarcodeCatalogCached, mockNormalizeBarcode, mockIsBatchQueryRunning } = vi.hoisted(() => ({
   mockResolveBarcodeCatalogCached: vi.fn(),
@@ -55,17 +56,41 @@ describe('handleLanBarcodeLookup', () => {
     expect(mockResolveBarcodeCatalogCached).not.toHaveBeenCalled()
   })
 
-  it('rejects phone scans when the desktop input already has 10 numbers', async () => {
+  it(`rejects phone scans when the desktop input already has ${MAX_SEARCH_INPUT_CATALOGS} numbers`, async () => {
     await applyLanServer()
     vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow() as never])
     setLanSearchAvailability(true)
-    setLanSearchCatalogCount(10)
+    setLanSearchCatalogCount(MAX_SEARCH_INPUT_CATALOGS)
 
     expect(await handleLanBarcodeLookup('4988006812345')).toMatchObject({
       status: 'unavailable',
-      message: expect.stringContaining('10')
+      message: expect.stringContaining(String(MAX_SEARCH_INPUT_CATALOGS))
     })
     expect(mockResolveBarcodeCatalogCached).not.toHaveBeenCalled()
+  })
+
+  it('still accepts phone scans just below the catalog limit', async () => {
+    await applyLanServer()
+    const send = vi.fn()
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow(send) as never])
+    setLanSearchAvailability(true)
+    setLanSearchCatalogCount(MAX_SEARCH_INPUT_CATALOGS - 1)
+    mockResolveBarcodeCatalogCached.mockResolvedValue({
+      status: 'found',
+      candidate: {
+        catalogNumber: 'TOCP-53001',
+        title: 'Artist - Album',
+        source: 'tower',
+        confidence: 'high'
+      },
+      attemptedSources: ['discogs', 'tower']
+    })
+
+    expect(await handleLanBarcodeLookup('4988006812345')).toMatchObject({ status: 'added' })
+    expect(send).toHaveBeenCalledWith('lan:catalog-added', {
+      catalogNumber: 'TOCP-53001',
+      title: 'Artist - Album'
+    })
   })
 
   it('adds a high-confidence resolved catalog number and stops the chain', async () => {

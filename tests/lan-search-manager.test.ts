@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { BrowserWindow } from 'electron'
+import { MAX_LAN_SEARCH_INPUT_CHARS } from '../src/shared/search'
 
 const { mockIsBatchQueryRunning } = vi.hoisted(() => ({
   mockIsBatchQueryRunning: vi.fn(() => false)
@@ -20,7 +21,7 @@ import {
   setLanSearchCatalogCount,
   setLanSearchState
 } from '../src/main/lan'
-import { closeLanAfterTest, getFreePort, mockDesktopWindow, mockSearchState, resetLanSettings } from './helpers/lan'
+import { closeLanAfterTest, getFreePort, maxCatalogInput, mockDesktopWindow, mockSearchState, resetLanSettings } from './helpers/lan'
 import { setSetting } from '../src/main/settings'
 
 beforeEach(async () => {
@@ -66,7 +67,26 @@ describe('handleLanSearchInput', () => {
     vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow() as never])
     setLanSearchAvailability(true)
 
-    expect(handleLanSearchInput('x'.repeat(501))).toMatchObject({ status: 'error' })
+    expect(handleLanSearchInput('x'.repeat(MAX_LAN_SEARCH_INPUT_CHARS + 1))).toMatchObject({ status: 'error' })
+  })
+
+  it('accepts text exactly at the character cap', async () => {
+    await applyLanServer()
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow() as never])
+    setLanSearchAvailability(true)
+
+    expect(handleLanSearchInput('x'.repeat(MAX_LAN_SEARCH_INPUT_CHARS))).toEqual({ status: 'ok' })
+  })
+
+  it('accepts a full 50-catalog input from the phone', async () => {
+    await applyLanServer()
+    const send = vi.fn()
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow(send) as never])
+    setLanSearchAvailability(true)
+
+    const text = maxCatalogInput()
+    expect(handleLanSearchInput(text)).toEqual({ status: 'ok' })
+    expect(send).toHaveBeenCalledWith('lan:input-changed', text)
   })
 
   it('forwards the phone text to every desktop window', async () => {

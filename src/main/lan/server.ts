@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'crypto'
 import type { AddressInfo } from 'net'
 import type { LanBarcodeLookupResponse, LanSearchState, LanSearchStatusResponse } from '../../shared/types'
 import { MOBILE_APP_JS, MOBILE_PAGE_HTML, MOBILE_ZXING_JS } from './mobile'
+import { MAX_LAN_JSON_BODY_BYTES } from '../../shared/search'
 
 export type LanBarcodeLookupHandler = (barcode: string) => Promise<LanBarcodeLookupResponse>
 
@@ -60,15 +61,13 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body))
 }
 
-const MAX_JSON_BODY_BYTES = 1024
-
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
     req.on('data', (chunk: Buffer) => {
       size += chunk.length
-      if (size > MAX_JSON_BODY_BYTES) {
+      if (size > MAX_LAN_JSON_BODY_BYTES) {
         reject(new Error('Request body too large'))
         req.destroy()
         return

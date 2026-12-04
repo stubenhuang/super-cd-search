@@ -351,6 +351,33 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-1-search.png') })
   checkScreenshot('搜索页', join(ARTIFACTS, 'shot-1-search.png'))
 
+  // 3b. 搜索框上限：50 个目录号可输入；第 51 个整次拒绝并提示上限。
+  //     只做 fill / 断言，不点搜索按钮，因此不会发起任何真实查询。
+  const catalogInput = window.locator('.left-panel .catalog-input')
+  const fiftyCatalogs = Array.from({ length: 50 }, (_, i) => `SMOKE-${String(i).padStart(4, '0')}`).join('\n')
+  await catalogInput.fill(fiftyCatalogs)
+  const fiftyValue = await catalogInput.inputValue()
+  const fiftyLines = fiftyValue.split('\n').length
+  check(
+    '搜索框允许 50 个目录号',
+    fiftyLines === 50 && (await window.locator('.error-message').count()) === 0,
+    `lines=${fiftyLines}`
+  )
+
+  await catalogInput.fill(`${fiftyCatalogs}\nSMOKE-EXTRA`)
+  const errorCount = await window.locator('.error-message').count()
+  const limitErrorText = errorCount ? await window.locator('.error-message').innerText() : ''
+  const keptLines = (await catalogInput.inputValue()).split('\n').length
+  check(
+    '第 51 个目录号被拒绝并提示 50 个上限',
+    limitErrorText.includes('最多允许 50 个目录号') && keptLines === 50,
+    `error=${limitErrorText} lines=${keptLines}`
+  )
+
+  await catalogInput.fill('')
+  await window.waitForFunction(() => !document.querySelector('.error-message'))
+  check('清空搜索框后上限提示消失', (await window.locator('.error-message').count()) === 0)
+
   // 3a. 飞书同步进度：常驻结果页 header，位于币种切换之前；hover 展开
   //     「最近 10 条」浮层（无任务时为空态）。左栏不再重复展示同步进度。
   const syncTrigger = window.locator('.right-panel .panel-header .fsi-trigger')
