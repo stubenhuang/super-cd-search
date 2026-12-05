@@ -34,6 +34,18 @@ const only = arg('only', '')
 const asJson = args.includes('--json')
 const withReader = args.includes('--reader')
 
+/** Region of this machine's egress IP: Japanese retailers block some regions. */
+async function egressRegion() {
+  try {
+    const text = await (await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
+      signal: AbortSignal.timeout(10000)
+    })).text()
+    return (text.match(/^loc=(.+)$/m) ?? [])[1] ?? 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
 // Mirror of BLOCKED_PAGE_PATTERNS in src/main/parser/search-html.ts.
 const BLOCKED_PATTERNS = [
   'local_rate_limited', '<title>403 Forbidden', '<title>429 Too Many Requests',
@@ -149,8 +161,9 @@ if (withReader) {
   }
 }
 
+const egress = await egressRegion()
 if (asJson) {
-  console.log(JSON.stringify({ proxy: proxy || null, rows }, null, 2))
+  console.log(JSON.stringify({ proxy: proxy || null, egress, rows }, null, 2))
 } else {
   for (const row of rows) {
     const mark = row.pass ? 'PASS' : 'FAIL'
@@ -159,6 +172,9 @@ if (asJson) {
     if (row.reader) console.log(`     reader: ${JSON.stringify(row.reader)}`)
   }
   const passed = rows.filter(r => r.pass).length
-  console.log(`\n[verify-search-urls] ${passed}/${rows.length} usable pages${proxy ? ` (proxy ${proxy})` : ''}`)
+  console.log(`\n[verify-search-urls] ${passed}/${rows.length} usable pages | egress region: ${egress}${proxy ? ` | proxy ${proxy}` : ''}`)
+  if (passed < rows.length && egress !== 'JP') {
+    console.log('Some Japanese retailers block non-JP egress. Configure a JP proxy in the app (or pass --proxy) and rerun.')
+  }
 }
 process.exitCode = rows.every(r => r.pass) ? 0 : 1
