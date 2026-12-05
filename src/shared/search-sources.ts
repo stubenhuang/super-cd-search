@@ -7,7 +7,7 @@ import type { Platform, Settings } from './types'
  * search-page HTML. They need both a configured LLM and a working proxy, so
  * the picker and the orchestrator gate them with the same helpers below.
  */
-export const LLM_SEARCH_PLATFORMS = ['kojima', 'hmv', 'yahoo', 'cdjapan', 'tower'] as const
+export const LLM_SEARCH_PLATFORMS = ['kojima', 'cdjapan'] as const
 export type LlmSearchPlatform = typeof LLM_SEARCH_PLATFORMS[number]
 
 /** The settings needed to decide whether one search source may run. */

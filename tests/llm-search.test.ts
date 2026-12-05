@@ -9,7 +9,7 @@ vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mocks.mockCon
 import { runLlmSearchQuery } from '../src/main/queries/llm-search'
 import { LLM_SEARCH_SOURCE_CONFIGS } from '../src/main/queries/llm-search-sources'
 
-beforeEach(() => { applyQueryDefaults('tower') })
+beforeEach(() => { applyQueryDefaults('cdjapan') })
 afterEach(() => { vi.useRealTimers() })
 
 describe('runLlmSearchQuery', () => {
@@ -17,7 +17,7 @@ describe('runLlmSearchQuery', () => {
     const controller = new AbortController()
     controller.abort()
 
-    await expect(runLlmSearchQuery('X-1', controller.signal, LLM_SEARCH_SOURCE_CONFIGS.tower))
+    await expect(runLlmSearchQuery('X-1', controller.signal, LLM_SEARCH_SOURCE_CONFIGS.cdjapan))
       .rejects.toMatchObject({ name: 'AbortError' })
     expect(mocks.mockAcquire).not.toHaveBeenCalled()
   })
@@ -26,7 +26,7 @@ describe('runLlmSearchQuery', () => {
     vi.useFakeTimers()
     mocks.mockChat.mockReturnValue(new Promise(() => {}))
 
-    const promise = runLlmSearchQuery('X-1', undefined, LLM_SEARCH_SOURCE_CONFIGS.tower)
+    const promise = runLlmSearchQuery('X-1', undefined, LLM_SEARCH_SOURCE_CONFIGS.cdjapan)
     promise.catch(() => {})
     await vi.advanceTimersByTimeAsync(95000)
     await expect(promise).rejects.toThrow('LLM search timed out')
@@ -49,9 +49,9 @@ describe('runLlmSearchQuery blocked pages', () => {
   it('retries once when the first fetch is a WAF page', async () => {
     mocks.mockContent
       .mockReturnValueOnce(blocked('403 Forbidden'))
-      .mockReturnValue(cannedHtml('tower'))
+      .mockReturnValue(cannedHtml('cdjapan'))
 
-    const result = await runLlmSearchQuery('X-1', undefined, LLM_SEARCH_SOURCE_CONFIGS.tower)
+    const result = await runLlmSearchQuery('X-1', undefined, LLM_SEARCH_SOURCE_CONFIGS.cdjapan)
 
     expect(result.status).toBe('found')
     expect(mocks.mockAcquire).toHaveBeenCalledTimes(2)
@@ -61,7 +61,7 @@ describe('runLlmSearchQuery blocked pages', () => {
   it('fails without asking the LLM when both fetches are blocked', async () => {
     mocks.mockContent.mockReturnValue(blocked('429 Too Many Requests'))
 
-    await expect(runLlmSearchQuery('X-1', undefined, LLM_SEARCH_SOURCE_CONFIGS.tower))
+    await expect(runLlmSearchQuery('X-1', undefined, LLM_SEARCH_SOURCE_CONFIGS.cdjapan))
       .rejects.toThrow('blocked by the retailer')
     expect(mocks.mockChat).not.toHaveBeenCalled()
     expect(mocks.mockRelease).toHaveBeenCalledTimes(2)

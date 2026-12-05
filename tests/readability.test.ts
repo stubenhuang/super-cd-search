@@ -101,7 +101,7 @@ describe('compressHtml', () => {
         </body>
       </html>`
 
-    const result = compressHtml(html, 'https://tower.jp/item/3895788')
+    const result = compressHtml(html, 'https://www.cdjapan.co.jp/product/X-1')
     expect(result.text).toContain('[STRUCTURED DATA]')
     expect(result.text).toContain('genre: クラシック')
     expect(result.text).toContain('label: TOWER RECORDS UNIVERSAL VINTAGE COLLECTION +plus')

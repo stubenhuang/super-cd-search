@@ -41,10 +41,10 @@ describe('aggregateDetails', () => {
 
     const { details, best } = aggregateDetails([
       { platform: 'discogs', details: poor },
-      { platform: 'tower', details: rich }
+      { platform: 'kojima', details: rich }
     ])
 
-    expect(best?.platform).toBe('tower')
+    expect(best?.platform).toBe('kojima')
     expect(details).toEqual({
       label: 'Rich Label', // poor source's label must NOT override the richer source
       format: 'CD',
@@ -59,11 +59,11 @@ describe('aggregateDetails', () => {
     const second = all({ country: 'Japan', genre: 'Jazz' })
 
     const aggregation = aggregateDetails([
-      { platform: 'hmv', details: first },
-      { platform: 'yahoo', details: second }
+      { platform: 'cdjapan', details: first },
+      { platform: 'kojima', details: second }
     ])
 
-    expect(aggregation.best?.platform).toBe('hmv')
+    expect(aggregation.best?.platform).toBe('cdjapan')
     expect(aggregation.details.label).toBe('First')
   })
 

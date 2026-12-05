@@ -244,9 +244,8 @@ export const MOBILE_APP_JS = `(function () {
   var flowBusy = false;
 
   var QUERY_PLATFORM_LABELS = {
-    discogs: 'Discogs', ebay: 'eBay', kojima: 'Kojima', hmv: 'HMV',
-    yahoo: 'Yahoo', cdjapan: 'CDJapan', tower: 'Tower',
-    xianyu: 'Xianyu', taobao: 'Taobao'
+    discogs: 'Discogs', ebay: 'eBay', kojima: 'Kojima',
+    cdjapan: 'CDJapan', xianyu: 'Xianyu', taobao: 'Taobao'
   };
   var STATUS_ICONS = { loading: '⏳', complete: '✓', not_found: '−', challenge: '⚠', error: '✗', pending: '○' };
 
@@ -548,10 +547,7 @@ export const MOBILE_APP_JS = `(function () {
   }
 
   var SOURCE_LABELS = {
-    discogs: 'Discogs',
-    tower: 'Tower Records Japan',
-    hmv: 'HMV Japan',
-    yahoo: 'Yahoo Shopping'
+    discogs: 'Discogs'
   };
 
   function setBusy(next) {

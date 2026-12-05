@@ -15,11 +15,8 @@ vi.mock('../src/main/llm/client', () => ({
     }
   }
 }))
-vi.mock('../src/main/queries/tower', () => ({ queryTower: mocks.mockQueryTower }))
-vi.mock('../src/main/queries/hmv', () => ({ queryHmv: mocks.mockQueryHmv }))
 vi.mock('../src/main/queries/cdjapan', () => ({ queryCdjapan: mocks.mockQueryCdjapan }))
 vi.mock('../src/main/queries/kojima', () => ({ queryKojima: mocks.mockQueryKojima }))
-vi.mock('../src/main/queries/yahoo', () => ({ queryYahoo: mocks.mockQueryYahoo }))
 vi.mock('../src/main/queries/cache', () => ({
   getCachedEnrichment: mocks.mockGetCachedEnrichment,
   cacheEnrichment: mocks.mockCacheEnrichment
@@ -38,7 +35,7 @@ describe('enrichDetails cancellation', () => {
 
     expect(result.status).toBe('cancelled')
     expect(result.analyzedPlatforms).toEqual([])
-    expect(mocks.mockQueryTower).not.toHaveBeenCalled()
+    expect(mocks.mockQueryCdjapan).not.toHaveBeenCalled()
     expect(mocks.mockCacheEnrichment).not.toHaveBeenCalled()
   })
 

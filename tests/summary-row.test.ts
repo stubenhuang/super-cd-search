@@ -69,14 +69,14 @@ describe('summary row core columns', () => {
 
 describe('pickPrimaryResult', () => {
   it('prefers a found result carrying an album name', () => {
-    const foundNoName = result({ platform: 'hmv', status: 'found' })
+    const foundNoName = result({ platform: 'cdjapan', status: 'found' })
     const named = result({ platform: 'ebay', status: 'found', name: 'Animals' })
     expect(pickPrimaryResult([foundNoName, named])).toBe(named)
   })
 
   it('falls back to the first found result, then to results[0]', () => {
-    const err = result({ platform: 'tower', status: 'error' })
-    const foundNoName = result({ platform: 'hmv', status: 'found' })
+    const err = result({ platform: 'kojima', status: 'error' })
+    const foundNoName = result({ platform: 'cdjapan', status: 'found' })
     const notFound = result({ platform: 'kojima' })
     expect(pickPrimaryResult([err, foundNoName])).toBe(foundNoName)
     expect(pickPrimaryResult([err, notFound])).toBe(err)
@@ -97,7 +97,7 @@ describe('buildSummaryCells', () => {
       coverUrl: 'https://example.com/cover.jpg',
       error: 'bad gateway'
     })
-    const cells = buildSummaryCells([result({ platform: 'hmv' }), primary])
+    const cells = buildSummaryCells([result({ platform: 'cdjapan' }), primary])
     expect(cells.name).toBe('Animals')
     expect(cells.artist).toBe('Pink Floyd')
     expect(cells.coverUrl).toBe('https://example.com/cover.jpg')
@@ -195,7 +195,7 @@ describe('computePriceBounds', () => {
   })
 
   it('returns nulls when no found result has a price', () => {
-    expect(computePriceBounds([result({ platform: 'hmv' })])).toEqual({ lowestPrice: null, highestPrice: null })
+    expect(computePriceBounds([result({ platform: 'cdjapan' })])).toEqual({ lowestPrice: null, highestPrice: null })
   })
 })
 
@@ -229,7 +229,7 @@ describe('buildResultsSummary', () => {
     expect(buildResultsSummary([
       result({ platform: 'discogs', status: 'found' }),
       result({ platform: 'ebay' }),
-      result({ platform: 'hmv', status: 'error' })
+      result({ platform: 'cdjapan', status: 'error' })
     ])).toEqual({ total: 3, found: 1 })
   })
 })

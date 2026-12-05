@@ -1,10 +1,7 @@
 import { queryDiscogs } from '../queries/discogs'
 import { queryEbay } from '../queries/ebay'
 import { queryKojima } from '../queries/kojima'
-import { queryHmv } from '../queries/hmv'
-import { queryYahoo } from '../queries/yahoo'
 import { queryCdjapan } from '../queries/cdjapan'
-import { queryTower } from '../queries/tower'
 import { queryXianyu } from '../queries/xianyu'
 import { queryTaobao } from '../queries/taobao'
 import { notFound } from '../queries/types'
@@ -167,10 +164,7 @@ async function queryAllPlatforms(
     { name: 'discogs', query: () => queryDiscogs(catalogNumber, signal) },
     { name: 'ebay', query: () => queryEbay(catalogNumber, signal) },
     { name: 'kojima', query: () => queryKojima(catalogNumber, signal) },
-    { name: 'hmv', query: () => queryHmv(catalogNumber, signal) },
-    { name: 'yahoo', query: () => queryYahoo(catalogNumber, signal) },
-    { name: 'cdjapan', query: () => queryCdjapan(catalogNumber, signal) },
-    { name: 'tower', query: () => queryTower(catalogNumber, signal) }
+    { name: 'cdjapan', query: () => queryCdjapan(catalogNumber, signal) }
   ]
 
   const enabledText = registry.filter(p => enabledPlatforms.includes(p.name))

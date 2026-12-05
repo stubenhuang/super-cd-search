@@ -66,11 +66,11 @@ describe('buildProgressByCatalog', () => {
   it('filters out platforms outside the allowlist', () => {
     const statuses = new Map<string, string>([
       ['A:discogs', 'complete'],
-      ['A:hmv', 'complete']
+      ['A:cdjapan', 'complete']
     ])
     const result = buildProgressByCatalog(statuses, ['discogs'])
     expect(result.get('A')?.size).toBe(1)
-    expect(result.get('A')?.has('hmv')).toBe(false)
+    expect(result.get('A')?.has('cdjapan')).toBe(false)
   })
 
   it('ignores malformed keys', () => {

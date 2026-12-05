@@ -7,10 +7,7 @@ const PLATFORM_NAMES: Record<Platform, string> = {
   discogs: 'Discogs',
   ebay: 'eBay',
   kojima: 'Kojima Rokuon',
-  hmv: 'HMV Japan',
-  yahoo: 'Yahoo Shopping Japan',
   cdjapan: 'CDJapan',
-  tower: 'Tower Records Japan',
   xianyu: 'Xianyu',
   taobao: 'Taobao'
 }

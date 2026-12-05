@@ -3,7 +3,7 @@ import { clearAllCaches } from '../../src/main/queries/cache'
 import type { LlmSearchPlatform } from '../../src/shared/search-sources'
 
 /**
- * Shared wiring for the five LLM-backed query suites. Each test file declares
+ * Shared wiring for the two LLM-backed query suites. Each test file declares
  * its own vi.mock lines (vitest resolves those relative to the calling file),
  * pointing at the mocks exported here.
  */
@@ -28,10 +28,7 @@ export const fullLlmSettings = {
     discogs: true,
     ebay: true,
     kojima: true,
-    hmv: true,
-    yahoo: true,
-    cdjapan: true,
-    tower: true
+    cdjapan: true
   }
 }
 
@@ -39,18 +36,12 @@ export const COVER_URL = 'https://st.example.com/cover.jpg'
 
 export const PRODUCT_URLS: Record<LlmSearchPlatform, string> = {
   kojima: 'https://kojimarokuon.com/products/test-album',
-  hmv: 'https://www.hmv.co.jp/en/product/detail/123',
-  yahoo: 'https://store.shopping.yahoo.co.jp/test-shop/test-item.html',
-  cdjapan: 'https://www.cdjapan.co.jp/product/X-1',
-  tower: 'https://tower.jp/item/1234'
+  cdjapan: 'https://www.cdjapan.co.jp/product/X-1'
 }
 
 export const SEARCH_URLS: Record<LlmSearchPlatform, string> = {
   kojima: 'https://kojimarokuon.com/search/?q=X-1',
-  hmv: 'https://www.hmv.co.jp/en/search/keyword_X-1/target_ALL/type_sr/',
-  yahoo: 'https://shopping.yahoo.co.jp/search?p=X-1',
-  cdjapan: 'https://www.cdjapan.co.jp/searchuni?q=X-1',
-  tower: 'https://tower.jp/search/item/X-1'
+  cdjapan: 'https://www.cdjapan.co.jp/searchuni?q=X-1'
 }
 
 /** A realistic-sized search page: the pipeline rejects skeletons under 1200 chars. */

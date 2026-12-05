@@ -228,7 +228,7 @@ describe('listing copy helpers', () => {
     const lines = buildListingPriceLines([
       result('discogs'),
       result('ebay', { priceMin: null, priceMax: null }),
-      result('tower', { status: 'not_found' })
+      result('kojima', { status: 'not_found' })
     ], 'CNY', 7)
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatchObject({ platform: 'discogs', label: 'Discogs', text: '¥70.00 - ¥140.00' })

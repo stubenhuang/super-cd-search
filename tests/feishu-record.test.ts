@@ -55,12 +55,12 @@ describe('buildPriceAll', () => {
     const json = buildPriceAll([
       result({ platform: 'discogs', priceMin: 12.5, priceMax: 30 }),
       result({ platform: 'ebay', status: 'error', error: 'timeout' }),
-      result({ platform: 'tower', priceMin: 8, priceMax: null })
+      result({ platform: 'kojima', priceMin: 8, priceMax: null })
     ])
     expect(JSON.parse(json)).toEqual({
       discogs: { priceMin: 12.5, priceMax: 30 },
       ebay: { priceMin: null, priceMax: null },
-      tower: { priceMin: 8, priceMax: null }
+      kojima: { priceMin: 8, priceMax: null }
     })
   })
 
@@ -124,7 +124,7 @@ describe('buildFeishuFields', () => {
       catalogNumber: 'X-2',
       results: [
         result({ platform: 'ebay', status: 'error', error: 'rate limited' }),
-        result({ platform: 'hmv', status: 'error', error: 'blocked' })
+        result({ platform: 'cdjapan', status: 'error', error: 'blocked' })
       ]
     })
     expect(fields.status).toBe('error')
@@ -134,7 +134,7 @@ describe('buildFeishuFields', () => {
   it('merges scraped details with LLM details (fill missing, never overwrite)', () => {
     const results = [
       result({ platform: 'discogs', status: 'found', name: 'A', details: details({ label: 'EMI', released: '1977', genre: 'Prog' }) }),
-      result({ platform: 'hmv', details: details({ label: 'Wrong', format: 'CD' }) })
+      result({ platform: 'cdjapan', details: details({ label: 'Wrong', format: 'CD' }) })
     ]
     const fields = buildFeishuFields({
       catalogNumber: 'X-3',
@@ -207,7 +207,7 @@ describe('buildFeishuFields', () => {
 
   it('derives every column from the merged archive so the row stays self-consistent', () => {
     const archived = result({
-      platform: 'hmv', status: 'found', name: 'Archived HMV',
+      platform: 'cdjapan', status: 'found', name: 'Archived CDJapan',
       priceMin: 30, priceMax: 40, details: details({ label: 'Toshiba' })
     })
     const fields = buildFeishuFields({
@@ -219,12 +219,12 @@ describe('buildFeishuFields', () => {
     }, [archived])
 
     const parsed = JSON.parse(fields.resultsJson) as QueryResult[]
-    expect(parsed.map(r => r.platform)).toEqual(['discogs', 'hmv'])
+    expect(parsed.map(r => r.platform)).toEqual(['discogs', 'cdjapan'])
     // priceAll must cover the same channel set as resultsJson, not just the
     // latest batch — otherwise narrowing the search sources desynchronises them.
     expect(JSON.parse(fields.priceAll)).toEqual({
       discogs: { priceMin: 10, priceMax: 20 },
-      hmv: { priceMin: 30, priceMax: 40 }
+      cdjapan: { priceMin: 30, priceMax: 40 }
     })
     // Details are aggregated across every channel too, not only the fresh batch.
     expect(fields.label).toBe('Toshiba')

@@ -11,7 +11,7 @@ import { logger } from '../logger'
  * 1. Query-result cache – a finished platform lookup for a catalog number is
  *    reused for a day, so re-running the same search never hits the network
  *    (or the browser pool) again.
- * 2. Product-detail cache – detail pages (Kojima/HMV/Yahoo) are keyed by their
+ * 2. Product-detail cache – detail pages (Kojima) are keyed by their
  *    product URL so the same product referenced from different searches is
  *    scraped only once.
  * 3. LLM enrichment cache – smart-generated detail fields are keyed by catalog

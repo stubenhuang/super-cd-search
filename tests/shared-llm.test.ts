@@ -12,11 +12,8 @@ function llmSettings(overrides: Partial<LLMSettings> = {}): LLMSettings {
       discogs: true,
       ebay: true,
       kojima: true,
-      hmv: true,
-      yahoo: true,
-      cdjapan: true,
-      tower: true
-    },
+          cdjapan: true,
+      },
     ...overrides
   }
 }

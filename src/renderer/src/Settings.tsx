@@ -37,10 +37,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
   const [llmPlatformDiscogs, setLlmPlatformDiscogs] = useState(true)
   const [llmPlatformEbay, setLlmPlatformEbay] = useState(true)
   const [llmPlatformKojima, setLlmPlatformKojima] = useState(true)
-  const [llmPlatformHmv, setLlmPlatformHmv] = useState(true)
-  const [llmPlatformYahoo, setLlmPlatformYahoo] = useState(true)
   const [llmPlatformCdjapan, setLlmPlatformCdjapan] = useState(true)
-  const [llmPlatformTower, setLlmPlatformTower] = useState(true)
   const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
   const [apify, setApify] = useState<ApifySettings>(DEFAULT_APIFY_SETTINGS)
   const [feishu, setFeishu] = useState<FeishuSettings>(DEFAULT_FEISHU_SETTINGS)
@@ -103,10 +100,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     setLlmPlatformDiscogs(llm?.platformEnabled?.discogs ?? true)
     setLlmPlatformEbay(llm?.platformEnabled?.ebay ?? true)
     setLlmPlatformKojima(llm?.platformEnabled?.kojima ?? true)
-    setLlmPlatformHmv(llm?.platformEnabled?.hmv ?? true)
-    setLlmPlatformYahoo(llm?.platformEnabled?.yahoo ?? true)
     setLlmPlatformCdjapan(llm?.platformEnabled?.cdjapan ?? true)
-    setLlmPlatformTower(llm?.platformEnabled?.tower ?? true)
     setAutoSmartGenerate(settings.autoSmartGenerate ?? false)
     setApify({ ...DEFAULT_APIFY_SETTINGS, ...settings.apify })
     setFeishu({ ...DEFAULT_FEISHU_SETTINGS, ...settings.feishu })
@@ -189,10 +183,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
             discogs: llmPlatformDiscogs,
             ebay: llmPlatformEbay,
             kojima: llmPlatformKojima,
-            hmv: llmPlatformHmv,
-            yahoo: llmPlatformYahoo,
-            cdjapan: llmPlatformCdjapan,
-            tower: llmPlatformTower
+            cdjapan: llmPlatformCdjapan
           }
         }
       })
@@ -787,26 +778,6 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                   <span className="st-check-box"></span>
                   <span className="st-check-name">Kojima</span>
                 </label>
-                <label className={`st-check-item ${llmPlatformHmv ? 'checked' : ''}`}>
-                  <input
-                    type="checkbox"
-                    checked={llmPlatformHmv}
-                    onChange={e => setLlmPlatformHmv(e.target.checked)}
-                    disabled={!llmEnabled}
-                  />
-                  <span className="st-check-box"></span>
-                  <span className="st-check-name">HMV</span>
-                </label>
-                <label className={`st-check-item ${llmPlatformYahoo ? 'checked' : ''}`}>
-                  <input
-                    type="checkbox"
-                    checked={llmPlatformYahoo}
-                    onChange={e => setLlmPlatformYahoo(e.target.checked)}
-                    disabled={!llmEnabled}
-                  />
-                  <span className="st-check-box"></span>
-                  <span className="st-check-name">Yahoo</span>
-                </label>
                 <label className={`st-check-item ${llmPlatformCdjapan ? 'checked' : ''}`}>
                   <input
                     type="checkbox"
@@ -816,16 +787,6 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                   />
                   <span className="st-check-box"></span>
                   <span className="st-check-name">CDJapan</span>
-                </label>
-                <label className={`st-check-item ${llmPlatformTower ? 'checked' : ''}`}>
-                  <input
-                    type="checkbox"
-                    checked={llmPlatformTower}
-                    onChange={e => setLlmPlatformTower(e.target.checked)}
-                    disabled={!llmEnabled}
-                  />
-                  <span className="st-check-box"></span>
-                  <span className="st-check-name">Tower</span>
                 </label>
               </div>
             </div>

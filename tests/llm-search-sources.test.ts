@@ -5,14 +5,11 @@ import { LLM_SEARCH_PLATFORMS } from '../src/shared/search-sources'
 /** Real product-link shapes observed on each retailer. */
 const PRODUCT_LINKS = {
   kojima: 'https://kojimarokuon.com/products/some-album',
-  hmv: 'https://www.hmv.co.jp/product/1',
-  yahoo: 'https://store.shopping.yahoo.co.jp/y-furusato/1230066.html',
-  cdjapan: 'https://www.cdjapan.co.jp/product/UICD-6234',
-  tower: 'https://tower.jp/item/588401'
+  cdjapan: 'https://www.cdjapan.co.jp/product/UICD-6234'
 }
 
 describe('LLM search source configs', () => {
-  it('provides a complete config for all five channels', () => {
+  it('provides a complete config for both channels', () => {
     expect(Object.keys(LLM_SEARCH_SOURCE_CONFIGS).sort()).toEqual([...LLM_SEARCH_PLATFORMS].sort())
     for (const platform of LLM_SEARCH_PLATFORMS) {
       const config = LLM_SEARCH_SOURCE_CONFIGS[platform]
@@ -36,9 +33,6 @@ describe('LLM search source configs', () => {
       expect(LLM_SEARCH_SOURCE_CONFIGS.cdjapan.searchUrl(catalog, 2)).toBe(
         `https://www.cdjapan.co.jp/searchuni?q=${catalog}&page=2`
       )
-      expect(LLM_SEARCH_SOURCE_CONFIGS.yahoo.searchUrl(catalog)).toBe(
-        `https://shopping.yahoo.co.jp/search?p=${catalog}`
-      )
     }
   })
 
@@ -51,11 +45,8 @@ describe('LLM search source configs', () => {
     }
   })
 
-  it('keeps the original cache namespaces for the three full-context sources', () => {
+  it('keeps the original cache namespace for the full-context source', () => {
     expect(LLM_SEARCH_SOURCE_CONFIGS.kojima.cacheContext).toBe('full')
-    expect(LLM_SEARCH_SOURCE_CONFIGS.hmv.cacheContext).toBe('full')
-    expect(LLM_SEARCH_SOURCE_CONFIGS.yahoo.cacheContext).toBe('full')
     expect(LLM_SEARCH_SOURCE_CONFIGS.cdjapan.cacheContext).toBeUndefined()
-    expect(LLM_SEARCH_SOURCE_CONFIGS.tower.cacheContext).toBeUndefined()
   })
 })

@@ -12,9 +12,9 @@ const MAX_CONCURRENT = 3
 const BLOCKED_RESOURCE_TYPES = new Set(['image', 'media', 'font'])
 
 // A 1x1 transparent GIF served in place of real images. Aborting the request
-// instead would make <img> elements fire their `onerror` handler — Tower
-// Records uses onerror to swap the cover `src` for a placeholder, corrupting
-// the URL we later read from the DOM. Responding with a valid image keeps the
+// instead would make <img> elements fire their `onerror` handler — some
+// retailers use it to swap the cover `src` for a placeholder, corrupting the
+// URL we later read from the DOM. Responding with a valid image keeps the
 // original `src` attribute intact.
 const EMPTY_IMAGE_BODY = Buffer.from(
   'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',

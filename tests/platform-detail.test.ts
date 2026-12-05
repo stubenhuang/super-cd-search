@@ -49,8 +49,8 @@ describe('getPlatformTabs', () => {
       result('discogs', []),
       result('ebay'),
       { ...result('kojima'), status: 'error' },
-      result('hmv', [{ name: 'H' }])
-    ])).toEqual(['hmv'])
+      result('cdjapan', [{ name: 'H' }])
+    ])).toEqual(['cdjapan'])
   })
 
   it('deduplicates repeated platforms', () => {

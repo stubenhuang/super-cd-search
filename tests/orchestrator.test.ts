@@ -5,21 +5,18 @@ import { MAX_SEARCH_INPUT_CATALOGS } from '../src/shared/search'
 
 /** Explicit platform list so these tests don't depend on the default picker selection. */
 const ALL_TEXT_PLATFORMS: Platform[] = [
-  'discogs', 'ebay', 'kojima', 'hmv', 'yahoo', 'cdjapan', 'tower'
+  'discogs', 'ebay', 'kojima', 'cdjapan'
 ]
 
 const {
-  mockQueryDiscogs, mockQueryEbay, mockQueryKojima, mockQueryHmv, mockQueryYahoo,
-  mockQueryCdjapan, mockQueryTower, mockQueryXianyu, mockQueryTaobao,
+  mockQueryDiscogs, mockQueryEbay, mockQueryKojima, mockQueryCdjapan,
+  mockQueryXianyu, mockQueryTaobao,
   mockDownloadImage, mockLoadArchivedFoundResults, mockGetSetting
 } = vi.hoisted(() => ({
   mockQueryDiscogs: vi.fn(),
   mockQueryEbay: vi.fn(),
   mockQueryKojima: vi.fn(),
-  mockQueryHmv: vi.fn(),
-  mockQueryYahoo: vi.fn(),
   mockQueryCdjapan: vi.fn(),
-  mockQueryTower: vi.fn(),
   mockQueryXianyu: vi.fn(),
   mockQueryTaobao: vi.fn(),
   mockDownloadImage: vi.fn(),
@@ -30,10 +27,7 @@ const {
 vi.mock('../src/main/queries/discogs', () => ({ queryDiscogs: mockQueryDiscogs }))
 vi.mock('../src/main/queries/ebay', () => ({ queryEbay: mockQueryEbay }))
 vi.mock('../src/main/queries/kojima', () => ({ queryKojima: mockQueryKojima }))
-vi.mock('../src/main/queries/hmv', () => ({ queryHmv: mockQueryHmv }))
-vi.mock('../src/main/queries/yahoo', () => ({ queryYahoo: mockQueryYahoo }))
 vi.mock('../src/main/queries/cdjapan', () => ({ queryCdjapan: mockQueryCdjapan }))
-vi.mock('../src/main/queries/tower', () => ({ queryTower: mockQueryTower }))
 vi.mock('../src/main/queries/xianyu', () => ({ queryXianyu: mockQueryXianyu }))
 vi.mock('../src/main/queries/taobao', () => ({ queryTaobao: mockQueryTaobao }))
 vi.mock('../src/main/image', () => ({ downloadImage: mockDownloadImage }))
@@ -52,7 +46,7 @@ const openGate: Record<string, unknown> = {
     apiBaseUrl: 'https://api.example.com/v1',
     apiKey: 'key',
     model: 'model',
-    platformEnabled: { kojima: true, hmv: true, yahoo: true, cdjapan: true, tower: true }
+    platformEnabled: { kojima: true, cdjapan: true }
   },
   proxyEnabled: true,
   proxyHost: '127.0.0.1',
@@ -98,10 +92,7 @@ beforeEach(() => {
   mockQueryDiscogs.mockResolvedValue(found('discogs'))
   mockQueryEbay.mockResolvedValue(found('ebay'))
   mockQueryKojima.mockResolvedValue(found('kojima'))
-  mockQueryHmv.mockResolvedValue(found('hmv'))
-  mockQueryYahoo.mockResolvedValue(found('yahoo'))
   mockQueryCdjapan.mockResolvedValue(found('cdjapan'))
-  mockQueryTower.mockResolvedValue(found('tower'))
   mockQueryXianyu.mockResolvedValue(found('xianyu'))
   mockQueryTaobao.mockResolvedValue(found('taobao'))
   mockDownloadImage.mockResolvedValue({ base64: 'BASE64', mimeType: 'image/jpeg' })
@@ -118,14 +109,11 @@ describe('executeBatchQuery', () => {
     const results = await executeBatchQuery(['uccg90530', 'UICD-6234'], ALL_TEXT_PLATFORMS)
 
     expect(results.map(r => r.catalogNumber)).toEqual(['UCCG-90530', 'UICD-6234'])
-    expect(results[0].results).toHaveLength(7)
+    expect(results[0].results).toHaveLength(4)
     expect(mockQueryDiscogs).toHaveBeenCalledWith('UCCG-90530', expect.anything())
     expect(mockQueryEbay).toHaveBeenCalledWith('UCCG-90530', expect.anything())
     expect(mockQueryKojima).toHaveBeenCalledWith('UCCG-90530', expect.anything())
-    expect(mockQueryHmv).toHaveBeenCalledWith('UCCG-90530', expect.anything())
-    expect(mockQueryYahoo).toHaveBeenCalledWith('UCCG-90530', expect.anything())
     expect(mockQueryCdjapan).toHaveBeenCalledWith('UCCG-90530', expect.anything())
-    expect(mockQueryTower).toHaveBeenCalledWith('UCCG-90530', expect.anything())
 
     // Progress events are emitted per platform
     const events = sendMock.mock.calls.map(([channel, data]) => ({ channel, event: data.event }))
@@ -136,11 +124,10 @@ describe('executeBatchQuery', () => {
   })
 
   it('only queries the platforms passed in', async () => {
-    const results = await executeBatchQuery(['X-1'], ['discogs', 'ebay', 'hmv', 'yahoo'])
-    expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay', 'hmv', 'yahoo'])
+    const results = await executeBatchQuery(['X-1'], ['discogs', 'ebay'])
+    expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
     expect(mockQueryKojima).not.toHaveBeenCalled()
     expect(mockQueryCdjapan).not.toHaveBeenCalled()
-    expect(mockQueryTower).not.toHaveBeenCalled()
   })
 
   it('throws when no platforms are selected', async () => {
@@ -156,16 +143,13 @@ describe('executeBatchQuery', () => {
     })
     mockQueryEbay.mockImplementation(async () => { called.push('ebay'); return found('ebay') })
     mockQueryKojima.mockImplementation(async () => { called.push('kojima'); return found('kojima') })
-    mockQueryHmv.mockImplementation(async () => { called.push('hmv'); return found('hmv') })
-    mockQueryYahoo.mockImplementation(async () => { called.push('yahoo'); return found('yahoo') })
     mockQueryCdjapan.mockImplementation(async () => { called.push('cdjapan'); return found('cdjapan') })
-    mockQueryTower.mockImplementation(async () => { called.push('tower'); return found('tower') })
 
     const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
 
     // Fast platforms must not wait for the slow one.
-    expect(called).toEqual(['ebay', 'kojima', 'hmv', 'yahoo', 'cdjapan', 'tower', 'discogs'])
-    expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay', 'kojima', 'hmv', 'yahoo', 'cdjapan', 'tower'])
+    expect(called).toEqual(['ebay', 'kojima', 'cdjapan', 'discogs'])
+    expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS)
   })
 
   it('throws when no catalog numbers are provided', async () => {
@@ -211,7 +195,7 @@ describe('executeBatchQuery', () => {
     const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
     const ebayResult = results[0].results.find(r => r.platform === 'ebay')
     expect(ebayResult).toMatchObject({ status: 'error', error: 'eBay is down' })
-    expect(results[0].results).toHaveLength(7)
+    expect(results[0].results).toHaveLength(4)
   })
 
   it('aborts in-flight queries and emits a batch-cancelled event', async () => {
@@ -418,8 +402,8 @@ describe('executeBatchQuery', () => {
     })
   })
 
-  describe('LLM/proxy gate for the five Japanese sources', () => {
-    const gatedQueries = [mockQueryKojima, mockQueryHmv, mockQueryYahoo, mockQueryCdjapan, mockQueryTower]
+  describe('LLM/proxy gate for the two Japanese sources', () => {
+    const gatedQueries = [mockQueryKojima, mockQueryCdjapan]
     const progressPlatforms = () => sendMock.mock.calls
       .map(([, payload]) => payload as Record<string, unknown>)
       .filter(p => p.event === 'query:result')
@@ -430,7 +414,7 @@ describe('executeBatchQuery', () => {
       expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS)
     })
 
-    it('drops all five when the LLM is not configured', async () => {
+    it('drops both when the LLM is not configured', async () => {
       mockGetSetting.mockImplementation((key: string) => key === 'llm' ? undefined : openGate[key])
 
       const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
@@ -440,7 +424,7 @@ describe('executeBatchQuery', () => {
       expect(progressPlatforms()).toEqual(['discogs', 'ebay'])
     })
 
-    it('drops all five when the proxy is off', async () => {
+    it('drops both when the proxy is off', async () => {
       mockGetSetting.mockImplementation((key: string) => key === 'proxyEnabled' ? false : openGate[key])
 
       const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
@@ -463,7 +447,7 @@ describe('executeBatchQuery', () => {
 
       expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS.filter(p => p !== 'cdjapan'))
       expect(mockQueryCdjapan).not.toHaveBeenCalled()
-      expect(mockQueryTower).toHaveBeenCalledTimes(1)
+      expect(mockQueryKojima).toHaveBeenCalledTimes(1)
     })
 
     it('throws when every selected channel is gated', async () => {

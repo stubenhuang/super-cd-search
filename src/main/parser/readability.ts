@@ -83,7 +83,7 @@ export function compressHtml(html: string, pageUrl: string = 'about:blank'): Com
  * Append a machine-readable [STRUCTURED DATA] section extracted from the
  * page's JSON-LD (schema.org Product) blocks.
  *
- * Japanese retailers (Tower, HMV, CDJapan, ...) embed the authoritative item
+ * Japanese retailers (CDJapan, Kojima, ...) embed the authoritative item
  * metadata — genre, release date, label/brand, format, artist — as JSON-LD.
  * Readability strips <script> tags, so without this the LLM only sees a
  * flattened spec table where labels and values run together. Surfacing the

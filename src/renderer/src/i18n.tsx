@@ -215,7 +215,7 @@ const zh = {
   'llm.apiKey': 'API Key',
   'llm.model': 'Model',
   'llm.platformSelection': '智能生成数据源 / 搜索源准入',
-  'llm.smartSourcesHint': '智能生成固定排除 Discogs 与 eBay；只会逐个分析能搜索到商品的来源。这 5 个日本站同时是搜索页的搜索源：停用某个平台后，该平台在「搜索源」下拉中会置灰且不会被查询（还需启用 LLM 与代理）。',
+  'llm.smartSourcesHint': '智能生成固定排除 Discogs 与 eBay；只会逐个分析能搜索到商品的来源。这 2 个日本站同时是搜索页的搜索源：停用某个平台后，该平台在「搜索源」下拉中会置灰且不会被查询（还需启用 LLM 与代理）。',
 
   // Apify search sources
   'apify.desc': '淘宝按「艺人名 + 专辑名」关键词搜索、闲鱼以图搜物，均通过 Apify 云端 Actor 运行，按次计费，且都在文字源跑完后才执行。请先在搜索页的「搜索源」下拉中勾选对应平台并填写 Apify API Token。淘宝取文字源结果里的艺人/专辑名拼成 keyword，两者都缺则跳过、不发起付费搜索；闲鱼会自动下载文字搜索结果的第一张封面图并以 base64 传入。两个源都把第一条 item 的图片作为结果卡片封面。',

@@ -17,8 +17,7 @@ const llm = {
   apiKey: 'key',
   model: 'model',
   platformEnabled: {
-    discogs: true, ebay: true, kojima: true, hmv: true,
-    yahoo: true, cdjapan: true, tower: true
+    discogs: true, ebay: true, kojima: true, cdjapan: true
   }
 }
 
@@ -30,8 +29,8 @@ const openGate: GateSettings = {
 }
 
 describe('LLM search platform set', () => {
-  it('holds the five Japanese sources in canonical order', () => {
-    expect(LLM_SEARCH_PLATFORMS).toEqual(['kojima', 'hmv', 'yahoo', 'cdjapan', 'tower'])
+  it('holds the two Japanese sources in canonical order', () => {
+    expect(LLM_SEARCH_PLATFORMS).toEqual(['kojima', 'cdjapan'])
     expect(PLATFORMS.filter(isLlmSearchPlatform)).toEqual([...LLM_SEARCH_PLATFORMS])
     expect(isLlmSearchPlatform('discogs')).toBe(false)
   })
@@ -46,15 +45,15 @@ describe('gate predicates', () => {
   })
 
   it('requires LLM wiring plus the per-platform switch', () => {
-    expect(isLlmPlatformEnabled(openGate, 'tower')).toBe(true)
-    expect(isLlmPlatformEnabled({ ...openGate, llm: undefined }, 'tower')).toBe(false)
-    expect(isLlmPlatformEnabled({ ...openGate, llm: { ...llm, apiKey: '' } }, 'tower')).toBe(false)
+    expect(isLlmPlatformEnabled(openGate, 'cdjapan')).toBe(true)
+    expect(isLlmPlatformEnabled({ ...openGate, llm: undefined }, 'cdjapan')).toBe(false)
+    expect(isLlmPlatformEnabled({ ...openGate, llm: { ...llm, apiKey: '' } }, 'cdjapan')).toBe(false)
     expect(isLlmPlatformEnabled({
       ...openGate,
-      llm: { ...llm, platformEnabled: { ...llm.platformEnabled, tower: false } }
-    }, 'tower')).toBe(false)
+      llm: { ...llm, platformEnabled: { ...llm.platformEnabled, cdjapan: false } }
+    }, 'cdjapan')).toBe(false)
     // A missing platformEnabled field is treated as "all enabled" (enrich semantics).
-    expect(isLlmPlatformEnabled({ ...openGate, llm: { ...llm, platformEnabled: undefined } as never }, 'tower')).toBe(true)
+    expect(isLlmPlatformEnabled({ ...openGate, llm: { ...llm, platformEnabled: undefined } as never }, 'cdjapan')).toBe(true)
   })
 
   it('reports the specific reason for an unavailable source', () => {
@@ -72,9 +71,9 @@ describe('gate predicates', () => {
 
 describe('filterAllowedPlatforms', () => {
   it('keeps canonical order, de-duplicates and drops unknown ids', () => {
-    const input = ['tower', 'discogs', 'kojima', 'discogs', 'old-channel' as never]
-    expect(filterAllowedPlatforms(input, openGate)).toEqual(['discogs', 'kojima', 'tower'])
-    expect(input).toEqual(['tower', 'discogs', 'kojima', 'discogs', 'old-channel'])
+    const input = ['cdjapan', 'discogs', 'kojima', 'discogs', 'old-channel' as never]
+    expect(filterAllowedPlatforms(input, openGate)).toEqual(['discogs', 'kojima', 'cdjapan'])
+    expect(input).toEqual(['cdjapan', 'discogs', 'kojima', 'discogs', 'old-channel'])
   })
 
   it('is a read-only projection: closing and reopening switches preserves selection', () => {
