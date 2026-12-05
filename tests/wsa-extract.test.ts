@@ -1,16 +1,11 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { mockGetSetting, mockConvert } = vi.hoisted(() => ({
-  mockGetSetting: vi.fn(),
-  mockConvert: vi.fn()
-}))
-vi.mock('../src/main/settings', () => ({ getSetting: mockGetSetting }))
+const { mockConvert } = vi.hoisted(() => ({ mockConvert: vi.fn() }))
 vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mockConvert }))
 
 import {
-  buildYuanbaoExtractPrompt,
-  parseYuanbaoExtractResponse,
-  extractYuanbao,
+  buildWsaEvidence,
+  normalizeWsaExtraction,
   extractionToQueryResult,
   wsaHitsToRawItems,
   type WsaExtraction
@@ -31,7 +26,7 @@ const hit = (overrides: Partial<WsaHit> = {}): WsaHit => ({
   ...overrides
 })
 
-const answer = (extra: Record<string, unknown> = {}) => JSON.stringify({
+const answer = (extra: Record<string, unknown> = {}) => ({
   found: true,
   name: 'Album',
   artist: 'Artist',
@@ -45,62 +40,58 @@ const answer = (extra: Record<string, unknown> = {}) => JSON.stringify({
   ...extra
 })
 
-let fetchMock: ReturnType<typeof vi.fn>
-
 beforeEach(() => {
   vi.clearAllMocks()
-  fetchMock = vi.fn()
-  vi.stubGlobal('fetch', fetchMock)
   mockConvert.mockImplementation(async (amount: number, currency: string) =>
     currency === 'JPY' ? amount * 0.0067 : amount
   )
 })
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
-describe('buildYuanbaoExtractPrompt', () => {
-  it('embeds the keyword, the catalog hint and the evidence without any credential', () => {
-    const messages = buildYuanbaoExtractPrompt('UCCG-90530', 'Artist Album', [hit()])
-    expect(messages).toHaveLength(2)
-    const prompt = messages[1].content
-    expect(prompt).toContain('UCCG-90530')
-    expect(prompt).toContain('Artist Album')
-    expect(prompt).toContain('https://shop.example.com/item/1')
-    expect(prompt).toContain('evidenceIndex')
-    expect(prompt).not.toContain('Bearer')
+describe('buildWsaEvidence', () => {
+  it('renders numbered evidence blocks whose indices match the hit list', () => {
+    const evidence = buildWsaEvidence([hit(), hit({ url: 'https://other.example.com/item/2' })])
+    expect(evidence).toContain('[0] title: Album page')
+    expect(evidence).toContain('[1] title: Album page')
+    expect(evidence).toContain('https://other.example.com/item/2')
+    expect(evidence).toContain('long content')
+    expect(evidence).not.toContain('Bearer')
   })
 
-  it('treats the catalog number as a hint, not an evidence requirement', () => {
-    const prompt = buildYuanbaoExtractPrompt('UCCG-90530', 'Artist Album', [hit()])[1].content
-    expect(prompt).not.toContain('matching the catalog number')
-    expect(prompt).toContain('never require the catalog number')
-    expect(prompt).toContain('secondary disambiguation hint')
+  it('keeps global indices stable when rendering only newly added hits', () => {
+    const fresh = [hit({ url: 'https://other.example.com/item/2' })]
+    const evidence = buildWsaEvidence(fresh, 2000, 10)
+    expect(evidence).toContain('[10] title: Album page')
+    expect(evidence).not.toContain('[0] title')
+  })
+
+  it('clips content without dropping the other fields', () => {
+    const evidence = buildWsaEvidence([hit({ content: 'x'.repeat(50) })], 10)
+    expect(evidence).toContain('content: xxxxxxxxxx')
+    expect(evidence).not.toContain('x'.repeat(11))
+    expect(evidence).toContain('passage: a passage')
   })
 })
 
-describe('parseYuanbaoExtractResponse', () => {
+describe('normalizeWsaExtraction', () => {
   const hits = [hit(), hit({ url: 'https://other.example.com/item/2', coverUrl: null })]
 
-  it('parses a plain JSON object, fenced JSON and surrounding prose', () => {
-    for (const content of [answer(), `\`\`\`json\n${answer()}\n\`\`\``, `Here is the answer: ${answer()} done`]) {
-      const result = parseYuanbaoExtractResponse(content, hits)
-      expect(result?.found).toBe(true)
-      expect(result?.name).toBe('Album')
-      expect(result?.details.label).toBe('Label')
-    }
+  it('accepts the structured agent output', () => {
+    const result = normalizeWsaExtraction(answer(), hits)
+    expect(result?.found).toBe(true)
+    expect(result?.name).toBe('Album')
+    expect(result?.details.label).toBe('Label')
   })
 
-  it('returns null for garbage and an empty answer for found=false', () => {
-    expect(parseYuanbaoExtractResponse('not json at all', hits)).toBeNull()
-    expect(parseYuanbaoExtractResponse('[]', hits)).toBeNull()
-    const none = parseYuanbaoExtractResponse(answer({ found: false, name: 'Album' }), hits)
+  it('rejects non-object outputs and gives an empty answer for found=false', () => {
+    expect(normalizeWsaExtraction(null, hits)).toBeNull()
+    expect(normalizeWsaExtraction('not an object', hits)).toBeNull()
+    expect(normalizeWsaExtraction([], hits)).toBeNull()
+    const none = normalizeWsaExtraction(answer({ found: false, name: 'Album' }), hits)
     expect(none).toMatchObject({ found: false, name: null, currency: null, priceMin: null })
   })
 
   it('whitelists fields, clips strings and rejects invalid prices/currencies', () => {
-    const result = parseYuanbaoExtractResponse(answer({
+    const result = normalizeWsaExtraction(answer({
       name: 'x'.repeat(500),
       unexpected: 'ignored',
       priceMin: -10,
@@ -118,14 +109,14 @@ describe('parseYuanbaoExtractResponse', () => {
   })
 
   it('keeps only positive numeric prices for a supported currency', () => {
-    const result = parseYuanbaoExtractResponse(answer({ priceMin: 1000, priceMax: 3000, currency: 'jpy' }), hits)
+    const result = normalizeWsaExtraction(answer({ priceMin: 1000, priceMax: 3000, currency: 'jpy' }), hits)
     expect(result?.currency).toBe('JPY')
     expect(result?.priceMin).toBe(1000)
     expect(result?.priceMax).toBe(3000)
   })
 
   it('constrains link and coverUrl to safe evidence URLs', () => {
-    const result = parseYuanbaoExtractResponse(answer({
+    const result = normalizeWsaExtraction(answer({
       link: 'https://attacker.example/phishing',
       coverUrl: 'http://127.0.0.1/private.png',
       evidenceIndex: 99
@@ -134,13 +125,19 @@ describe('parseYuanbaoExtractResponse', () => {
     expect(result?.link).toBe(hits[0].url)
     expect(result?.coverUrl).toBe(hits[0].coverUrl)
 
-    const upgraded = parseYuanbaoExtractResponse(answer({ coverUrl: 'http://cdn.example.com/cover.jpg' }), hits)
+    const upgraded = normalizeWsaExtraction(answer({ coverUrl: 'http://cdn.example.com/cover.jpg' }), hits)
     expect(upgraded?.coverUrl).toBe('https://cdn.example.com/cover.jpg')
   })
 
   it('falls back to the evidence page named by evidenceIndex', () => {
-    const result = parseYuanbaoExtractResponse(answer({ link: null, evidenceIndex: 1 }), hits)
+    const result = normalizeWsaExtraction(answer({ link: null, evidenceIndex: 1 }), hits)
     expect(result?.link).toBe('https://other.example.com/item/2')
+  })
+
+  it('accepts an evidenceIndex from a later agent search round', () => {
+    const accumulated = [...hits, hit({ url: 'https://third.example.com/item/3' })]
+    expect(normalizeWsaExtraction(answer({ evidenceIndex: 2, link: 'https://third.example.com/item/3' }), accumulated))
+      .toMatchObject({ evidenceIndex: 2, link: 'https://third.example.com/item/3' })
   })
 })
 
@@ -196,54 +193,5 @@ describe('extractionToQueryResult', () => {
   it('returns not_found for a missing or negative extraction', async () => {
     await expect(extractionToQueryResult(null)).resolves.toMatchObject({ platform: 'yuanbao', status: 'not_found' })
     await expect(extractionToQueryResult({ ...extraction, found: false })).resolves.toMatchObject({ status: 'not_found' })
-  })
-})
-
-describe('extractYuanbao', () => {
-  const llm = {
-    enabled: false,
-    apiBaseUrl: 'https://llm.example.com/v1',
-    apiKey: 'secret-key',
-    model: 'hy4-flash'
-  }
-  const okLlm = (content: string) => new Response(
-    JSON.stringify({ choices: [{ message: { content } }] }),
-    { status: 200 }
-  )
-
-  it('calls the LLM with JSON mode and no_think even when llm.enabled is false', async () => {
-    mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : undefined)
-    fetchMock.mockResolvedValue(okLlm(answer()))
-
-    const result = await extractYuanbao('UCCG-90530', 'Artist Album', [hit()])
-
-    expect(result?.found).toBe(true)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
-    expect(body.response_format).toEqual({ type: 'json_object' })
-    expect(body.reasoning_effort).toBe('no_think')
-    expect(body.max_tokens).toBeUndefined()
-    expect(body.temperature).toBe(0)
-  })
-
-  it('reports missing LLM config and LLM failures instead of faking not_found', async () => {
-    mockGetSetting.mockReturnValue(undefined)
-    await expect(extractYuanbao('UCCG-90530', 'Artist Album', [hit()])).rejects.toMatchObject({ kind: 'missing_llm' })
-    expect(fetchMock).not.toHaveBeenCalled()
-
-    mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : undefined)
-    fetchMock.mockResolvedValueOnce(new Response('server error', { status: 500 }))
-    await expect(extractYuanbao('UCCG-90530', 'Artist Album', [hit()])).rejects.toMatchObject({ kind: 'llm' })
-
-    fetchMock.mockResolvedValueOnce(okLlm('plain prose, not json'))
-    await expect(extractYuanbao('UCCG-90530', 'Artist Album', [hit()])).rejects.toThrow('无法解析')
-  })
-
-  it('preserves cancellation before the request', async () => {
-    mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : undefined)
-    const controller = new AbortController()
-    controller.abort()
-    await expect(extractYuanbao('UCCG-90530', 'Artist Album', [hit()], controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
-    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

@@ -29,7 +29,7 @@ export interface WsaHit {
   coverUrl: string | null
 }
 
-export type WsaErrorKind = 'missing_key' | 'missing_llm' | 'http' | 'business' | 'invalid_response' | 'network' | 'llm'
+export type WsaErrorKind = 'missing_key' | 'missing_llm' | 'http' | 'business' | 'invalid_response' | 'network' | 'llm' | 'agent'
 
 /** A classified failure so the query entry can show an actionable Chinese message. */
 export class WsaClientError extends Error {

@@ -5,8 +5,8 @@ import type { WsaSettings } from './types'
  * shown once at creation time, so it must be supplied by the user in settings;
  * it travels only in the `Authorization` header and never reaches logs.
  * The source is an opt-in phase-two keyword source (absent from
- * DEFAULT_SEARCH_PLATFORMS); its SearchPro query comes from the phase-one
- * artist/name keyword shared with Taobao.
+ * DEFAULT_SEARCH_PLATFORMS); its first SearchPro query comes from the phase-one
+ * artist/name keyword shared with Taobao, and an agent may refine it from there.
  */
 export const DEFAULT_WSA_SETTINGS: WsaSettings = {
   apiKey: ''

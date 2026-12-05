@@ -2,13 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const {
   mockSearchWsa,
-  mockExtractYuanbao,
+  mockRunYuanbaoAgent,
   mockExtractionToQueryResult,
   mockWsaHitsToRawItems,
   mockGetSetting
 } = vi.hoisted(() => ({
   mockSearchWsa: vi.fn(),
-  mockExtractYuanbao: vi.fn(),
+  mockRunYuanbaoAgent: vi.fn(),
   mockExtractionToQueryResult: vi.fn(),
   mockWsaHitsToRawItems: vi.fn(),
   mockGetSetting: vi.fn()
@@ -18,8 +18,8 @@ vi.mock('../src/main/wsa/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/wsa/client')>()
   return { ...actual, searchWsa: mockSearchWsa }
 })
+vi.mock('../src/main/wsa/agent', () => ({ runYuanbaoAgent: mockRunYuanbaoAgent }))
 vi.mock('../src/main/wsa/extract', () => ({
-  extractYuanbao: mockExtractYuanbao,
   extractionToQueryResult: mockExtractionToQueryResult,
   wsaHitsToRawItems: mockWsaHitsToRawItems
 }))
@@ -27,7 +27,7 @@ vi.mock('../src/main/settings', () => ({ getSetting: mockGetSetting }))
 
 import { queryYuanbao } from '../src/main/queries/yuanbao'
 import { WsaClientError } from '../src/main/wsa/client'
-import { clearAllCaches } from '../src/main/queries/cache'
+import { clearAllCaches, getCachedQueryResult } from '../src/main/queries/cache'
 
 const wsa = { apiKey: 'sk-test' }
 const keyword = 'Artist Album'
@@ -55,19 +55,22 @@ beforeEach(() => {
   clearAllCaches()
   mockGetSetting.mockImplementation((key: string) => key === 'wsa' ? wsa : key === 'llm' ? llm : undefined)
   mockSearchWsa.mockResolvedValue(hits)
-  mockExtractYuanbao.mockResolvedValue({ found: true })
-  mockExtractionToQueryResult.mockResolvedValue(found)
+  mockRunYuanbaoAgent.mockResolvedValue({ extraction: { found: true }, hits })
+  mockExtractionToQueryResult.mockImplementation(async (extraction: { found: boolean } | null) =>
+    extraction?.found ? found : { platform: 'yuanbao', status: 'not_found' }
+  )
   mockWsaHitsToRawItems.mockReturnValue(rawItems)
 })
 
 describe('queryYuanbao', () => {
-  it('chains search, extraction and result folding, then attaches evidence', async () => {
+  it('seeds one search, runs the agent, folds the single result and attaches all evidence', async () => {
     const controller = new AbortController()
     const result = await queryYuanbao('UCCG-90530', keyword, controller.signal)
 
     expect(mockSearchWsa).toHaveBeenCalledWith(keyword, 'sk-test', controller.signal)
-    expect(mockExtractYuanbao).toHaveBeenCalledWith('UCCG-90530', keyword, hits, controller.signal)
+    expect(mockRunYuanbaoAgent).toHaveBeenCalledWith('UCCG-90530', keyword, hits, llm, 'sk-test', controller.signal)
     expect(mockExtractionToQueryResult).toHaveBeenCalledWith({ found: true })
+    expect(mockWsaHitsToRawItems).toHaveBeenCalledWith(hits)
     expect(result).toMatchObject({ platform: 'yuanbao', status: 'found', name: 'Album' })
     expect(result.rawItems).toEqual(rawItems)
   })
@@ -76,24 +79,37 @@ describe('queryYuanbao', () => {
     mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : undefined)
     await expect(queryYuanbao('UCCG-90530', keyword)).resolves.toMatchObject({ status: 'error', error: expect.stringContaining('服务 API Key') })
     expect(mockSearchWsa).not.toHaveBeenCalled()
+    expect(mockRunYuanbaoAgent).not.toHaveBeenCalled()
 
     clearAllCaches()
     mockGetSetting.mockImplementation((key: string) => key === 'wsa' ? wsa : undefined)
     await expect(queryYuanbao('UCCG-90530', keyword)).resolves.toMatchObject({ status: 'error', error: expect.stringContaining('LLM 配置') })
     expect(mockSearchWsa).not.toHaveBeenCalled()
+    expect(mockRunYuanbaoAgent).not.toHaveBeenCalled()
   })
 
   it('does not require llm.enabled (the smart-generation switch)', async () => {
     const result = await queryYuanbao('UCCG-90530', keyword)
     expect(result.status).toBe('found')
-    expect(mockExtractYuanbao).toHaveBeenCalledTimes(1)
+    expect(mockRunYuanbaoAgent).toHaveBeenCalledTimes(1)
   })
 
-  it('returns not_found for empty hits and skips the LLM call', async () => {
+  it('attaches refinement evidence from every agent search round', async () => {
+    const extra = { ...hits[0], url: 'https://shop.example.com/2' }
+    const merged = [...hits, extra]
+    mockRunYuanbaoAgent.mockResolvedValue({ extraction: { found: true }, hits: merged })
+    const result = await queryYuanbao('UCCG-90530', keyword)
+    expect(mockWsaHitsToRawItems).toHaveBeenCalledWith(merged)
+    expect(result.rawItems).toEqual(rawItems)
+  })
+
+  it('returns a bare not_found when no evidence was found at all', async () => {
     mockSearchWsa.mockResolvedValue([])
+    mockRunYuanbaoAgent.mockResolvedValue({ extraction: { found: false }, hits: [] })
     const result = await queryYuanbao('UCCG-90530', keyword)
     expect(result.status).toBe('not_found')
-    expect(mockExtractYuanbao).not.toHaveBeenCalled()
+    expect(result.rawItems).toBeUndefined()
+    expect(mockWsaHitsToRawItems).not.toHaveBeenCalled()
   })
 
   it('reuses a cached found result without calling the paid services again', async () => {
@@ -101,7 +117,7 @@ describe('queryYuanbao', () => {
     const second = await queryYuanbao('UCCG-90530', keyword)
     expect(second.status).toBe('found')
     expect(mockSearchWsa).toHaveBeenCalledTimes(1)
-    expect(mockExtractYuanbao).toHaveBeenCalledTimes(1)
+    expect(mockRunYuanbaoAgent).toHaveBeenCalledTimes(1)
   })
 
   it('keys the cache by catalog number, same as the other keyword source', async () => {
@@ -112,18 +128,25 @@ describe('queryYuanbao', () => {
     expect(mockSearchWsa).toHaveBeenCalledWith(keyword, 'sk-test', undefined)
   })
 
-  it('surfaces business errors as uncached error results', async () => {
+  it('isolates the new agent results from the wsa-v2 cache namespace', async () => {
+    await queryYuanbao('UCCG-90530', keyword)
+    expect(getCachedQueryResult('yuanbao', 'UCCG-90530', 'wsa-v3')).toMatchObject({ status: 'found' })
+    expect(getCachedQueryResult('yuanbao', 'UCCG-90530', 'wsa-v2')).toBeNull()
+  })
+
+  it('surfaces seed business errors as uncached error results', async () => {
     mockSearchWsa.mockRejectedValue(new WsaClientError('元宝搜索鉴权失败：请检查服务 API Key 是否正确、是否已开通服务', 'business', 'UnauthorizedOperation'))
     const first = await queryYuanbao('UCCG-90530', keyword)
     expect(first).toMatchObject({ status: 'error', error: expect.stringContaining('鉴权失败') })
+    expect(mockRunYuanbaoAgent).not.toHaveBeenCalled()
 
     // Errors are never cached, so the next attempt really retries.
     await queryYuanbao('UCCG-90530', keyword)
     expect(mockSearchWsa).toHaveBeenCalledTimes(2)
   })
 
-  it('surfaces an unparseable LLM answer as an error rather than a cached not_found', async () => {
-    mockExtractYuanbao.mockRejectedValue(new WsaClientError('LLM 抽取结果无法解析，请检查模型配置或稍后重试', 'llm'))
+  it('surfaces agent failures as error results rather than a cached not_found', async () => {
+    mockRunYuanbaoAgent.mockRejectedValue(new WsaClientError('元宝搜索 Agent 的结构化结果无法解析，请检查模型配置或稍后重试', 'llm'))
     await expect(queryYuanbao('UCCG-90530', keyword)).resolves.toMatchObject({ status: 'error', error: expect.stringContaining('无法解析') })
     await queryYuanbao('UCCG-90530', keyword)
     expect(mockSearchWsa).toHaveBeenCalledTimes(2)
@@ -134,5 +157,6 @@ describe('queryYuanbao', () => {
     controller.abort()
     await expect(queryYuanbao('UCCG-90530', keyword, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(mockSearchWsa).not.toHaveBeenCalled()
+    expect(mockRunYuanbaoAgent).not.toHaveBeenCalled()
   })
 })

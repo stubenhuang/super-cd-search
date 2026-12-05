@@ -1,0 +1,343 @@
+import {
+  Agent,
+  MaxTurnsExceededError,
+  ModelBehaviorError,
+  OpenAIProvider,
+  Runner,
+  ToolCallError,
+  tool
+} from '@openai/agents'
+import type { JsonSchemaDefinition, RunContext } from '@openai/agents'
+import OpenAI from 'openai'
+import type { LLMSettings } from '../../shared/types'
+import { errorMessage } from '../../shared/utils'
+import { createAbortError, isTimeoutError, throwIfAborted, withTimeout } from '../browser/abort'
+import { logger } from '../logger'
+import { searchWsa, WsaClientError, type WsaHit } from './client'
+import { buildWsaEvidence, normalizeWsaExtraction, type WsaExtraction } from './extract'
+
+/** Total SearchPro calls across the seeded search and the agent's refinements. */
+export const MAX_AGENT_SEARCHES = 3
+export const MAX_AGENT_TURNS = 6
+const AGENT_TIMEOUT_MS = 180_000
+const MODEL_TIMEOUT_MS = 60_000
+const TOOL_EVIDENCE_CONTENT = 1200
+const INPUT_EVIDENCE_CONTENT = 1500
+
+/** Structural subset of the SDK's ToolCallDetails (not re-exported by @openai/agents). */
+interface ToolCallSignal { signal?: AbortSignal }
+
+export interface YuanbaoAgentContext {
+  apiKey: string
+  signal?: AbortSignal
+  /** Accumulated, URL-deduplicated evidence. Indices are global and stable. */
+  hits: WsaHit[]
+  searchCount: number
+  lastError?: WsaClientError
+}
+
+export interface YuanbaoAgentResult {
+  extraction: WsaExtraction | null
+  hits: WsaHit[]
+}
+
+/** OpenAI clients append `/chat/completions` themselves; `LLMClient` also accepts a complete endpoint. */
+export function normalizeAgentBaseUrl(apiBaseUrl: string): string {
+  return apiBaseUrl.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/i, '').replace(/\/+$/, '')
+}
+
+export function isOfficialOpenAIEndpoint(apiBaseUrl: string): boolean {
+  try {
+    return new URL(apiBaseUrl.trim()).hostname.toLowerCase() === 'api.openai.com'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The SDK sends `response_format: json_schema` on every turn when `outputType`
+ * is a schema. Many OpenAI-compatible endpoints only implement `json_object`,
+ * or reject it together with `tools`. Rewrite that field for those hosts and
+ * keep the non-standard `reasoning_effort: no_think` used by the old extraction
+ * path; `finalOutput` is still parsed as JSON and checked by
+ * normalizeWsaExtraction.
+ */
+export function createCompatibleFetch(apiBaseUrl: string): typeof fetch {
+  if (isOfficialOpenAIEndpoint(apiBaseUrl)) return fetch
+  return (input, init) => {
+    if (typeof init?.body !== 'string') return fetch(input, init)
+    try {
+      const body = JSON.parse(init.body) as Record<string, unknown>
+      const format = body.response_format
+      let changed = false
+      if (format && typeof format === 'object' && !Array.isArray(format) &&
+          (format as Record<string, unknown>).type === 'json_schema') {
+        body.response_format = { type: 'json_object' }
+        changed = true
+      }
+      if (body.reasoning_effort === undefined) {
+        body.reasoning_effort = 'no_think'
+        changed = true
+      }
+      if (changed) return fetch(input, { ...init, body: JSON.stringify(body) })
+    } catch {
+      // Non-JSON bodies are left untouched.
+    }
+    return fetch(input, init)
+  }
+}
+
+/**
+ * A raw, non-strict JSON Schema keeps `response_format` and the tool definition
+ * acceptable to OpenAI-compatible providers that do not implement strict mode.
+ * `finalOutput` is parsed but unvalidated, so `normalizeWsaExtraction` stays the
+ * real contract.
+ */
+const OUTPUT_SCHEMA: JsonSchemaDefinition = {
+  type: 'json_schema',
+  name: 'yuanbao_cd_release',
+  strict: false,
+  schema: {
+    type: 'object',
+    properties: {
+      found: { type: 'boolean', description: 'True only when the evidence identifies exactly this release.' },
+      name: { type: ['string', 'null'], description: 'Album title or null.' },
+      artist: { type: ['string', 'null'], description: 'Artist name or null.' },
+      details: {
+        type: ['object', 'null'],
+        properties: {
+          label: { type: ['string', 'null'] },
+          format: { type: ['string', 'null'] },
+          country: { type: ['string', 'null'] },
+          released: { type: ['string', 'null'] },
+          genre: { type: ['string', 'null'] }
+        }
+      },
+      priceMin: { type: ['number', 'null'], description: 'Lowest price in the original currency or null.' },
+      priceMax: { type: ['number', 'null'], description: 'Highest price in the original currency or null.' },
+      currency: { type: ['string', 'null'], description: 'One of JPY | CNY | USD | EUR | GBP, or null.' },
+      link: { type: ['string', 'null'], description: 'Verbatim URL from the evidence, or null.' },
+      coverUrl: { type: ['string', 'null'], description: 'http/https image URL from the evidence, or null.' },
+      evidenceIndex: { type: ['integer', 'null'], description: 'One of the numbered [i] evidence blocks, or null.' }
+    },
+    required: ['found', 'name', 'artist', 'details', 'priceMin', 'priceMax', 'currency', 'link', 'coverUrl', 'evidenceIndex'],
+    additionalProperties: true
+  }
+}
+
+const INSTRUCTIONS = `You identify ONE CD release from web-search evidence and return structured metadata.
+- The Catalog Number is the primary disambiguation key. The starting keyword (artist and/or album title) is only a hint from an earlier search.
+- Cross-check the evidence: name, artist, and ideally the catalog number must point at the SAME release. When several releases match, prefer the one whose evidence mentions the catalog number. General web results often omit the catalog number, so do not require it, but never accept a different release just because the album title looks similar.
+- If the evidence is weak or ambiguous, call search_web with a BETTER query: quote the exact album title, add the catalog number, add "CD", label, release year, or a relevant site/language. Never repeat an identical query. At most 2 additional searches are available; call it only when it can change the answer.
+- Use ONLY the numbered evidence blocks. Evidence indices are global and stable; [i] maps directly to "evidenceIndex". Never invent fields, prices, a currency, an URL, or an image URL.
+- "name", "artist" and the five detail fields come from evidence only: normalize country/genre to English, format to Discogs style ("CD, Album"), released to an ISO date or year; use null when unclear. Do not copy the input keyword into these fields unless evidence supports it.
+- "priceMin"/"priceMax" are numbers in the ORIGINAL currency (no symbols, no commas). "currency" must be one of JPY | CNY | USD | EUR | GBP. Set all three to null when no believable price appears; never guess a currency.
+- "link" must be copied verbatim from an evidence URL. "coverUrl" must be an http/https image URL or null.
+- If no evidence clearly describes this release, set "found" to false and every other field to null (details to five nulls).
+- Produce the final structured output directly; do not explain yourself.`
+
+function hitKey(hit: WsaHit): string {
+  return hit.url ?? (hit.title ? `title:${hit.title}|${hit.site ?? ''}` : '')
+}
+
+function appendHits(hits: WsaHit[], added: readonly WsaHit[]): WsaHit[] {
+  const seen = new Set(hits.map(hitKey).filter(Boolean))
+  const fresh: WsaHit[] = []
+  for (const hit of added) {
+    const key = hitKey(hit)
+    if (key && seen.has(key)) continue
+    if (key) seen.add(key)
+    fresh.push(hit)
+    hits.push(hit)
+  }
+  return fresh
+}
+
+function contextOf(runContext?: RunContext<YuanbaoAgentContext>): YuanbaoAgentContext | undefined {
+  return runContext?.context
+}
+
+/** Model-visible tool failures; the classified original is kept for the entry point. */
+function searchErrorFunction(runContext: RunContext<YuanbaoAgentContext>, error: unknown): string {
+  const ctx = contextOf(runContext)
+  if (error instanceof WsaClientError) {
+    if (ctx) ctx.lastError = error
+    return `search_web failed: ${error.message}. Try a different query or conclude from the existing evidence.`
+  }
+  return `search_web failed: ${errorMessage(error)}. Try a different query or conclude from the existing evidence.`
+}
+
+const searchWebTool = tool({
+  name: 'search_web',
+  description: 'Run one additional SearchPro web search with a refined query and return newly found numbered evidence. Limited use: only when the current evidence cannot identify the release.',
+  strict: false,
+  parameters: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'The refined web search query. Keep it short and specific.' },
+      reason: { type: 'string', description: 'Briefly why the current evidence is insufficient.' }
+    },
+    required: ['query'],
+    additionalProperties: true
+  },
+  errorFunction: searchErrorFunction,
+  async execute(input: unknown, runContext?: RunContext<YuanbaoAgentContext>, details?: ToolCallSignal) {
+    const ctx = contextOf(runContext)
+    if (!ctx) throw new WsaClientError('元宝搜索 Agent 缺少运行上下文', 'llm')
+    throwIfAborted(ctx.signal)
+    throwIfAborted(details?.signal)
+    const args = input && typeof input === 'object' && !Array.isArray(input)
+      ? input as Record<string, unknown>
+      : {}
+    const query = typeof args.query === 'string' ? args.query.trim() : ''
+    if (!query) return 'Invalid search_web call: "query" must be a non-empty string.'
+    if (ctx.searchCount >= MAX_AGENT_SEARCHES) {
+      return `Search budget exhausted (${MAX_AGENT_SEARCHES} SearchPro calls in total). Conclude from the existing evidence.`
+    }
+    // Increment before the await so parallel tool calls can never exceed the cap.
+    ctx.searchCount++
+    const hits = await searchWsa(query, ctx.apiKey, details?.signal ?? ctx.signal)
+    const start = ctx.hits.length
+    const fresh = appendHits(ctx.hits, hits)
+    logger.debug('wsa.agent', 'refinement search', {
+      query: query.slice(0, 80),
+      searchCount: ctx.searchCount,
+      added: fresh.length,
+      total: ctx.hits.length
+    })
+    if (fresh.length === 0) {
+      return `Query "${query}" returned no new evidence. ${ctx.hits.length} evidence blocks remain available.`
+    }
+    return `New evidence from query "${query}" (global indices [${start}]..[${ctx.hits.length - 1}]):\n\n` +
+      buildWsaEvidence(fresh, TOOL_EVIDENCE_CONTENT, start) +
+      `\n\nUse these [i] indices in evidenceIndex and copy link verbatim from them.`
+  }
+})
+
+function buildAgentInput(catalogNumber: string, keyword: string, hits: readonly WsaHit[]): string {
+  return `Catalog Number (primary disambiguation key): ${catalogNumber}
+Starting keyword (artist and/or album title from an earlier search): ${keyword}
+
+Current evidence (SearchPro results):
+${buildWsaEvidence(hits, INPUT_EVIDENCE_CONTENT) || '(no evidence yet; call search_web with a refined query)'}
+
+Identify the single CD release described by this evidence and return its structured metadata.`
+}
+
+function unwrapAgentError(err: unknown, ctx: YuanbaoAgentContext): unknown {
+  if (err instanceof ToolCallError) {
+    // ToolCallError carries a string message; the original classified error is in the context.
+    return ctx.lastError ?? err
+  }
+  return err
+}
+
+function mapAgentError(err: unknown, ctx: YuanbaoAgentContext, signal?: AbortSignal): Error {
+  if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) return createAbortError()
+  const error = unwrapAgentError(err, ctx)
+  if (error instanceof WsaClientError) return error
+  // Without any evidence a classified service error is more actionable than an agent-loop error.
+  if (ctx.hits.length === 0 && ctx.lastError) return ctx.lastError
+  if (error instanceof MaxTurnsExceededError || error instanceof ModelBehaviorError) {
+    return new WsaClientError('元宝搜索 AI 编排未能产出有效结构化结论，请检查「LLM 配置」里的模型是否支持工具调用与 JSON 输出', 'agent')
+  }
+  if (isTimeoutError(error)) {
+    return new WsaClientError('元宝搜索 Agent 运行超时，请稍后重试', 'network')
+  }
+  return new WsaClientError(`元宝搜索 Agent 运行失败：${errorMessage(error)}`, 'agent')
+}
+
+/**
+ * Run a bounded agent loop over the initial SearchPro evidence. The first search
+ * is done by queryYuanbao; the agent may add at most MAX_AGENT_SEARCHES - 1
+ * refinement searches before producing one structured final output.
+ */
+export async function runYuanbaoAgent(
+  catalogNumber: string,
+  keyword: string,
+  initialHits: readonly WsaHit[],
+  llm: LLMSettings | undefined,
+  apiKey: string,
+  signal?: AbortSignal
+): Promise<YuanbaoAgentResult> {
+  throwIfAborted(signal)
+  if (!llm?.apiKey || !llm.apiBaseUrl || !llm.model) {
+    throw new WsaClientError('请先在「LLM 配置」中填好 API Base URL、API Key 与 Model', 'missing_llm')
+  }
+  const ctx: YuanbaoAgentContext = {
+    apiKey,
+    signal,
+    hits: [...initialHits],
+    searchCount: 1,
+    lastError: undefined
+  }
+  const client = new OpenAI({
+    apiKey: llm.apiKey,
+    baseURL: normalizeAgentBaseUrl(llm.apiBaseUrl),
+    timeout: MODEL_TIMEOUT_MS,
+    maxRetries: 0,
+    fetch: createCompatibleFetch(llm.apiBaseUrl)
+  })
+  const provider = new OpenAIProvider({ openAIClient: client, useResponses: false })
+  const runner = new Runner({
+    modelProvider: provider,
+    tracingDisabled: true,
+    traceIncludeSensitiveData: false,
+    modelSettings: {
+      temperature: 0,
+      timeoutMs: MODEL_TIMEOUT_MS,
+      toolChoice: 'auto',
+      parallelToolCalls: false
+    }
+  })
+  const agent = new Agent<YuanbaoAgentContext, JsonSchemaDefinition>({
+    name: 'Yuanbao CD release identifier',
+    instructions: INSTRUCTIONS,
+    model: llm.model,
+    tools: [searchWebTool],
+    outputType: OUTPUT_SCHEMA
+  })
+  const startedAt = Date.now()
+  logger.debug('wsa.agent', 'run start', { model: llm.model, initialHits: initialHits.length })
+  try {
+    const result = await withTimeout(
+      runSignal => runner.run(agent, buildAgentInput(catalogNumber, keyword, ctx.hits), {
+        context: ctx,
+        maxTurns: MAX_AGENT_TURNS,
+        signal: runSignal
+      }),
+      AGENT_TIMEOUT_MS,
+      '元宝搜索 Agent 运行超时',
+      signal
+    )
+    const extraction = normalizeWsaExtraction(result.finalOutput, ctx.hits)
+    if (!extraction) {
+      throw new WsaClientError('元宝搜索 Agent 的结构化结果无法解析，请检查模型配置或稍后重试', 'llm')
+    }
+    // Do not turn a classified, retryable service failure into a cached not_found.
+    // A successful conclusion still wins even if one refinement search failed.
+    if (!extraction.found && ctx.lastError) throw ctx.lastError
+    logger.debug('wsa.agent', 'run complete', {
+      found: extraction.found,
+      searches: ctx.searchCount,
+      hits: ctx.hits.length,
+      requests: result.state?.usage?.requests,
+      durationMs: Date.now() - startedAt
+    })
+    return { extraction, hits: ctx.hits }
+  } catch (err) {
+    throwIfAborted(signal)
+    const error = mapAgentError(err, ctx, signal)
+    logger.warn('wsa.agent', 'run failed', {
+      searches: ctx.searchCount,
+      hits: ctx.hits.length,
+      error: errorMessage(error),
+      durationMs: Date.now() - startedAt
+    })
+    throw error
+  } finally {
+    await provider.close().catch(closeError => {
+      logger.debug('wsa.agent', 'provider close failed', { error: errorMessage(closeError) })
+    })
+  }
+}
