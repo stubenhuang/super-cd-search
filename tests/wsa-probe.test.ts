@@ -33,7 +33,7 @@ const high: WsaExtraction = {
 const empty: WsaExtraction = { found: false, items: [] }
 const llm = { enabled: false, apiBaseUrl: 'https://llm.example.com/v1', apiKey: 'secret-key', model: 'fake' } as const
 const options = (sites: readonly string[], signal?: AbortSignal) => ({
-  catalogNumber: 'UCCG-90530', keyword: 'Artist Album', sites, apiKey: 'sk-test', llm, signal
+  catalogNumber: 'UCCG-90530', keyword: 'UCCG-90530', sites, apiKey: 'sk-test', llm, signal
 })
 
 beforeEach(() => {

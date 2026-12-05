@@ -10,8 +10,9 @@ import { logger } from '../logger'
 
 /**
  * Taobao keyword-search source, powered by an Apify actor. `keyword` is the
- * album/artist resolved from the phase-one text results; `catalogNumber` stays
- * the cache key so results are still cached per catalog number.
+ * album/artist resolved from the phase-one text results in canonical order
+ * (元宝搜索 is last, so it can contribute a name only when no earlier source
+ * has one); `catalogNumber` stays the cache key.
  */
 export function queryTaobao(
   catalogNumber: string,

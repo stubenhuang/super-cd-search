@@ -316,67 +316,80 @@ describe('executeBatchQuery', () => {
     expect(mockQueryYuanbao).not.toHaveBeenCalled()
   })
 
-  it('runs 元宝搜索 in phase two with the shared keyword', async () => {
-    const calls: string[] = []
-    mockQueryDiscogs.mockImplementation(async () => { calls.push('discogs'); return found('discogs') })
-    mockQueryYuanbao.mockImplementation(async () => { calls.push('yuanbao'); return found('yuanbao') })
+  it('runs 元宝搜索 in phase one with the catalog number, alongside discogs', async () => {
+    let releaseDiscogs: (() => void) | undefined
+    mockQueryDiscogs.mockImplementation(() => new Promise(resolve => {
+      releaseDiscogs = () => resolve(found('discogs'))
+    }))
 
-    const results = await executeBatchQuery(['X-1'], ['discogs', 'yuanbao'])
+    const promise = executeBatchQuery(['X-1'], ['discogs', 'yuanbao'])
+    // A pending phase-one discogs query must not hold back 元宝搜索.
+    await vi.waitFor(() => expect(mockQueryYuanbao).toHaveBeenCalled())
+    expect(mockQueryYuanbao.mock.calls[0]).toHaveLength(2)
+    expect(mockQueryYuanbao).toHaveBeenCalledWith('X-1', expect.anything())
+    releaseDiscogs?.()
+    const results = await promise
 
-    expect(calls).toEqual(['discogs', 'yuanbao'])
-    expect(mockQueryYuanbao).toHaveBeenCalledWith('X-1', 'Artist Album', expect.anything())
     expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'yuanbao'])
     expect(results[0].results.find(r => r.platform === 'yuanbao')?.status).toBe('found')
   })
 
-  it('skips 元宝搜索 without a paid request when no album/artist is available', async () => {
-    mockQueryDiscogs.mockResolvedValue(foundWith('discogs', null, null))
-
-    const results = await executeBatchQuery(['X-1'], ['discogs', 'yuanbao'])
-
-    expect(mockQueryYuanbao).not.toHaveBeenCalled()
-    expect(results[0].results.find(r => r.platform === 'yuanbao'))
-      .toMatchObject({ status: 'not_found', error: '无可用专辑信息，无法执行元宝搜索' })
-  })
-
-  it('never starts a paid request when 元宝搜索 is the only selected source', async () => {
+  it('runs 元宝搜索 even when it is the only selected source', async () => {
     const results = await executeBatchQuery(['X-1'], ['yuanbao'])
 
-    expect(mockQueryYuanbao).not.toHaveBeenCalled()
+    expect(mockQueryYuanbao).toHaveBeenCalledWith('X-1', expect.anything())
+    expect(mockQueryYuanbao.mock.calls[0]).toHaveLength(2)
     expect(mockDownloadImage).not.toHaveBeenCalled()
-    expect(results[0].results.find(r => r.platform === 'yuanbao'))
-      .toMatchObject({ status: 'not_found', error: '无可用专辑信息，无法执行元宝搜索' })
+    expect(results[0].results.map(r => r.platform)).toEqual(['yuanbao'])
+    expect(results[0].results.find(r => r.platform === 'yuanbao')).toMatchObject({ status: 'found' })
   })
 
-  it('shares one phase-one keyword between Taobao and 元宝搜索', async () => {
+  it('does not pass the Taobao keyword to 元宝搜索', async () => {
     mockQueryDiscogs.mockResolvedValue(foundWith('discogs', 'Animals', 'Pink Floyd'))
 
     await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'yuanbao'])
 
     expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', 'Pink Floyd Animals', expect.anything())
-    expect(mockQueryYuanbao).toHaveBeenCalledWith('X-1', 'Pink Floyd Animals', expect.anything())
+    expect(mockQueryYuanbao.mock.calls[0]).toHaveLength(2)
   })
 
-  it('skips both keyword sources when no album/artist is available', async () => {
+  it('keeps Taobao running via the 元宝搜索 fallback when discogs has no name', async () => {
     mockQueryDiscogs.mockResolvedValue(foundWith('discogs', null, null))
 
     const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'yuanbao'])
 
-    expect(mockQueryTaobao).not.toHaveBeenCalled()
-    expect(mockQueryYuanbao).not.toHaveBeenCalled()
-    expect(results[0].results.find(r => r.platform === 'taobao'))
-      .toMatchObject({ status: 'not_found', error: '无可用专辑信息，无法执行淘宝搜索' })
-    expect(results[0].results.find(r => r.platform === 'yuanbao'))
-      .toMatchObject({ status: 'not_found', error: '无可用专辑信息，无法执行元宝搜索' })
+    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', 'Artist Album', expect.anything())
+    expect(mockQueryYuanbao).toHaveBeenCalledWith('X-1', expect.anything())
+    expect(results[0].results.find(r => r.platform === 'taobao')?.status).toBe('found')
+    expect(results[0].results.find(r => r.platform === 'yuanbao')?.status).toBe('found')
   })
 
-  it('keeps canonical result order with all three second-phase sources', async () => {
+  it('does not resolve a keyword when Taobao is not selected', async () => {
+    mockQueryDiscogs.mockResolvedValue(foundWith('discogs', null, null))
+
+    await executeBatchQuery(['X-1'], ['discogs', 'yuanbao', 'xianyu'])
+
+    expect(mockQueryTaobao).not.toHaveBeenCalled()
+    expect(mockQueryYuanbao).toHaveBeenCalledWith('X-1', expect.anything())
+    expect(mockDownloadImage).not.toHaveBeenCalled()
+  })
+
+  it('uses the 元宝搜索 name as a fallback Taobao keyword', async () => {
+    mockQueryDiscogs.mockResolvedValue(foundWith('discogs', null, null))
+    mockQueryYuanbao.mockResolvedValue(foundWith('yuanbao', 'Animals', 'Pink Floyd'))
+
+    await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'yuanbao'])
+
+    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', 'Pink Floyd Animals', expect.anything())
+  })
+
+  it('keeps canonical result order across both phases', async () => {
     mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' })
 
     const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu', 'yuanbao'])
 
     expect(mockDownloadImage).toHaveBeenCalledTimes(1)
-    expect(mockQueryYuanbao).toHaveBeenCalledWith('X-1', 'Artist Album', expect.anything())
+    expect(mockQueryYuanbao.mock.calls[0]).toHaveLength(2)
     expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'xianyu', 'taobao', 'yuanbao'])
   })
 
@@ -454,28 +467,29 @@ describe('executeBatchQuery', () => {
       expect(mockQueryXianyu).toHaveBeenCalledTimes(1)
     })
 
-    it('skips keyword resolution and paid calls when both keyword sources are archived', async () => {
+    it('reuses an archived 元宝搜索 result through the phase-one queryOrArchived', async () => {
       mockLoadArchivedFoundResults.mockResolvedValue(new Map([
-        ['X-1', new Map([['taobao', found('taobao')], ['yuanbao', found('yuanbao')]])]
+        ['X-1', new Map([['yuanbao', { ...found('yuanbao'), name: 'Archived Yuanbao' }]])]
       ]))
 
-      const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'yuanbao'])
+      const results = await executeBatchQuery(['X-1'], ['discogs', 'yuanbao'])
 
-      expect(mockQueryTaobao).not.toHaveBeenCalled()
       expect(mockQueryYuanbao).not.toHaveBeenCalled()
-      expect(results[0].results.filter(r => r.platform === 'taobao' || r.platform === 'yuanbao'))
-        .toHaveLength(2)
+      expect(results[0].results.find(r => r.platform === 'yuanbao')?.name).toBe('Archived Yuanbao')
+      const payloads = sendMock.mock.calls.map(([, payload]) => payload as Record<string, unknown>)
+      expect(payloads.some(p => p.platform === 'yuanbao' && p.status === 'complete')).toBe(true)
+      expect(payloads.some(p => p.platform === 'yuanbao' && p.event === 'query:result')).toBe(true)
     })
 
-    it('still resolves the keyword when only Taobao is archived', async () => {
+    it('still resolves the Taobao keyword when 元宝搜索 is archived', async () => {
       mockLoadArchivedFoundResults.mockResolvedValue(new Map([
-        ['X-1', new Map([['taobao', found('taobao')]])]
+        ['X-1', new Map([['yuanbao', found('yuanbao')]])]
       ]))
 
       await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'yuanbao'])
 
-      expect(mockQueryTaobao).not.toHaveBeenCalled()
-      expect(mockQueryYuanbao).toHaveBeenCalledWith('X-1', 'Artist Album', expect.anything())
+      expect(mockQueryYuanbao).not.toHaveBeenCalled()
+      expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', 'Artist Album', expect.anything())
     })
 
     it('falls back to live queries when the archive lookup returns nothing', async () => {

@@ -119,7 +119,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('runYuanbaoAgent configuration', () => {
   it('builds an isolated chat-completions provider and one structured-output agent', async () => {
-    const result = await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit()], llm, 'sk-test')
+    const result = await runYuanbaoAgent('UCCG-90530', 'UCCG-90530', [hit()], llm, 'sk-test')
 
     expect(m.openaiCtor).toHaveBeenCalledWith({
       apiKey: 'secret-key',
@@ -151,11 +151,15 @@ describe('runYuanbaoAgent configuration', () => {
     expect(schema.properties.items.type).toBe('array')
     expect(schema.properties.items.items.properties.confidence).toMatchObject({ minimum: 0, maximum: 1 })
     expect(agent.instructions).toContain('primary disambiguation key')
+    expect(agent.instructions).toContain('BOTH the SearchPro search query')
+    expect(agent.instructions).not.toContain('only a hint from an earlier search')
     expect(agent.instructions).toContain('Never invent')
     expect(agent.instructions).toContain('confidence')
     expect(agent.instructions).toContain(String(WSA_MIN_CONFIDENCE))
+    expect(agent.instructions).toContain('At most 2 additional searches')
     expect(runInput()).toContain('UCCG-90530')
-    expect(runInput()).toContain('Artist Album')
+    expect(runInput()).toContain('Search query (catalog number): UCCG-90530')
+    expect(runInput()).not.toContain('Starting keyword')
     expect(runInput()).toContain('[0] title: Album page')
     expect(runInput()).toContain('"confidence" descending')
     expect(runOptions()).toMatchObject({ maxTurns: MAX_AGENT_TURNS, context: { searchCount: 1 } })

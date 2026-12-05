@@ -12,13 +12,15 @@ import { runPlatformQuery } from './runner'
 import { notFound, queryError, withRawItems } from './types'
 
 /**
- * 元宝搜索 source: probe the configured hostnames one at a time (SearchPro
- * accepts only one domain per `Site`), judging each probe with an agent until
- * one domain yields high-confidence products. A final agent run on that domain
- * may refine the query, reusing the probe's seed without another paid search.
- * ONE structured QueryResult carries one evidence row per high-confidence item;
- * a pure not_found when no domain qualifies. `catalogNumber` stays the cache
- * key and is the agent's primary disambiguation clue.
+ * 元宝搜索 source: a first-phase catalog-number query, run alongside the other
+ * text platforms. `catalogNumber` is BOTH the SearchPro `Query` text and the
+ * agent's primary disambiguation key (and the cache key). Probe the configured
+ * hostnames one at a time (SearchPro accepts only one domain per `Site`),
+ * judging each probe with an agent until one domain yields high-confidence
+ * products. A final agent run on that domain may refine the query, reusing the
+ * probe's seed without another paid search. ONE structured QueryResult carries
+ * one evidence row per high-confidence item; a pure not_found when no domain
+ * qualifies.
  *
  * Opt-in paid source; a missing WSA key or incomplete LLM config short-circuits
  * before any request is made. `llm.enabled` (the smart-generation switch) is
@@ -26,18 +28,20 @@ import { notFound, queryError, withRawItems } from './types'
  */
 export function queryYuanbao(
   catalogNumber: string,
-  keyword: string,
   signal?: AbortSignal
 ): Promise<QueryResult> {
   return runPlatformQuery(catalogNumber, signal, {
     platform: 'yuanbao',
     tag: 'queries.yuanbao',
-    // Single-domain probe; wsa-v6 and earlier held the multi-domain Site result.
-    cacheContext: 'wsa-v7',
+    // wsa-v7 and earlier held artist/album-keyword results; the catalog number
+    // is now the query text itself, so old entries must never be reused.
+    cacheContext: 'wsa-v8',
     mapError: (err) => queryError('yuanbao', err instanceof WsaClientError
       ? err.message
       : `元宝搜索失败：${errorMessage(err)}`),
     run: async (runSignal) => {
+      // The catalog number IS the SearchPro query and the agent's search term.
+      const keyword = catalogNumber
       // getSetting() bypasses getSettings()'s normalization (and the test
       // MockStore ignores electron-store schema defaults), so resolve here.
       const wsa = resolveWsaSettings(getSetting('wsa'))

@@ -20,7 +20,8 @@ export const PLATFORMS: Platform[] = [
 /**
  * Reverse-image-search sources. They need a cover image from the text sources,
  * so the orchestrator runs them in a second phase after the text platforms.
- * Taobao and 元宝搜索 are keyword sources that also run in that second phase.
+ * Taobao is a keyword source that also runs in that second phase; 元宝搜索
+ * is a first-phase catalog-number source in the text registry.
  */
 export const IMAGE_PLATFORMS: Platform[] = ['xianyu']
 

@@ -31,9 +31,10 @@ const SPLIT_RE = /[\s,|;、，；]+/
  * Defaults for the 元宝搜索 (WSA SearchPro) source. The service API KEY is only
  * shown once at creation time, so it must be supplied by the user in settings;
  * it travels only in the `Authorization` header and never reaches logs.
- * The source is an opt-in phase-two keyword source (absent from
- * DEFAULT_SEARCH_PLATFORMS); its first SearchPro query comes from the phase-one
- * artist/name keyword shared with Taobao, and an agent may refine it from there.
+ * The source is an opt-in first-phase catalog-number source (absent from
+ * DEFAULT_SEARCH_PLATFORMS); its first SearchPro `Query` is the catalog number
+ * verbatim (only whitespace cleanup + a 200-char cap), and an agent may refine
+ * it from there.
  * `sites` is the raw settings textarea value, normalized only when a request
  * is built; an explicit empty string disables `Site` (full-web search).
  */

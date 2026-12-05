@@ -83,8 +83,13 @@ describe('buildWsaQuery', () => {
     expect(buildWsaQuery('   ')).toBe('')
   })
 
-  it('caps the keyword at 200 characters', () => {
+  it('caps the query at 200 characters', () => {
     expect(buildWsaQuery('a'.repeat(250))).toHaveLength(200)
+  })
+
+  it('keeps a catalog-number query verbatim apart from whitespace', () => {
+    expect(buildWsaQuery('  SICP-6480  ')).toBe('SICP-6480')
+    expect(buildWsaQuery('  sicp6480 \n')).toBe('sicp6480')
   })
 })
 
@@ -107,6 +112,14 @@ describe('searchWsa', () => {
     expect(JSON.parse(init.body)).toEqual({ Query: 'Pink Floyd Animals', Cnt: 10 })
     expect(throttle).toMatchObject({ minDelay: 300, maxDelay: 800 })
     expect(url).not.toContain('sk-test')
+  })
+
+  it('sends the catalog number as Query without adding modifiers', async () => {
+    mockThrottledFetch.mockResolvedValue(okResponse(success([pageJson('https://example.com/1')])))
+
+    await searchWsa('  SICP-6480  ', 'sk-test')
+
+    expect(JSON.parse(mockThrottledFetch.mock.calls[0][2].body)).toEqual({ Query: 'SICP-6480', Cnt: 10 })
   })
 
   it('treats an HTTP 200 business Error as a failure even when Pages is valid', async () => {

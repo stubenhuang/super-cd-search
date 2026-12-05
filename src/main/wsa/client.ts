@@ -7,7 +7,7 @@ import { logger } from '../logger'
 
 export const WSA_DOMAIN = 'api.wsa.cloud.tencent.com'
 export const WSA_SEARCH_URL = `https://${WSA_DOMAIN}/SearchPro`
-/** `Cnt` only accepts 10/20/30/40/50; one query per candidate site per keyword (or one full-web query). */
+/** `Cnt` only accepts 10/20/30/40/50; one query per candidate site per search query (or one full-web query). */
 export const WSA_CNT = 10
 /** Light throttle for an authenticated API (the 2-6s default is for anonymous web traffic). */
 export const WSA_THROTTLE = { minDelay: 300, maxDelay: 800 }
@@ -136,13 +136,14 @@ interface WsaApiResponse {
   Error?: { Code?: unknown; Message?: unknown }
 }
 
-/** Clean the phase-one keyword; keep case, spaces and CJK/Japanese text intact. */
+/** Clean the search query (catalog number for the seed, refined text for search_web); keep case, spaces and CJK/Japanese text intact. */
 export function buildWsaQuery(keyword: string): string {
   return keyword.trim().replace(/\s+/g, ' ').slice(0, MAX_QUERY)
 }
 
 /**
- * One POST to SearchPro using the shared phase-one keyword. `site` is one
+ * One POST to SearchPro using the query text (catalog number for the seed,
+ * refined text for the agent's `search_web` tool). `site` is one
  * exact hostname from parseWsaSites(); when absent the request stays a full-web
  * search. Business errors arrive with HTTP 200 in `Response.Error`, so they are
  * checked *before* parsing `Pages`; otherwise a bad key would look like a
@@ -159,8 +160,8 @@ export async function searchWsa(
   if (!key) throw new WsaClientError('请先在设置的「元宝搜索 (WSA)」分区配置服务 API Key', 'missing_key')
 
   const query = buildWsaQuery(keyword)
-  // Defense in depth: the orchestrator already skips empty keywords.
-  if (!query) throw new WsaClientError('元宝搜索缺少可用关键词，已跳过付费请求', 'business')
+  // Defense in depth: the batch normalizes catalog numbers before any paid request.
+  if (!query) throw new WsaClientError('元宝搜索缺少可用的查询词（目录号），已跳过付费请求', 'business')
   const siteHosts = site ? [site] : []
   const startedAt = Date.now()
   logger.debug('wsa.client', 'search start', { query, cnt: WSA_CNT, site: site ?? null, siteCount: siteHosts.length })

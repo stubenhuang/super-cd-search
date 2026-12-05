@@ -27,6 +27,7 @@ export type WsaProbeOutcome =
 
 export interface WsaProbeOptions {
   catalogNumber: string
+  /** SearchPro query text; in the phase-one flow this is the catalog number verbatim. */
   keyword: string
   /** parseWsaSites() output: ordered, deduplicated single hostnames; empty means full web. */
   sites: readonly string[]
