@@ -40,7 +40,7 @@ export const COVER_URL = 'https://st.example.com/cover.jpg'
 export const PRODUCT_URLS: Record<LlmSearchPlatform, string> = {
   kojima: 'https://kojimarokuon.com/products/test-album',
   hmv: 'https://www.hmv.co.jp/en/product/detail/123',
-  yahoo: 'https://shopping.yahoo.co.jp/products/test-album',
+  yahoo: 'https://store.shopping.yahoo.co.jp/test-shop/test-item.html',
   cdjapan: 'https://www.cdjapan.co.jp/product/X-1',
   tower: 'https://tower.jp/item/1234'
 }

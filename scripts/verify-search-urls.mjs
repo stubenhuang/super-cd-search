@@ -6,9 +6,9 @@
  * means the app's URL can actually reach the retailer with the given catalogs.
  *
  * Usage:
- *   node scripts/verify-search-urls.mjs [--proxy=127.0.0.1:1080]
- *                                      [--catalogs=UICD-6234,SICP-6480]
- *                                      [--only=cdjapan] [--json] [--reader]
+ *   npm run verify:search-urls [-- --proxy=127.0.0.1:1080]
+ *                             [-- --catalogs=UICD-6234,SICP-6480]
+ *                             [-- --only=cdjapan] [-- --json] [-- --reader]
  *
  * --reader additionally fetches failing URLs through the public Jina Reader
  * service for diagnosis only: it separates "URL is wrong" from "this machine's
@@ -62,55 +62,68 @@ const browser = await puppeteer.launch({
   args: launchArgs
 })
 
+/** One Chrome page, mirroring fetchPageHtml + prepareSearchHtml's preconditions. */
+async function probe(platform, config, catalog) {
+  const page = await browser.newPage()
+  await page.setRequestInterception(true)
+  page.on('request', request => {
+    const type = request.resourceType()
+    if (type === 'image') {
+      request.respond({ status: 200, contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64') }).catch(() => {})
+    } else if (['media', 'font'].includes(type)) request.abort().catch(() => {})
+    else request.continue().catch(() => {})
+  })
+  let status = 0
+  page.on('response', response => {
+    if (response.request().isNavigationRequest() && response.request().frame() === page.mainFrame()) {
+      status = response.status()
+    }
+  })
+  const url = config.searchUrl(catalog)
+  try {
+    await page.setExtraHTTPHeaders(config.headers)
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    await page.waitForNetworkIdle({ idleTime: 500, timeout: 6000 }).catch(() => {})
+    await new Promise(r => setTimeout(r, 300))
+    const html = await page.content()
+    const signals = await page.evaluate(catno => ({
+      catnoHits: document.documentElement.outerHTML.split(catno).length - 1,
+      linkCount: [...document.querySelectorAll('a[href]')].length,
+      productLinks: [...document.querySelectorAll('a[href]')]
+        .map(a => a.getAttribute('href'))
+        .filter(href => href && /\/product\/[^/?#]+|\/item\/[^/?#]+|\/products?\/[^/?#]+|\.html/.test(href))
+        .length
+    }), catalog)
+    const blocked = BLOCKED_PATTERNS.some(pattern => html.includes(pattern))
+    return {
+      platform, catalog, url, status,
+      htmlChars: html.length,
+      catnoHits: signals.catnoHits,
+      linkCount: signals.linkCount,
+      productLinks: signals.productLinks,
+      blocked,
+      pass: status === 200 && !blocked && html.length >= 1200 && signals.catnoHits > 0
+    }
+  } catch (err) {
+    return { platform, catalog, url, status, error: String(err).slice(0, 160), pass: false }
+  } finally {
+    await page.close().catch(() => {})
+  }
+}
+
 const rows = []
 try {
   for (const [platform, config] of Object.entries(configs)) {
     if (only && only !== platform) continue
     for (const catalog of catalogs) {
-      const page = await browser.newPage()
-      await page.setRequestInterception(true)
-      page.on('request', request => {
-        const type = request.resourceType()
-        if (type === 'image') {
-          request.respond({ status: 200, contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64') }).catch(() => {})
-        } else if (['media', 'font'].includes(type)) request.abort().catch(() => {})
-        else request.continue().catch(() => {})
-      })
-      let status = 0
-      page.on('response', response => {
-        if (response.request().isNavigationRequest() && response.request().frame() === page.mainFrame()) {
-          status = response.status()
-        }
-      })
-      const url = config.searchUrl(catalog)
-      try {
-        await page.setExtraHTTPHeaders(config.headers)
-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 })
-        // Same settle behavior as the app's wait config.
-        await page.waitForNetworkIdle({ idleTime: 500, timeout: 6000 }).catch(() => {})
-        await new Promise(r => setTimeout(r, 300))
-        const html = await page.content()
-        const signals = await page.evaluate(catno => {
-          const links = [...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')).filter(Boolean)
-          return {
-            catnoHits: document.documentElement.outerHTML.split(catno).length - 1,
-            linkCount: links.length
-          }
-        }, catalog)
-        const blocked = BLOCKED_PATTERNS.some(pattern => html.includes(pattern))
-        rows.push({
-          platform, catalog, url, status,
-          htmlChars: html.length,
-          catnoHits: signals.catnoHits,
-          linkCount: signals.linkCount,
-          blocked,
-          pass: status === 200 && !blocked && html.length >= 1200 && signals.catnoHits > 0
-        })
-      } catch (err) {
-        rows.push({ platform, catalog, url, status, error: String(err).slice(0, 160), pass: false })
-      } finally {
-        await page.close().catch(() => {})
+      let row = await probe(platform, config, catalog)
+      // The app retries a blocked page once; do the same to avoid transient 429s.
+      if (!row.pass && (row.blocked || row.status === 0 || row.status >= 400)) {
+        await new Promise(r => setTimeout(r, 1000))
+        row = await probe(platform, config, catalog)
+        row.retried = true
       }
+      rows.push(row)
     }
   }
 } finally {
@@ -141,7 +154,7 @@ if (asJson) {
 } else {
   for (const row of rows) {
     const mark = row.pass ? 'PASS' : 'FAIL'
-    console.log(`${mark} ${row.platform.padEnd(8)} ${row.catalog.padEnd(11)} status=${row.status ?? 0} html=${row.htmlChars ?? 0} catnoHits=${row.catnoHits ?? 0} blocked=${row.blocked ?? false}${row.error ? ` error=${row.error}` : ''}`)
+    console.log(`${mark} ${row.platform.padEnd(8)} ${row.catalog.padEnd(11)} status=${row.status ?? 0} html=${row.htmlChars ?? 0} catnoHits=${row.catnoHits ?? 0} productLinks=${row.productLinks ?? 0} blocked=${row.blocked ?? false}${row.retried ? ' (retried)' : ''}${row.error ? ` error=${row.error}` : ''}`)
     if (!row.pass) console.log(`     ${row.url}`)
     if (row.reader) console.log(`     reader: ${JSON.stringify(row.reader)}`)
   }

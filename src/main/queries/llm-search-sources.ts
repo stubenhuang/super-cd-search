@@ -63,7 +63,9 @@ export const LLM_SEARCH_SOURCE_CONFIGS: Record<LlmSearchPlatform, LlmSearchSourc
     searchUrl: catalog => `https://shopping.yahoo.co.jp/search?p=${enc(catalog)}`,
     headers: { ...JA_ACCEPT_LANGUAGE },
     cacheContext: 'full',
-    productLinkPattern: /^https?:\/\/[^/]+\/(products?|item|detail|ec)\//,
+    // Yahoo product cards link to store.shopping.yahoo.co.jp/<shop>/<id>.html
+    // (or a /products/<id> path), not to the /search path itself.
+    productLinkPattern: /^https?:\/\/[^/]*shopping\.yahoo\.co\.jp\/(?:products?\/|item\/|[^/]+\/[^/?#]+\.html)/,
     wait: settle
   },
   cdjapan: {
