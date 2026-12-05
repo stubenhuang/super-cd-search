@@ -213,8 +213,8 @@ class BrowserPool {
 
   /**
    * Reset page-level state that persists across navigations. Extra HTTP headers
-   * set by one platform (e.g. eBay's UA/Accept-Language) would otherwise leak
-   * into the next platform's requests and pollute its fingerprint.
+   * set by one platform would otherwise leak into the next platform's requests
+   * and pollute its fingerprint.
    */
   private async resetPage(page: Page): Promise<void> {
     await page.setExtraHTTPHeaders({}).catch(() => {})

@@ -105,12 +105,12 @@ mkdirSync(ARTIFACTS, { recursive: true })
 function seedQueryCache() {
   const cacheSource = readFileSync(join(REPO_ROOT, 'src', 'main', 'queries', 'cache.ts'), 'utf8')
   const version = /QUERY_CACHE_VERSION\s*=\s*(\d+)/.exec(cacheSource)?.[1] ?? '5'
-  // Without Discogs/eBay credentials both sources use the 'web' cache context.
-  const key = `v${version}:discogs:web:${SEEDED_CATALOG}`
+  // Both official-API sources cache under the 'api' context now.
+  const key = `v${version}:discogs:api:${SEEDED_CATALOG}`
   // A second, network-free platform proves the aligned summary stays ONE row
   // even with more than one platform. No rawItems => the existing per-platform
   // detail panel assertions keep seeing only Discogs.
-  const ebayKey = `v${version}:ebay:web:${SEEDED_CATALOG}`
+  const ebayKey = `v${version}:ebay:api:${SEEDED_CATALOG}`
   writeFileSync(
     CACHE_FILE,
     JSON.stringify({
@@ -671,7 +671,8 @@ try {
   const sourceTrigger = window.locator('.search-source-trigger')
   check('搜索页出现「搜索源」多选下拉', (await sourceTrigger.count()) === 1)
   const triggerText = (await sourceTrigger.innerText()).trim()
-  check('搜索源默认勾选 2 个平台', triggerText.includes('已选 2 个搜索源'), triggerText)
+  check('未配置 API 凭据时默认两项均不可用，触发按钮显示未选择搜索源',
+    triggerText.includes('未选择搜索源'), triggerText)
   await sourceTrigger.click()
   await window.waitForTimeout(200)
   const sourceLabels = await window.locator('.search-source-option-name').allInnerTexts()
@@ -682,12 +683,17 @@ try {
     (await window.locator('.search-source-paid').count()) === 2)
   check('默认勾选 Discogs 与 eBay',
     (await window.locator('.search-source-option input[type="checkbox"]:checked').count()) === 2)
-  // The two LLM-backed Japanese sources require both an LLM and a proxy.
-  // With neither configured they stay in the list but cannot be selected.
-  check('未开启 LLM 与代理时 2 个日本站搜索源置灰',
-    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 2)
-  check('置灰的搜索源带「需 LLM+代理」标记',
-    (await window.locator('.search-source-gated').count()) === 2)
+  // The two LLM-backed Japanese sources require both an LLM and a proxy, and
+  // Discogs/eBay require their API credentials. With none configured, all four
+  // stay in the list (still checked) but cannot be selected.
+  check('未开启 LLM / 代理且未配置 API 凭据时 4 个搜索源置灰',
+    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 4)
+  check('4 个置灰的搜索源都带门槛标记',
+    (await window.locator('.search-source-gated').count()) === 4)
+  check('其中 2 个日本站带「需 LLM+代理」标记',
+    (await window.locator('.search-source-gated', { hasText: '需 LLM+代理' }).count()) === 2)
+  check('其中 2 个 API 源带「需 API 凭据」标记',
+    (await window.locator('.search-source-gated', { hasText: '需 API 凭据' }).count()) === 2)
   // The picker sits low in the left panel: the last option must not be clipped.
   const lastOptionBox = await window.locator('.search-source-option', { hasText: '淘宝' }).boundingBox()
   const toolsBox = await window.locator('.search-source-tools').boundingBox()
@@ -700,6 +706,32 @@ try {
   checkScreenshot('搜索页「搜索源」多选下拉', join(ARTIFACTS, 'shot-6c-sources.png'))
   // Collapse the popover so it does not cover the search controls below.
   await sourceTrigger.click()
+  await window.waitForTimeout(200)
+
+  // 6c-2. Fill placeholder API credentials in the ISOLATED profile only. The
+  //       renderer reads gate settings on mount, so a reload is required (a
+  //       plain updateSettings does not broadcast). Both defaults stay checked
+  //       and become selectable again; the two Japanese sites stay gated.
+  await window.evaluate(() => window.electronAPI.updateSettings({
+    discogsToken: 'smoke-only',
+    ebayClientId: 'smoke-only',
+    ebayClientSecret: 'smoke-only'
+  }))
+  await window.reload()
+  await window.waitForSelector('.search-source-trigger', { timeout: 15000 })
+  await window.waitForTimeout(500)
+  const restoredTriggerText = (await window.locator('.search-source-trigger').innerText()).trim()
+  check('配置 API 凭据后默认两项自动恢复可用',
+    restoredTriggerText.includes('已选 2 个搜索源'), restoredTriggerText)
+  await window.locator('.search-source-trigger').click()
+  await window.waitForTimeout(200)
+  check('仅剩 2 个日本站搜索源置灰',
+    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 2)
+  check('仅剩 2 个「需 LLM+代理」标记',
+    (await window.locator('.search-source-gated', { hasText: '需 LLM+代理' }).count()) === 2)
+  check('配置凭据后不再有「需 API 凭据」标记',
+    (await window.locator('.search-source-gated', { hasText: '需 API 凭据' }).count()) === 0)
+  await window.locator('.search-source-trigger').click()
   await window.waitForTimeout(200)
 
   // 7. Two platforms are searched, both served from the seeded cache, so the

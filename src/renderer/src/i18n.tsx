@@ -38,9 +38,12 @@ const zh = {
   'searchSources.paid': '按次计费',
   'searchSources.paidHint': '需要在「淘宝 / 闲鱼 (Apify)」中配置 Token，按次计费',
   'searchSources.gated': '需 LLM+代理',
+  'searchSources.badge.credentials': '需 API 凭据',
   'searchSources.reason.llm': '需在「设置 → LLM 智能生成」中启用并配置 API 凭证，才能选择该搜索源',
   'searchSources.reason.platform': '该搜索源在「设置 → LLM 智能生成」的平台选择中被停用',
   'searchSources.reason.proxy': '需在「设置 → 代理」中启用并填写 SOCKS 代理地址与端口',
+  'searchSources.reason.discogsToken': '需在「设置 → API 凭证」中填写 Discogs API Token，才能选择该搜索源',
+  'searchSources.reason.ebayCredentials': '需在「设置 → API 凭证」中填写 eBay Client ID 与 Client Secret，才能选择该搜索源',
   'search.button': '搜索',
   'search.searching': '搜索中...',
   'search.cancelling': '取消中...',
@@ -51,6 +54,7 @@ const zh = {
   'error.maxCatalog': `最多允许 ${MAX_SEARCH_INPUT_CATALOGS} 个目录号`,
   'mobile.addedToast': '已从手机添加编号：{catalogNumber}',
   'error.noPlatforms': '请先在搜索页至少勾选一个搜索源',
+  'error.noAvailablePlatforms': '当前勾选的搜索源均不可用，请先在「设置」中配置对应 API 凭证或 LLM / 代理',
   'error.queryFailed': '查询失败',
 
   // Progress / results

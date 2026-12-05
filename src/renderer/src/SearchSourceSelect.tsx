@@ -14,9 +14,20 @@ import type { TranslationKey } from './i18n'
 const PAID_PLATFORMS: Platform[] = ['xianyu', 'taobao']
 
 const GATE_REASON_KEYS: Record<SearchSourceUnavailableReason, TranslationKey> = {
+  discogs_no_token: 'searchSources.reason.discogsToken',
+  ebay_no_credentials: 'searchSources.reason.ebayCredentials',
   llm_disabled: 'searchSources.reason.llm',
   llm_platform_disabled: 'searchSources.reason.platform',
   proxy_disabled: 'searchSources.reason.proxy'
+}
+
+/** Short badge text; the full explanation lives in the `title` above. */
+const GATE_BADGE_KEYS: Record<SearchSourceUnavailableReason, TranslationKey> = {
+  discogs_no_token: 'searchSources.badge.credentials',
+  ebay_no_credentials: 'searchSources.badge.credentials',
+  llm_disabled: 'searchSources.gated',
+  llm_platform_disabled: 'searchSources.gated',
+  proxy_disabled: 'searchSources.gated'
 }
 
 interface SearchSourceSelectProps {
@@ -24,14 +35,14 @@ interface SearchSourceSelectProps {
   onChange: (platforms: Platform[]) => void
   /** Only means "a search is running"; per-source gating uses gateSettings. */
   disabled: boolean
-  /** LLM/proxy switches, shared with the main-process gate. */
+  /** Gate inputs (LLM/proxy switches and API credentials), shared with the main-process gate. */
   gateSettings: GateSettings
 }
 
 /**
  * Search-page source picker. Replaces the old standard/deep mode selector:
  * whatever is checked here is exactly what the next search queries, minus the
- * LLM-backed sources that are currently unavailable.
+ * sources that are currently unavailable.
  */
 export function SearchSourceSelect({ selected, onChange, disabled, gateSettings }: SearchSourceSelectProps) {
   const { t } = useI18n()
@@ -139,7 +150,7 @@ export function SearchSourceSelect({ selected, onChange, disabled, gateSettings 
                   <span className="search-source-option-name">{platformLabel(platform)}</span>
                   {reason && (
                     <span className="search-source-gated" title={t(GATE_REASON_KEYS[reason])}>
-                      {t('searchSources.gated')}
+                      {t(GATE_BADGE_KEYS[reason])}
                     </span>
                   )}
                   {PAID_PLATFORMS.includes(platform) && (

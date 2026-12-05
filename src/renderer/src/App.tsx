@@ -202,7 +202,8 @@ function App() {
   const [activePlatforms, setActivePlatforms] = useState<Platform[]>(DEFAULT_SEARCH_PLATFORMS)
 
   // Read the persisted source selection, auto-generate preference and the
-  // LLM/proxy gate inputs. Reused after the settings panel commits a save.
+  // gate inputs (LLM/proxy switches and API credentials). Reused after the
+  // settings panel commits a save.
   const refreshGateSettings = useCallback(() => {
     void window.electronAPI.getSettings().then(settings => {
       setSearchPlatforms(settings.searchPlatforms ?? DEFAULT_SEARCH_PLATFORMS)
@@ -211,7 +212,10 @@ function App() {
         llm: settings.llm,
         proxyEnabled: settings.proxyEnabled,
         proxyHost: settings.proxyHost,
-        proxyPort: settings.proxyPort
+        proxyPort: settings.proxyPort,
+        discogsToken: settings.discogsToken,
+        ebayClientId: settings.ebayClientId,
+        ebayClientSecret: settings.ebayClientSecret
       })
     }).catch(() => {})
   }, [])
@@ -349,7 +353,7 @@ function App() {
     const platforms = effectivePlatforms
 
     if (platforms.length === 0) {
-      setError(t('error.noPlatforms'))
+      setError(t(searchPlatforms.length > 0 ? 'error.noAvailablePlatforms' : 'error.noPlatforms'))
       return
     }
 

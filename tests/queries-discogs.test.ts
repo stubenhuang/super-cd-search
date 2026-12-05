@@ -1,16 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { okJson, runWithFakeTimers } from './helpers/ipc'
+import { okJson } from './helpers/ipc'
 
-const { mockGetSetting, mockThrottledFetch, mockBrowserPool, mockConvert } = vi.hoisted(() => ({
+const { mockGetSetting, mockThrottledFetch, mockConvert } = vi.hoisted(() => ({
   mockGetSetting: vi.fn(),
   mockThrottledFetch: vi.fn(),
-  mockBrowserPool: { acquire: vi.fn(), release: vi.fn() },
   mockConvert: vi.fn(async (amount: number) => amount),
 }))
 
 vi.mock('../src/main/settings', () => ({ getSetting: mockGetSetting }))
 vi.mock('../src/main/throttle', () => ({ throttledFetch: mockThrottledFetch }))
-vi.mock('../src/main/browser', () => ({ browserPool: mockBrowserPool }))
 vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mockConvert }))
 
 import {
@@ -23,29 +21,6 @@ import {
 import { clearAllCaches } from '../src/main/queries/cache'
 
 
-function createDiscogsPage() {
-  const firstResult = {
-    $eval: vi.fn(async (selector: string) => {
-      if (selector.startsWith('a[aria-label^="Release:"]')) return 'Some Album'
-      if (selector.startsWith('a[aria-label^="Artist:"]')) return 'Some Artist'
-      if (selector === 'img') return 'https://cdn.discogs.com/cover.jpg'
-      if (selector.startsWith('a[href*="/release/"]')) return '/release/123456'
-      return null
-    })
-  }
-  const page = {
-    setCookie: vi.fn().mockResolvedValue(undefined),
-    goto: vi.fn().mockResolvedValue(undefined),
-    waitForSelector: vi.fn().mockResolvedValue({}),
-    evaluate: vi.fn().mockResolvedValue('Some body text without results markers'),
-    $: vi.fn().mockResolvedValue(firstResult),
-    content: vi.fn().mockResolvedValue('<html></html>'),
-    close: vi.fn().mockResolvedValue(undefined)
-  }
-  const browser = { newPage: vi.fn().mockResolvedValue(page), close: vi.fn() }
-  return { page, browser, firstResult }
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   clearAllCaches()
@@ -54,8 +29,6 @@ beforeEach(() => {
     if (key === 'discogsToken') return 'token-123'
     return undefined
   })
-  mockBrowserPool.acquire.mockResolvedValue({ browser: {}, page: {} })
-  mockBrowserPool.release.mockResolvedValue(undefined)
 })
 
 describe('queryDiscogs', () => {
@@ -116,7 +89,6 @@ describe('queryDiscogs', () => {
           genre: 'Jazz, Hard Bop'
         }
       })
-      expect(mockBrowserPool.acquire).not.toHaveBeenCalled()
       // Full ranked hit list (not just the selected one) is kept for the platform table.
       expect(result.rawItems).toHaveLength(2)
       expect(result.rawItems?.[0]).toMatchObject({ id: 2, title: 'Wrong - Album', catno: 'OTHER-1', uri: '/release/2' })
@@ -289,23 +261,37 @@ describe('queryDiscogs', () => {
       expect(result.details).toEqual({ label: null, format: null, country: null, released: null, genre: null })
     })
 
-    it('falls back to web scraping when the API fails', async () => {
-      mockThrottledFetch.mockResolvedValue({ ok: false, status: 500 })
-      const { page, browser } = createDiscogsPage()
-      mockBrowserPool.acquire.mockResolvedValue({ browser, page })
+    it('returns an error without a token and never fetches', async () => {
+      mockGetSetting.mockReturnValue(undefined)
 
-      const result = await queryDiscogs('UCCG-90530')
+      const result = await queryDiscogs('NO-TOKEN')
 
-      expect(result).toMatchObject({
-        platform: 'discogs',
-        name: 'Some Album',
-        artist: 'Some Artist',
-        coverUrl: 'https://cdn.discogs.com/cover.jpg',
-        link: 'https://www.discogs.com/release/123456',
-        status: 'found'
+      expect(result).toMatchObject({ platform: 'discogs', status: 'error', error: 'No Discogs API token' })
+      expect(mockThrottledFetch).not.toHaveBeenCalled()
+    })
+
+    it('returns an error when the API fails instead of scraping the web', async () => {
+      mockThrottledFetch.mockRejectedValue(new Error('API unreachable'))
+
+      const result = await queryDiscogs('API-DOWN')
+
+      expect(result).toMatchObject({ platform: 'discogs', status: 'error', error: 'API unreachable' })
+      expect(mockThrottledFetch.mock.calls.every(([, url]: [string, string]) => url.startsWith('https://api.discogs.com'))).toBe(true)
+    })
+
+    it('caches results under the api context, never the removed web context', async () => {
+      mockThrottledFetch.mockImplementation(async (_domain: string, url: string) => {
+        if (url.includes('/database/search')) {
+          return okJson({ results: [{ id: 7, title: 'Artist - Cached Album', catno: 'API-CONTEXT', uri: '/release/7' }] })
+        }
+        return okJson({})
       })
-      expect(page.setCookie).not.toHaveBeenCalled()
-      expect(mockBrowserPool.release).toHaveBeenCalledWith(browser, page)
+
+      await queryDiscogs('API-CONTEXT')
+
+      const { getCachedQueryResult } = await import('../src/main/queries/cache')
+      expect(getCachedQueryResult('discogs', 'API-CONTEXT', 'api')?.status).toBe('found')
+      expect(getCachedQueryResult('discogs', 'API-CONTEXT', 'web')).toBeNull()
     })
   })
 
@@ -414,62 +400,6 @@ describe('queryDiscogs', () => {
 
       const lookup = await queryDiscogsByBarcode('4988006812345')
       expect(lookup.status).toBe('error')
-      expect(mockBrowserPool.acquire).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('web path', () => {
-    it('returns not_found when the page shows no results', async () => {
-      mockGetSetting.mockImplementation((key: string) => {
-        if (key === 'discogsToken') return undefined
-        return undefined
-      })
-      const { page, browser } = createDiscogsPage()
-      page.waitForSelector.mockRejectedValue(new Error('timeout'))
-      page.$ = vi.fn().mockResolvedValue(null)
-      mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-      const result = await queryDiscogs('NOPE-1')
-      expect(result.status).toBe('not_found')
-      expect(mockBrowserPool.release).toHaveBeenCalledWith(browser, page)
-    })
-
-    it('returns not_found when no result list item exists', async () => {
-      mockGetSetting.mockImplementation((key: string) => (key === 'discogsToken' ? undefined : undefined))
-      const { page, browser } = createDiscogsPage()
-      page.waitForSelector.mockRejectedValue(new Error('timeout'))
-      page.$ = vi.fn().mockResolvedValue(null)
-      mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-      const result = await queryDiscogs('NOPE-1')
-      expect(result.status).toBe('not_found')
-    })
-
-    it('uses DOM extraction first and skips LLM when the name is found', async () => {
-      mockGetSetting.mockImplementation((key: string) => (key === 'discogsToken' ? undefined : undefined))
-      const { page, browser } = createDiscogsPage()
-      mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-      const result = await queryDiscogs('UCCG-90530')
-      expect(result.name).toBe('Some Album')
-    })
-
-    it('returns not_found when DOM extraction misses the name and never invokes LLM', async () => {
-      mockGetSetting.mockImplementation((key: string) => (key === 'discogsToken' ? undefined : undefined))
-      const { page, browser, firstResult } = createDiscogsPage()
-      firstResult.$eval.mockResolvedValue(null)
-      mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-      const result = await queryDiscogs('UCCG-90530')
-      expect(result.status).toBe('not_found')
-    })
-
-    it('returns a query error when both API and web fail', async () => {
-      mockThrottledFetch.mockRejectedValue(new Error('API unreachable'))
-      mockBrowserPool.acquire.mockRejectedValue(new Error('browser crashed'))
-
-      const result = await queryDiscogs('UCCG-90530')
-      expect(result).toMatchObject({ platform: 'discogs', status: 'error', error: 'browser crashed' })
     })
   })
 
@@ -490,6 +420,5 @@ describe('queryDiscogs', () => {
     const second = await queryDiscogs('CACHED-1')
     expect(second).toEqual(first)
     expect(mockThrottledFetch.mock.calls.length).toBe(callsAfterFirst)
-    expect(mockBrowserPool.acquire).not.toHaveBeenCalled()
   })
 })

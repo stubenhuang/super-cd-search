@@ -1,14 +1,12 @@
 import { getSetting } from '../settings'
 import { throttledFetch } from '../throttle'
-import { browserPool } from '../browser'
-import { gotoWithAbort, throwIfAborted } from '../browser/abort'
+import { throwIfAborted } from '../browser/abort'
 import { convertToUSDWithFallback, type Currency } from '../currency'
 import type { QueryResult } from './types'
 import type { CDDetails, RawItem } from '../../shared/types'
 import { notFound, withRawItems } from './types'
 import { runPlatformQuery } from './runner'
 import { cacheQueryResult } from './cache'
-import { waitForResultOrNoResult } from './wait'
 import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
 import { logger } from '../logger'
 
@@ -402,69 +400,21 @@ export async function queryDiscogsByBarcode(barcode: string): Promise<DiscogsBar
   }
 }
 
-async function queryDiscogsWeb(catalogNumber: string, signal?: AbortSignal): Promise<QueryResult> {
-  const { browser, page } = await browserPool.acquire(signal)
-
-  try {
-    const searchUrl = `${DISCOGS_WEB_URL}/search/?q=&type=release&catno=${encodeURIComponent(catalogNumber)}`
-    await gotoWithAbort(page, searchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }, signal)
-
-    // Wait for results to load (fails fast when the empty state appears).
-    await waitForResultOrNoResult(page, { resultSelector: 'div[role="listitem"]', timeoutMs: 4000 })
-
-    // Find first result item
-    const firstResult = await page.$('div[role="listitem"]')
-    if (!firstResult) {
-      return notFound('discogs')
-    }
-
-    // Extract data using updated selectors for new Discogs layout
-    const name = await firstResult.$eval('a[aria-label^="Release:"]', el => el.textContent?.trim() || null).catch(() => null)
-    const artist = await firstResult.$eval('a[aria-label^="Artist:"]', el => el.textContent?.trim() || null).catch(() => null)
-    const coverUrl = await firstResult.$eval('img', el => el.getAttribute('src')).catch(() => null)
-    let link = await firstResult.$eval('a[href*="/release/"]', el => el.getAttribute('href')).catch(() => null)
-
-    if (!name) {
-      return notFound('discogs')
-    }
-
-    return withRawItems({
-      platform: 'discogs',
-      name,
-      artist,
-      priceMin: null,  // Price only available via API
-      priceMax: null,
-      coverUrl,
-      link: link ? `${DISCOGS_WEB_URL}${link}` : null,
-      status: 'found'
-    }, [{ title: name, cover_image: coverUrl, uri: link }])
-  } finally {
-    await browserPool.release(browser, page)
-  }
-}
-
+/**
+ * The official Discogs API is the only search source here (barcode lookup has
+ * its own `no_token` outcome). Missing token / API failure becomes an
+ * (uncached) error result via runPlatformQuery; the search-source gate normally
+ * keeps such a query from being scheduled at all.
+ */
 export function queryDiscogs(catalogNumber: string, signal?: AbortSignal): Promise<QueryResult> {
   const token = getSetting('discogsToken')
   return runPlatformQuery(catalogNumber, signal, {
     platform: 'discogs',
     tag: 'queries.discogs',
-    cacheContext: token ? 'api' : 'web',
-    run: async (runSignal) => {
-      logger.debug('queries.discogs', 'query mode', { catalogNumber, hasApiToken: !!token })
-      if (!token) return queryDiscogsWeb(catalogNumber, runSignal)
-
-      try {
-        return await queryDiscogsApi(catalogNumber, token, runSignal)
-      } catch (err) {
-        throwIfAborted(runSignal)
-        logger.warn('queries.discogs', 'API failed, falling back to web scraping', { catalogNumber, error: errorMessage(err) })
-        try {
-          return await queryDiscogsWeb(catalogNumber, runSignal)
-        } catch (webErr) {
-          throwIfAborted(runSignal)
-          throw webErr
-        }
-      }
+    cacheContext: 'api',
+    run: (runSignal) => {
+      if (!token) throw new Error('No Discogs API token')
+      return queryDiscogsApi(catalogNumber, token, runSignal)
     }
   })
 }

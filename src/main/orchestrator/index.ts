@@ -25,7 +25,10 @@ function readGateSettings(): GateSettings {
     llm: getSetting('llm') as LLMSettings | undefined,
     proxyEnabled: getSetting('proxyEnabled'),
     proxyHost: getSetting('proxyHost'),
-    proxyPort: getSetting('proxyPort')
+    proxyPort: getSetting('proxyPort'),
+    discogsToken: getSetting('discogsToken'),
+    ebayClientId: getSetting('ebayClientId'),
+    ebayClientSecret: getSetting('ebayClientSecret')
   }
 }
 
@@ -315,9 +318,10 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
       throw new Error(`Maximum ${MAX_SEARCH_INPUT_CATALOGS} catalog numbers allowed`)
     }
 
-    // LLM-backed Japanese sources only run when the LLM and the proxy are on.
-    // This is a read-only projection: the persisted searchPlatforms selection
-    // stays untouched, so turning the switches back on restores the channels.
+    // Gated sources (LLM/proxy for the Japanese sites, API credentials for
+    // Discogs/eBay) never reach a query. This is a read-only projection: the
+    // persisted searchPlatforms selection stays untouched, so filling the
+    // credentials or turning the switches back on restores the channels.
     const eligible = filterAllowedPlatforms(platforms, readGateSettings())
     if (eligible.length !== platforms.length) {
       logger.debug('orchestrator', 'search sources gated', {

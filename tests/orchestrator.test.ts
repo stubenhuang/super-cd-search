@@ -39,7 +39,7 @@ vi.mock('../src/main/settings', () => ({
   updateSettings: vi.fn()
 }))
 
-/** Settings that let all five LLM-backed sources through the gate. */
+/** Settings that let every gated source through (LLM/proxy and API credentials). */
 const openGate: Record<string, unknown> = {
   llm: {
     enabled: true,
@@ -50,7 +50,10 @@ const openGate: Record<string, unknown> = {
   },
   proxyEnabled: true,
   proxyHost: '127.0.0.1',
-  proxyPort: 1080
+  proxyPort: 1080,
+  discogsToken: 'discogs-token',
+  ebayClientId: 'ebay-id',
+  ebayClientSecret: 'ebay-secret'
 }
 
 import {
@@ -465,6 +468,61 @@ describe('executeBatchQuery', () => {
 
       expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
       expect(progressPlatforms()).not.toContain('kojima')
+    })
+  })
+
+  describe('API credential gate for Discogs/eBay', () => {
+    const progressPlatforms = () => sendMock.mock.calls
+      .map(([, payload]) => payload as Record<string, unknown>)
+      .filter(p => p.event === 'query:result')
+      .map(p => String(p.platform))
+
+    it('drops Discogs when its token is missing', async () => {
+      mockGetSetting.mockImplementation((key: string) => key === 'discogsToken' ? undefined : openGate[key])
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS.filter(p => p !== 'discogs'))
+      expect(mockQueryDiscogs).not.toHaveBeenCalled()
+      expect(progressPlatforms()).not.toContain('discogs')
+    })
+
+    it('drops eBay when either OAuth half is missing', async () => {
+      mockGetSetting.mockImplementation((key: string) => key === 'ebayClientSecret' ? '' : openGate[key])
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS.filter(p => p !== 'ebay'))
+      expect(mockQueryEbay).not.toHaveBeenCalled()
+      expect(progressPlatforms()).not.toContain('ebay')
+    })
+
+    it('throws when both default API sources lack credentials', async () => {
+      mockGetSetting.mockImplementation((key: string) =>
+        ['discogsToken', 'ebayClientId', 'ebayClientSecret'].includes(key) ? undefined : openGate[key])
+      await expect(executeBatchQuery(['X-1'], ['discogs', 'ebay'])).rejects.toThrow('No platforms selected')
+      expect(mockQueryDiscogs).not.toHaveBeenCalled()
+      expect(mockQueryEbay).not.toHaveBeenCalled()
+    })
+
+    it('does not reuse archived results for missing-credential channels', async () => {
+      mockGetSetting.mockImplementation((key: string) => key === 'discogsToken' ? undefined : openGate[key])
+      mockLoadArchivedFoundResults.mockResolvedValue(new Map([
+        ['X-1', new Map([['discogs', found('discogs')]])]
+      ]))
+
+      const results = await executeBatchQuery(['X-1'], ['discogs', 'ebay'])
+
+      expect(results[0].results.map(r => r.platform)).toEqual(['ebay'])
+      expect(mockQueryDiscogs).not.toHaveBeenCalled()
+      expect(progressPlatforms()).not.toContain('discogs')
+    })
+
+    it('restores both channels once credentials are filled', async () => {
+      const results = await executeBatchQuery(['X-1'], ['discogs', 'ebay'])
+      expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
+      expect(mockQueryDiscogs).toHaveBeenCalledTimes(1)
+      expect(mockQueryEbay).toHaveBeenCalledTimes(1)
     })
   })
 })

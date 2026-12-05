@@ -19,8 +19,7 @@ import { logger } from '../logger'
  * - `tag` keeps the log tags (`queries.cdjapan`, …) unchanged;
  * - `cacheContext` namespaces cache entries per lookup variant (undefined →
  *   `default`, which is what `cache.ts` already defaults to);
- * - `run` holds the platform-specific scrape, including the API→web fallbacks
- *   of Discogs/eBay;
+ * - `run` holds the platform-specific lookup (official API or page scrape);
  * - `mapError` lets a platform turn its own deadline into a retryable result
  *   without re-implementing the wrapper.
  */

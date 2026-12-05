@@ -1,16 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { okJson, runWithFakeTimers } from './helpers/ipc'
+import { okJson } from './helpers/ipc'
 
-const { mockGetSetting, mockThrottledFetch, mockBrowserPool, mockConvert } = vi.hoisted(() => ({
+const { mockGetSetting, mockThrottledFetch, mockConvert } = vi.hoisted(() => ({
   mockGetSetting: vi.fn(),
   mockThrottledFetch: vi.fn(),
-  mockBrowserPool: { acquire: vi.fn(), release: vi.fn() },
   mockConvert: vi.fn(async (amount: number) => amount),
 }))
 
 vi.mock('../src/main/settings', () => ({ getSetting: mockGetSetting }))
 vi.mock('../src/main/throttle', () => ({ throttledFetch: mockThrottledFetch }))
-vi.mock('../src/main/browser', () => ({ browserPool: mockBrowserPool }))
 vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mockConvert }))
 
 type EbayModule = typeof import('../src/main/queries/ebay')
@@ -20,54 +18,6 @@ async function loadEbay(): Promise<EbayModule> {
   return await import('../src/main/queries/ebay')
 }
 
-
-
-interface EbayPageState {
-  bodyByDomain: Record<string, { home?: string; search?: string }>
-  defaultBody: string
-  dollarResults: Record<string, unknown>
-  dollarDollarResults: Record<string, unknown[]>
-  firstItemValues: Record<string, unknown>
-  contentHtml: string
-}
-
-function createEbayPage(overrides: Partial<EbayPageState> = {}) {
-  const state: EbayPageState = {
-    bodyByDomain: {},
-    defaultBody: 'normal page',
-    dollarResults: {},
-    dollarDollarResults: {},
-    firstItemValues: {},
-    contentHtml: '<html></html>',
-    ...overrides
-  }
-
-  const firstItem = {
-    $eval: vi.fn(async (selector: string) => state.firstItemValues[selector] ?? null)
-  }
-
-  const page = {
-    setExtraHTTPHeaders: vi.fn().mockResolvedValue(undefined),
-    setCookie: vi.fn().mockResolvedValue(undefined),
-    goto: vi.fn(async (url: string) => {
-      const hostname = new URL(url).hostname
-      const phase = url.includes('/sch/i.html') ? 'search' : 'home'
-      state.defaultBody = state.bodyByDomain[hostname]?.[phase] ?? state.defaultBody
-    }),
-    waitForSelector: vi.fn().mockResolvedValue({}),
-    evaluate: vi.fn(async () => state.defaultBody),
-    $: vi.fn(async (selector: string) => state.dollarResults[selector] ?? null),
-    $$: vi.fn(async (selector: string) => state.dollarDollarResults[selector] ?? []),
-    content: vi.fn(async () => state.contentHtml),
-    evaluateHandle: vi.fn(async () => firstItem),
-    viewport: vi.fn(() => ({ width: 1920, height: 1080 })),
-    mouse: { move: vi.fn().mockResolvedValue(undefined) },
-    close: vi.fn().mockResolvedValue(undefined)
-  }
-
-  return { page, state, firstItem }
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   mockGetSetting.mockImplementation((key: string) => {
@@ -75,34 +25,26 @@ beforeEach(() => {
     if (key === 'ebayClientSecret') return 'client-secret'
     return undefined
   })
-  mockBrowserPool.acquire.mockResolvedValue({ browser: {}, page: {} })
-  mockBrowserPool.release.mockResolvedValue(undefined)
 })
 
-describe('queryEbay', () => {
+describe('queryEbay (official Browse API only)', () => {
   it('clears the item-details cache', async () => {
     const { clearItemDetailsCache } = await loadEbay()
     clearItemDetailsCache()
   })
 
-  it('returns not_found without API credentials (web no results)', async () => {
-    mockGetSetting.mockImplementation((key: string) => {
-      if (key === 'ebayClientId') return undefined
-      if (key === 'ebayClientSecret') return undefined
-      return undefined
-    })
+  it('returns an error without API credentials and never fetches', async () => {
+    mockGetSetting.mockReturnValue(undefined)
     const { queryEbay } = await loadEbay()
-    const { page, browser } = createEbayPage()
-    page.$ = vi.fn(async (selector: string) =>
-      selector.includes('srp-rail__no-results') ? {} : null
-    )
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
 
-    const result = await runWithFakeTimers(() => queryEbay('ABC-123'))
+    const result = await queryEbay('NO-CREDENTIALS')
 
-    expect(result.status).toBe('not_found')
-    expect(page.setCookie).not.toHaveBeenCalled()
-    expect(mockBrowserPool.release).toHaveBeenCalledWith(browser, page)
+    expect(result).toMatchObject({
+      platform: 'ebay',
+      status: 'error',
+      error: 'No eBay API credentials'
+    })
+    expect(mockThrottledFetch).not.toHaveBeenCalled()
   })
 
   it('queries the API and maps items, prices and details to USD', async () => {
@@ -154,7 +96,8 @@ describe('queryEbay', () => {
       status: 'found',
       details: { format: 'CD', label: 'Label X', released: '2023', genre: 'Rock', country: 'Japan' }
     })
-    expect(mockBrowserPool.acquire).not.toHaveBeenCalled()
+    expect(result.rawItems).toHaveLength(2)
+    expect(mockThrottledFetch.mock.calls.every(([, url]: [string, string]) => url.startsWith('https://api.ebay.com'))).toBe(true)
   })
 
   it('returns not_found when the API has no items', async () => {
@@ -202,117 +145,17 @@ describe('queryEbay', () => {
     expect(mockThrottledFetch.mock.calls.some(([, url]) => url.includes('/item/'))).toBe(false)
   })
 
-  it('extracts item data from the web when the API fails', async () => {
+  it('returns an error when the API fails instead of scraping the web', async () => {
     const { queryEbay } = await loadEbay()
-    mockThrottledFetch.mockRejectedValue(new Error('token endpoint down'))
-    const { page, browser, state, firstItem } = createEbayPage()
-    state.dollarDollarResults['.srp-results .s-item'] = [firstItem]
-    state.firstItemValues = {
-      '.s-item__title, h3, [class*="title"]': 'Web Album',
-      img: 'https://i.ebayimg.com/web.jpg',
-      'a[href*="/itm/"], a': 'https://www.ebay.com/itm/777',
-      '.s-item__price, [class*="price"]': '$9.99 to $12.99'
-    }
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryEbay('ABC-123'))
-
-    expect(result).toMatchObject({
-      name: 'Web Album',
-      priceMin: 9.99,
-      priceMax: 12.99,
-      coverUrl: 'https://i.ebayimg.com/web.jpg',
-      link: 'https://www.ebay.com/itm/777',
-      status: 'found'
+    mockThrottledFetch.mockImplementation(async (_domain: string, url: string) => {
+      if (url.includes('/identity/v1/oauth2/token')) return okJson({ access_token: 't', expires_in: 3600 })
+      throw new Error('api down')
     })
-  })
 
-  it('parses non-USD prices from the web and converts currency', async () => {
-    const { queryEbay } = await loadEbay()
-    mockThrottledFetch.mockRejectedValue(new Error('api down'))
-    const { page, browser, state, firstItem } = createEbayPage()
-    state.dollarDollarResults['.srp-results .s-item'] = [firstItem]
-    state.firstItemValues = {
-      '.s-item__title, h3, [class*="title"]': 'Euro Album',
-      '.s-item__price, [class*="price"]': '€10.50'
-    }
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
+    const result = await queryEbay('API-DOWN')
 
-    const result = await runWithFakeTimers(() => queryEbay('ABC-123'))
-    expect(result.priceMin).toBe(10.5)
-    expect(mockConvert).toHaveBeenCalledWith(10.5, 'EUR')
-  })
-
-  it('falls back to item link traversal when standard selectors miss', async () => {
-    const { queryEbay } = await loadEbay()
-    mockThrottledFetch.mockRejectedValue(new Error('api down'))
-    const { page, browser, state, firstItem } = createEbayPage()
-    const itemLink = {
-      evaluateHandle: vi.fn(async () => firstItem)
-    }
-    state.dollarResults['a[href*="/itm/"]'] = itemLink
-    state.firstItemValues = {
-      '.s-item__title, h3, [class*="title"]': 'Traversal Album',
-      'a[href*="/itm/"], a': '/itm/555'
-    }
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryEbay('ABC-123'))
-    expect(result.name).toBe('Traversal Album')
-    expect(itemLink.evaluateHandle).toHaveBeenCalled()
-  })
-
-  it('returns not_found when the web card has no title and never invokes LLM', async () => {
-    const { queryEbay } = await loadEbay()
-    mockThrottledFetch.mockRejectedValue(new Error('api down'))
-    const { page, browser, state, firstItem } = createEbayPage()
-    state.dollarDollarResults['.srp-results .s-item'] = [firstItem]
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryEbay('ABC-123'))
-    expect(result.status).toBe('not_found')
-  })
-
-  it('tries alternative domains when the main domain blocks', async () => {
-    const { queryEbay } = await loadEbay()
-    mockThrottledFetch.mockRejectedValue(new Error('api down'))
-    const { page, browser, state, firstItem } = createEbayPage()
-    state.bodyByDomain = {
-      'www.ebay.com': { home: 'Just a moment...', search: 'Just a moment...' },
-      'www.ebay.co.uk': { home: 'normal', search: 'normal' }
-    }
-    state.dollarDollarResults['.srp-results .s-item'] = [firstItem]
-    state.firstItemValues = { '.s-item__title, h3, [class*="title"]': 'UK Album' }
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryEbay('ABC-123'))
-    expect(result.name).toBe('UK Album')
-    expect(page.goto.mock.calls.some(([url]: string[]) => url.includes('ebay.co.uk'))).toBe(true)
-  })
-
-  it('returns not_found when every domain blocks', async () => {
-    const { queryEbay } = await loadEbay()
-    mockThrottledFetch.mockRejectedValue(new Error('api down'))
-    const { page, browser, state } = createEbayPage()
-    state.bodyByDomain = {
-      'www.ebay.com': { home: 'Just a moment...', search: 'Just a moment...' },
-      'www.ebay.co.uk': { home: 'Just a moment...', search: 'Just a moment...' },
-      'www.ebay.de': { home: 'Just a moment...', search: 'Just a moment...' },
-      'www.ebay.ca': { home: 'Just a moment...', search: 'Just a moment...' }
-    }
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryEbay('ABC-123'))
-    expect(result.status).toBe('not_found')
-  })
-
-  it('returns a query error when both API and web fail', async () => {
-    const { queryEbay } = await loadEbay()
-    mockThrottledFetch.mockRejectedValue(new Error('api down'))
-    mockBrowserPool.acquire.mockRejectedValue(new Error('no browsers'))
-
-    const result = await queryEbay('ABC-123')
-    expect(result).toMatchObject({ platform: 'ebay', status: 'error', error: 'no browsers' })
+    expect(result).toMatchObject({ platform: 'ebay', status: 'error', error: 'api down' })
+    expect(mockThrottledFetch.mock.calls.every(([, url]: [string, string]) => url.startsWith('https://api.ebay.com'))).toBe(true)
   })
 
   it('uses cached access tokens when still valid', async () => {
@@ -351,6 +194,19 @@ describe('queryEbay', () => {
     const second = await queryEbay('CACHED-2')
     expect(second).toEqual(first)
     expect(mockThrottledFetch.mock.calls.length).toBe(callsAfterFirst)
-    expect(mockBrowserPool.acquire).not.toHaveBeenCalled()
+  })
+
+  it('caches results under the api context, never the removed web context', async () => {
+    const { queryEbay } = await loadEbay()
+    mockThrottledFetch.mockImplementation(async (_domain: string, url: string) => {
+      if (url.includes('/identity/v1/oauth2/token')) return okJson({ access_token: 't', expires_in: 3600 })
+      return okJson({ itemSummaries: [{ title: 'Cached Item' }] })
+    })
+
+    await queryEbay('API-CONTEXT')
+
+    const { getCachedQueryResult } = await import('../src/main/queries/cache')
+    expect(getCachedQueryResult('ebay', 'API-CONTEXT', 'api')?.status).toBe('found')
+    expect(getCachedQueryResult('ebay', 'API-CONTEXT', 'web')).toBeNull()
   })
 })

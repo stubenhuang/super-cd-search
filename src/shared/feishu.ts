@@ -177,7 +177,7 @@ export type FeishuRecordFields = Record<string, FeishuFieldValue>
  */
 export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
   discogs: ['id', 'title', 'catno', 'year', 'format', 'cover_image', 'uri', 'communityHave', 'communityWant'],
-  ebay: ['title', 'imageUrl', 'itemWebUrl', 'priceValue', 'priceCurrency', 'priceText'],
+  ebay: ['title', 'imageUrl', 'itemWebUrl', 'priceValue', 'priceCurrency'],
   kojima: ['name', 'coverUrl', 'link', 'price'],
   cdjapan: ['name', 'artist', 'coverUrl', 'releaseDate', 'priceText', 'priceCurrency', 'format'],
   xianyu: ['title', 'priceCNY', 'url', 'coverUrl'],
