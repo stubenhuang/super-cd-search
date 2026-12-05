@@ -103,7 +103,7 @@ const searchTool = () => agentOptions().tools as Array<Record<string, unknown>> 
   errorFunction: (ctx: { context: { lastError?: WsaClientError } }, err: unknown) => string
   execute: (input: unknown, ctx?: { context: unknown }, details?: { signal?: AbortSignal }) => Promise<string>
 }>[]
-const runOptions = () => m.runFn.mock.calls[0][2] as { context: { hits: WsaHit[]; searchCount: number; site?: string; siteFailure?: WsaClientError; lastError?: WsaClientError }; maxTurns: number; signal: AbortSignal }
+const runOptions = () => m.runFn.mock.calls[0][2] as { context: { hits: WsaHit[]; searchCount: number; site?: string; siteFailure?: WsaClientError; allowRefinements: boolean; lastError?: WsaClientError }; maxTurns: number; signal: AbortSignal }
 const runInput = () => m.runFn.mock.calls[0][1] as string
 
 beforeEach(() => {
@@ -248,10 +248,10 @@ describe('search_web tool', () => {
   })
 
   it('carries the same Site restriction into the context, input and every refinement', async () => {
-    const site = 'www.hmv.co.jp|tower.jp'
+    const site = 'www.hmv.co.jp'
     await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit()], llm, 'sk-test', site)
     expect(runOptions().context).toMatchObject({ site })
-    expect(runInput()).toContain(`Site restriction (all searches): ${site}`)
+    expect(runInput()).toContain(`Site restriction (single hostname, applies to every search in this run): ${site}`)
     expect(agentOptions().instructions).toContain('do not add "site:"')
     const ctx = runOptions().context
     const controller = new AbortController()
@@ -261,12 +261,27 @@ describe('search_web tool', () => {
     expect(m.mockSearchWsa).toHaveBeenCalledWith('UCCG-90530 CD', 'sk-test', site, controller.signal)
   })
 
+  it('refuses refinements in a single-site probe run', async () => {
+    await runYuanbaoAgent(
+      'UCCG-90530', 'Artist Album', [hit()], llm, 'sk-test', 'www.hmv.co.jp', undefined,
+      { allowRefinements: false }
+    )
+    expect(runOptions().context.allowRefinements).toBe(false)
+    expect(agentOptions().instructions).toContain('search_web is disabled')
+    expect(agentOptions().instructions).not.toContain('At most 2 additional searches')
+    const ctx = runOptions().context
+    const text = await searchTool()[0].execute({ query: 'better query' }, { context: ctx })
+    expect(text).toContain('search_web is disabled in this probe run')
+    expect(m.mockSearchWsa).not.toHaveBeenCalled()
+    expect(ctx.searchCount).toBe(1)
+  })
+
   it('blocks further paid searches after a Site restriction failure', async () => {
-    const site = 'www.hmv.co.jp|tower.jp'
+    const site = 'www.hmv.co.jp'
     await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit()], llm, 'sk-test', site)
     const ctx = runOptions().context
     const tool = searchTool()[0]
-    const error = new WsaClientError('元宝搜索在限定站点内没有命中', 'business', 'SiteNoResults')
+    const error = new WsaClientError('元宝搜索参数不合法：单域名 Site 仍报错', 'business', 'InvalidParameter')
     tool.errorFunction({ context: ctx }, error)
     expect(ctx.siteFailure).toBe(error)
     const text = await tool.execute({ query: 'another refinement' }, { context: ctx })
@@ -275,23 +290,23 @@ describe('search_web tool', () => {
   })
 
   it('surfaces a site failure when the agent concludes found=false', async () => {
-    const error = new WsaClientError('元宝搜索在限定站点内没有命中', 'business', 'SiteNoResults')
+    const error = new WsaClientError('元宝搜索参数不合法：单域名 Site 仍报错', 'business', 'InvalidParameter')
     m.runFn.mockImplementationOnce((_agent, _input, options: { context: { siteFailure?: WsaClientError } }) => {
       options.context.siteFailure = error
       return Promise.resolve({ finalOutput: answer({ found: false }), state: {} })
     })
     await expect(runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test', 'tower.jp'))
-      .rejects.toMatchObject({ kind: 'business', code: 'SiteNoResults' })
+      .rejects.toMatchObject({ kind: 'business', code: 'InvalidParameter' })
   })
 
   it('prefers a site failure when the agent only offers low-confidence items', async () => {
-    const error = new WsaClientError('元宝搜索在限定站点内没有命中', 'business', 'SiteNoResults')
+    const error = new WsaClientError('元宝搜索参数不合法：单域名 Site 仍报错', 'business', 'InvalidParameter')
     m.runFn.mockImplementationOnce((_agent, _input, options: { context: { siteFailure?: WsaClientError } }) => {
       options.context.siteFailure = error
       return Promise.resolve({ finalOutput: answer({ items: [item({ confidence: 0.5 })] }), state: {} })
     })
     await expect(runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test', 'tower.jp'))
-      .rejects.toMatchObject({ kind: 'business', code: 'SiteNoResults' })
+      .rejects.toMatchObject({ kind: 'business', code: 'InvalidParameter' })
   })
 })
 

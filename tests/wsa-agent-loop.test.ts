@@ -109,10 +109,10 @@ describe('runYuanbaoAgent with the real SDK loop', () => {
       { toolCall: 'third' },
       { content: JSON.stringify(final) }
     ])
-    const result = await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit('https://shop.example.com/seed')], { ...llm, apiBaseUrl: baseURL }, 'sk-test', 'www.hmv.co.jp|tower.jp')
+    const result = await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit('https://shop.example.com/seed')], { ...llm, apiBaseUrl: baseURL }, 'sk-test', 'www.hmv.co.jp')
 
     expect(mockSearchWsa).toHaveBeenCalledTimes(MAX_AGENT_SEARCHES - 1)
-    for (const call of mockSearchWsa.mock.calls) expect(call[2]).toBe('www.hmv.co.jp|tower.jp')
+    for (const call of mockSearchWsa.mock.calls) expect(call[2]).toBe('www.hmv.co.jp')
     expect(result.hits.map(h => h.url)).toEqual([
       'https://shop.example.com/seed',
       'https://shop.example.com/first',
@@ -156,5 +156,28 @@ describe('runYuanbaoAgent with the real SDK loop', () => {
     await startServer([{ content: JSON.stringify(final) }])
     const result = await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit('https://shop.example.com/seed')], { ...llm, apiBaseUrl: baseURL }, 'sk-test')
     expect(result.extraction).toEqual({ found: false, items: [] })
+  })
+
+  it('refuses search_web in a real SDK probe run', async () => {
+    const final = {
+      found: true,
+      items: [{
+        name: 'Album', artist: 'Artist',
+        details: { label: null, format: null, country: null, released: null, genre: null },
+        priceMin: null, priceMax: null, currency: null,
+        link: 'https://shop.example.com/seed', coverUrl: null,
+        evidenceIndex: 0, confidence: 0.9
+      }]
+    }
+    await startServer([{ toolCall: 'refine' }, { content: JSON.stringify(final) }])
+    const result = await runYuanbaoAgent(
+      'UCCG-90530', 'Artist Album', [hit('https://shop.example.com/seed')],
+      { ...llm, apiBaseUrl: baseURL }, 'sk-test', 'www.hmv.co.jp', undefined,
+      { allowRefinements: false }
+    )
+    expect(result.extraction.items).toHaveLength(1)
+    expect(mockSearchWsa).not.toHaveBeenCalled()
+    const toolText = bodies[1].messages.filter((msg: { role?: string }) => msg.role === 'tool').at(-1) as { content?: string } | undefined
+    expect(toolText?.content).toContain('search_web is disabled in this probe run')
   })
 })

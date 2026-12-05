@@ -3,7 +3,6 @@ import {
   DEFAULT_WSA_SITES,
   DEFAULT_WSA_SETTINGS,
   MAX_WSA_SITES,
-  buildWsaSite,
   isHostAllowed,
   parseWsaSites,
   resolveWsaSettings
@@ -17,7 +16,7 @@ describe('WSA site defaults', () => {
     ])
     expect(DEFAULT_WSA_SETTINGS.sites).toBe(DEFAULT_WSA_SITES.join('\n'))
     expect(MAX_WSA_SITES).toBe(5)
-    expect(buildWsaSite(DEFAULT_WSA_SETTINGS.sites)).toBe(DEFAULT_WSA_SITES.join('|'))
+    expect(parseWsaSites(DEFAULT_WSA_SETTINGS.sites)).toEqual([...DEFAULT_WSA_SITES])
   })
 })
 
@@ -35,7 +34,6 @@ describe('parseWsaSites', () => {
   it('never emits exclusion syntax or a value with a colon / slash', () => {
     const sites = parseWsaSites('Site=exclude:qq.com|sohu.com\ntower.jp')
     expect(sites).toEqual(['sohu.com', 'tower.jp'])
-    expect(buildWsaSite('Site=exclude:qq.com|sohu.com')).toBe('sohu.com')
     expect(sites.join('|')).not.toMatch(/[/:]/)
   })
 
@@ -60,12 +58,15 @@ describe('parseWsaSites', () => {
   })
 })
 
-describe('buildWsaSite', () => {
-  it('returns undefined for empty or fully invalid input', () => {
-    expect(buildWsaSite('')).toBeUndefined()
-    expect(buildWsaSite('   \n , | ')).toBeUndefined()
-    expect(buildWsaSite('localhost')).toBeUndefined()
-    expect(buildWsaSite(null)).toBeUndefined()
+describe('probe candidates', () => {
+  it('returns an ordered list of single hostnames, never a joined Site value', () => {
+    expect(parseWsaSites('')).toEqual([])
+    expect(parseWsaSites('   \n , | ')).toEqual([])
+    expect(parseWsaSites('localhost')).toEqual([])
+    expect(parseWsaSites(null)).toEqual([])
+    for (const site of parseWsaSites(DEFAULT_WSA_SETTINGS.sites)) {
+      expect(site).not.toMatch(/[|/:]/)
+    }
   })
 })
 
@@ -74,7 +75,7 @@ describe('resolveWsaSettings', () => {
     expect(resolveWsaSettings()).toEqual(DEFAULT_WSA_SETTINGS)
     expect(resolveWsaSettings({ apiKey: 'sk-test' })).toEqual({ ...DEFAULT_WSA_SETTINGS, apiKey: 'sk-test' })
     expect(resolveWsaSettings({ sites: '' }).sites).toBe('')
-    expect(buildWsaSite(resolveWsaSettings({ sites: '' }).sites)).toBeUndefined()
+    expect(parseWsaSites(resolveWsaSettings({ sites: '' }).sites)).toEqual([])
   })
 
   it('falls back for malformed scalars and clips overlength text', () => {

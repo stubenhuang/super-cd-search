@@ -609,7 +609,7 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-apify.png') })
   checkScreenshot('Apify 设置分区', join(ARTIFACTS, 'shot-6b-apify.png'))
 
-  // 6b-2b. The WSA section owns the configurable Site allowlist for 元宝搜索.
+  // 6b-2b. The WSA section owns the ordered single-domain probe list for 元宝搜索.
   const wsaNav = window.locator('.settings-nav-item', { hasText: '元宝搜索 (WSA)' })
   check('设置导航出现「元宝搜索 (WSA)」分区', (await wsaNav.count()) === 1)
   await wsaNav.click()
@@ -622,8 +622,13 @@ try {
   check('限定站点默认包含五个精确主机名',
     ['kojimarokuon.com', 'www.hmv.co.jp', 'shopping.yahoo.co.jp', 'www.cdjapan.co.jp', 'tower.jp']
       .every(host => wsaSitesText.includes(host)), wsaSitesText)
-  check('WSA 分区显示本次实际发送的 Site',
-    (await window.locator('[data-field="wsa-sites-effective"]').innerText()).includes('kojimarokuon.com|'))
+  const wsaEffectiveText = await window.locator('[data-field="wsa-sites-effective"]').innerText()
+  const wsaHosts = ['kojimarokuon.com', 'www.hmv.co.jp', 'shopping.yahoo.co.jp', 'www.cdjapan.co.jp', 'tower.jp']
+  const wsaPositions = wsaHosts.map(host => wsaEffectiveText.indexOf(host))
+  check('WSA 分区显示依次尝试的域名（按顺序、找到即停）',
+    wsaEffectiveText.includes('依次尝试的域名') && !wsaEffectiveText.includes('|') &&
+    wsaPositions.every((position, index) => position >= 0 && (index === 0 || position > wsaPositions[index - 1])),
+    wsaEffectiveText)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-wsa.png') })
   checkScreenshot('元宝搜索 (WSA) 设置分区', join(ARTIFACTS, 'shot-6b-wsa.png'))
 

@@ -16,7 +16,7 @@ import { logger } from '../logger'
 import { searchWsa, WsaClientError, type WsaHit } from './client'
 import { buildWsaEvidence, normalizeWsaExtraction, WSA_MIN_CONFIDENCE, type WsaExtraction } from './extract'
 
-/** Total SearchPro calls across the seeded search and the agent's refinements. */
+/** SearchPro calls in ONE agent run: the seed counts as 1, plus at most 2 refinements. */
 export const MAX_AGENT_SEARCHES = 3
 export const MAX_AGENT_TURNS = 6
 const AGENT_TIMEOUT_MS = 180_000
@@ -27,21 +27,27 @@ const INPUT_EVIDENCE_CONTENT = 1500
 /** Structural subset of the SDK's ToolCallDetails (not re-exported by @openai/agents). */
 interface ToolCallSignal { signal?: AbortSignal }
 
+export interface YuanbaoAgentOptions {
+  /** Probe runs are one seed + one judgement; search_web is refused. */
+  allowRefinements?: boolean
+}
+
 export interface YuanbaoAgentContext {
   apiKey: string
   signal?: AbortSignal
-  /** Same normalized `Site` value for every refinement search. */
+  /** Single hostname used by every search in this run. */
   site?: string
-  /** A site-restriction failure stops further paid searches. */
+  /** A site-restriction failure stops further paid refinements in this run. */
   siteFailure?: WsaClientError
   /** Accumulated, URL-deduplicated evidence. Indices are global and stable. */
   hits: WsaHit[]
   searchCount: number
+  allowRefinements: boolean
   lastError?: WsaClientError
 }
 
 export interface YuanbaoAgentResult {
-  extraction: WsaExtraction | null
+  extraction: WsaExtraction
   hits: WsaHit[]
 }
 
@@ -146,18 +152,26 @@ const OUTPUT_SCHEMA: JsonSchemaDefinition = {
   }
 }
 
-const INSTRUCTIONS = `You identify EVERY high-confidence CD product from web-search evidence and return structured metadata for each one in "items".
+function buildInstructions(site?: string, allowRefinements = true): string {
+  const searchRule = allowRefinements
+    ? '- If the evidence is weak or ambiguous, call search_web with a BETTER query: quote the exact album title, add the catalog number, add "CD", label, release year, or a relevant site/language. Never repeat an identical query. At most 2 additional searches are available in this run; call it only when it can change the answer.'
+    : '- This is a single-site probe run: search_web is disabled. Conclude from the existing evidence only; a separate final run may refine the query.'
+  const siteRule = site
+    ? '\n- All searches are restricted to one configured Japanese CD site; do not add "site:" operators or other domains to the query.'
+    : ''
+  return `You identify EVERY high-confidence CD product from web-search evidence and return structured metadata for each one in "items".
 - The Catalog Number is the primary disambiguation key. The starting keyword (artist and/or album title) is only a hint from an earlier search.
 - Cross-check the evidence: name, artist, and ideally the catalog number must point at the SAME release. When several releases match, prefer the one whose evidence mentions the catalog number. General web results often omit the catalog number, so do not require it, but never accept a different release just because the album title looks similar.
 - The number of results is not limited: different product pages or different shops selling the same edition each get their own "items" entry with their own [i], price and currency. Do not force yourself to pick a single product, and never reuse one [i] for two entries.
 - Give each entry a "confidence" NUMBER in [0, 1] (not a string or a percentage): 0.9-1.0 when the evidence states the catalog number and name/artist/format agree; ${WSA_MIN_CONFIDENCE}-0.9 when name + artist + CD/format strongly match but the evidence omits the catalog number. Omit anything below ${WSA_MIN_CONFIDENCE}: mere title similarity, a different release or reissue, a blog/aggregator, an untrustworthy price/currency, or contradictory evidence. Only list products with confidence >= ${WSA_MIN_CONFIDENCE}; do not inflate every score to 1.0. The host re-checks this same fixed threshold and discards low-confidence entries.
-- If the evidence is weak or ambiguous, call search_web with a BETTER query: quote the exact album title, add the catalog number, add "CD", label, release year, or a relevant site/language. Never repeat an identical query. At most 2 additional searches are available; call it only when it can change the answer.
+${searchRule}
 - Use ONLY the numbered evidence blocks. Evidence indices are global and stable; [i] maps directly to "evidenceIndex". "link" must be copied verbatim from that block's url. Never invent fields, prices, a currency, an URL, or an image URL.
 - "name", "artist" and the five detail fields come from evidence only: normalize country/genre to English, format to Discogs style ("CD, Album"), released to an ISO date or year; use null when unclear. Do not copy the input keyword into these fields unless evidence supports it.
 - "priceMin"/"priceMax" are numbers in the ORIGINAL currency (no symbols, no commas). "currency" must be one of JPY | CNY | USD | EUR | GBP. Set all three to null when no believable price appears; never guess a currency from the site's domain and never convert currencies.
 - "coverUrl" must be an http/https image URL or null.
 - Set "found" to true if and only if "items" is non-empty. When no product qualifies, output found=false and items=[] (do not pad the list with a low-confidence product).
-- Produce the final structured output directly; do not explain yourself.`
+- Produce the final structured output directly; do not explain yourself.${siteRule}`
+}
 
 function hitKey(hit: WsaHit): string {
   return hit.url ?? (hit.title ? `title:${hit.title}|${hit.site ?? ''}` : '')
@@ -186,7 +200,7 @@ function searchErrorFunction(runContext: RunContext<YuanbaoAgentContext>, error:
   if (error instanceof WsaClientError) {
     if (ctx) {
       ctx.lastError = error
-      if (ctx.site && (error.code === 'InvalidParameter' || error.code === 'SiteNoResults')) {
+      if (ctx.site && error.code === 'InvalidParameter') {
         ctx.siteFailure = error
       }
     }
@@ -197,7 +211,7 @@ function searchErrorFunction(runContext: RunContext<YuanbaoAgentContext>, error:
 
 const searchWebTool = tool({
   name: 'search_web',
-  description: 'Run one additional SearchPro web search with a refined query and return newly found numbered evidence. Limited use: only when the current evidence cannot identify the release.',
+  description: 'Run one additional SearchPro web search with a refined query and return newly found numbered evidence. Limited use: only when the current evidence cannot identify the release. Disabled during single-site probe runs.',
   strict: false,
   parameters: {
     type: 'object',
@@ -219,6 +233,9 @@ const searchWebTool = tool({
       : {}
     const query = typeof args.query === 'string' ? args.query.trim() : ''
     if (!query) return 'Invalid search_web call: "query" must be a non-empty string.'
+    if (!ctx.allowRefinements) {
+      return 'search_web is disabled in this probe run. Conclude from the existing evidence; refinements happen only in the final orchestration.'
+    }
     if (ctx.searchCount >= MAX_AGENT_SEARCHES) {
       return `Search budget exhausted (${MAX_AGENT_SEARCHES} SearchPro calls in total). Conclude from the existing evidence.`
     }
@@ -250,7 +267,7 @@ const searchWebTool = tool({
 function buildAgentInput(catalogNumber: string, keyword: string, hits: readonly WsaHit[], site?: string): string {
   return `Catalog Number (primary disambiguation key): ${catalogNumber}
 Starting keyword (artist and/or album title from an earlier search): ${keyword}
-Site restriction (all searches): ${site ?? 'none (full web)'}
+Site restriction (single hostname, applies to every search in this run): ${site ?? 'none (full web)'}
 
 Current evidence (SearchPro results):
 ${buildWsaEvidence(hits, INPUT_EVIDENCE_CONTENT) || '(no evidence yet; call search_web with a refined query)'}
@@ -283,7 +300,8 @@ function mapAgentError(err: unknown, ctx: YuanbaoAgentContext, signal?: AbortSig
 
 /**
  * Run a bounded agent loop over the initial SearchPro evidence. The first search
- * is done by queryYuanbao; the agent may add at most MAX_AGENT_SEARCHES - 1
+ * is done by the caller; probe runs (allowRefinements: false) only judge the
+ * evidence, while the final run may add at most MAX_AGENT_SEARCHES - 1
  * refinement searches before producing one structured final output.
  */
 export async function runYuanbaoAgent(
@@ -293,12 +311,14 @@ export async function runYuanbaoAgent(
   llm: LLMSettings | undefined,
   apiKey: string,
   site?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: YuanbaoAgentOptions = {}
 ): Promise<YuanbaoAgentResult> {
   throwIfAborted(signal)
   if (!llm?.apiKey || !llm.apiBaseUrl || !llm.model) {
     throw new WsaClientError('请先在「LLM 配置」中填好 API Base URL、API Key 与 Model', 'missing_llm')
   }
+  const allowRefinements = options.allowRefinements !== false
   const ctx: YuanbaoAgentContext = {
     apiKey,
     signal,
@@ -306,6 +326,7 @@ export async function runYuanbaoAgent(
     siteFailure: undefined,
     hits: [...initialHits],
     searchCount: 1,
+    allowRefinements,
     lastError: undefined
   }
   const client = new OpenAI({
@@ -329,9 +350,7 @@ export async function runYuanbaoAgent(
   })
   const agent = new Agent<YuanbaoAgentContext, JsonSchemaDefinition>({
     name: 'Yuanbao CD release identifier',
-    instructions: site
-      ? `${INSTRUCTIONS}\n- All searches are restricted to the configured Japanese CD sites; do not add "site:" operators or other domains to the query.`
-      : INSTRUCTIONS,
+    instructions: buildInstructions(site, allowRefinements),
     model: llm.model,
     tools: [searchWebTool],
     outputType: OUTPUT_SCHEMA
@@ -341,7 +360,8 @@ export async function runYuanbaoAgent(
     model: llm.model,
     initialHits: initialHits.length,
     site: site ?? null,
-    siteCount: site ? site.split('|').length : 0
+    siteCount: site ? 1 : 0,
+    allowRefinements
   })
   try {
     const result = await withTimeout(

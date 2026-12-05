@@ -1,22 +1,24 @@
 import type { LLMSettings, QueryResult } from '../../shared/types'
 import { errorMessage } from '../../shared/utils'
-import { buildWsaSite, resolveWsaSettings } from '../../shared/wsa'
+import { parseWsaSites, resolveWsaSettings } from '../../shared/wsa'
 import { getSetting } from '../settings'
 import { logger } from '../logger'
-import { WsaClientError, searchWsa } from '../wsa/client'
+import { WsaClientError } from '../wsa/client'
 import { runYuanbaoAgent } from '../wsa/agent'
 import { extractionToQueryResult, selectWsaItems, wsaItemsToRawItems } from '../wsa/extract'
+import { probeWsaSites } from '../wsa/probe'
+import { throwIfAborted } from '../browser/abort'
 import { runPlatformQuery } from './runner'
-import { queryError, withRawItems } from './types'
+import { notFound, queryError, withRawItems } from './types'
 
 /**
- * 元宝搜索 source: a site-restricted seeded SearchPro search on the shared
- * phase-one keyword, then an agent loop that may refine the query up to
- * MAX_AGENT_SEARCHES times in total before producing ONE structured QueryResult
- * with one evidence row per high-confidence item (a pure not_found when none
- * qualify). `catalogNumber` stays the cache key and is the agent's primary
- * disambiguation clue. Both the seed and every refinement carry the same `Site`
- * value built from the configurable hostname list.
+ * 元宝搜索 source: probe the configured hostnames one at a time (SearchPro
+ * accepts only one domain per `Site`), judging each probe with an agent until
+ * one domain yields high-confidence products. A final agent run on that domain
+ * may refine the query, reusing the probe's seed without another paid search.
+ * ONE structured QueryResult carries one evidence row per high-confidence item;
+ * a pure not_found when no domain qualifies. `catalogNumber` stays the cache
+ * key and is the agent's primary disambiguation clue.
  *
  * Opt-in paid source; a missing WSA key or incomplete LLM config short-circuits
  * before any request is made. `llm.enabled` (the smart-generation switch) is
@@ -30,8 +32,8 @@ export function queryYuanbao(
   return runPlatformQuery(catalogNumber, signal, {
     platform: 'yuanbao',
     tag: 'queries.yuanbao',
-    // Multi-item evidence; wsa-v5 held a single row without confidence.
-    cacheContext: 'wsa-v6',
+    // Single-domain probe; wsa-v6 and earlier held the multi-domain Site result.
+    cacheContext: 'wsa-v7',
     mapError: (err) => queryError('yuanbao', err instanceof WsaClientError
       ? err.message
       : `元宝搜索失败：${errorMessage(err)}`),
@@ -47,24 +49,44 @@ export function queryYuanbao(
         throw new WsaClientError('请先在「LLM 配置」中填好 API Base URL、API Key 与 Model', 'missing_llm')
       }
 
-      const site = buildWsaSite(wsa.sites)
-      logger.debug('queries.yuanbao', 'site restriction', {
+      const sites = parseWsaSites(wsa.sites)
+      logger.debug('queries.yuanbao', 'site order', {
         catalogNumber,
-        site: site ?? null,
-        siteCount: site ? site.split('|').length : 0
+        siteCount: sites.length,
+        fullWeb: sites.length === 0
       })
-      const initialHits = await searchWsa(keyword, wsa.apiKey, site, runSignal)
-      logger.debug('queries.yuanbao', 'seed search', {
-        catalogNumber, keyword, pageCount: initialHits.length, site: site ?? null
+      const probe = await probeWsaSites({
+        catalogNumber, keyword, sites, apiKey: wsa.apiKey, llm, signal: runSignal
       })
-      const { extraction, hits } = await runYuanbaoAgent(
-        catalogNumber, keyword, initialHits, llm, wsa.apiKey, site, runSignal
+      if (probe.status === 'empty') {
+        logger.debug('queries.yuanbao', 'no high-confidence item on any site', {
+          catalogNumber, attempts: probe.attempts
+        })
+        return notFound('yuanbao')
+      }
+
+      const { site, hits: seed, extraction: probeExtraction } = probe.match
+      throwIfAborted(runSignal)
+      // Reuse the already-paid seed; only this final run may add refinements,
+      // and always on the winning hostname.
+      const final = await runYuanbaoAgent(
+        catalogNumber, keyword, seed, llm, wsa.apiKey, site, runSignal
       )
-      const result = await extractionToQueryResult(extraction)
+      // If the final run degrades, fall back to the probe conclusion as a PAIR
+      // (same seed, matching evidence indices), without another paid call.
+      const effective = final.extraction.found
+        ? final
+        : { extraction: probeExtraction, hits: seed }
+      if (!final.extraction.found) {
+        logger.debug('queries.yuanbao', 'final agent found nothing, reusing probe conclusion', {
+          catalogNumber, site: site ?? null
+        })
+      }
+      const result = await extractionToQueryResult(effective.extraction)
       // A pure not_found carries no evidence rows; otherwise every high-confidence
       // item gets its own row in the detail panel and the resultsJson archive.
       if (result.status !== 'found') return result
-      return withRawItems(result, wsaItemsToRawItems(selectWsaItems(hits, extraction)))
+      return withRawItems(result, wsaItemsToRawItems(selectWsaItems(effective.hits, effective.extraction)))
     }
   })
 }

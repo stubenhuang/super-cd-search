@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import type { Settings, BarcodeProvider, SettingsTransferResult } from './electron-api'
 import type { ApifySettings, FeishuSettings, WsaSettings } from '../../shared/types'
 import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
-import { buildWsaSite, DEFAULT_WSA_SETTINGS } from '../../shared/wsa'
+import { parseWsaSites, DEFAULT_WSA_SETTINGS } from '../../shared/wsa'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { useI18n } from './i18n'
@@ -630,7 +630,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
               />
               <div className="st-field-hint">{t('wsa.sitesHint')}</div>
               <div className="st-field-hint" data-field="wsa-sites-effective">
-                {t('wsa.sitesEffective')} {buildWsaSite(wsa.sites) ?? t('wsa.sitesCleared')}
+                {t('wsa.sitesEffective')} {parseWsaSites(wsa.sites).join(' → ') || t('wsa.sitesCleared')}
               </div>
             </div>
           </div>

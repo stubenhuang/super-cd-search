@@ -14,9 +14,10 @@ export const DEFAULT_WSA_SITES = [
 ] as const
 
 /**
- * The official docs only document multi-domain `Site` for `exclude:` (max five)
- * and one domain for "指定网址搜索". Cap the undocumented allowlist usage at the
- * same documented ceiling, which also bounds the `Site` string length.
+ * Official "指定网址搜索" only accepts one domain per request (only the
+ * `exclude:` mode documents up to five). Five is the number of candidate
+ * hostnames we probe in order, and therefore the paid-search ceiling:
+ * ≤5 probes + ≤2 refinements after a high-confidence hit.
  */
 export const MAX_WSA_SITES = 5
 
@@ -25,7 +26,6 @@ const MAX_SITES_TEXT = 2000
 const HOSTNAME_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/
 const SPLIT_RE = /[\s,|;、，；]+/
-const SITE_RE = /^[a-z0-9.-]+(?:\|[a-z0-9.-]+)*$/
 
 /**
  * Defaults for the 元宝搜索 (WSA SearchPro) source. The service API KEY is only
@@ -60,8 +60,9 @@ export function resolveWsaSettings(raw?: Partial<WsaSettings> | null): WsaSettin
 
 /**
  * Free-form settings text (or any malformed legacy value) -> normalized,
- * ordered and deduplicated hostnames. Never returns anything that could turn
- * `Site` into the documented `exclude:` filter mode.
+ * ordered, deduplicated single hostnames. The order is the probe order; each
+ * entry is sent as one `Site` value, never joined with `|`. Nothing here can
+ * turn `Site` into the documented `exclude:` filter mode.
  */
 export function parseWsaSites(raw: unknown): string[] {
   if (typeof raw !== 'string') return []
@@ -91,16 +92,10 @@ export function parseWsaSites(raw: unknown): string[] {
   return out
 }
 
-/** One `Site` value for a single SearchPro request, or undefined for full-web. */
-export function buildWsaSite(raw: unknown): string | undefined {
-  const site = parseWsaSites(raw).join('|')
-  return site && SITE_RE.test(site) ? site : undefined
-}
-
 /**
- * Local safety net for the undocumented multi-domain `Site` usage: match the
- * hit URL's hostname, never the `WsaHit.site` display label. The dotted
- * boundary prevents `evilwww.hmv.co.jp` from matching `www.hmv.co.jp`.
+ * Local safety net for a single-domain `Site` request: match the hit URL's
+ * hostname, never the `WsaHit.site` display label. The dotted boundary
+ * prevents `evilwww.hmv.co.jp` from matching `www.hmv.co.jp`.
  */
 export function isHostAllowed(value: string | null | undefined, sites: readonly string[]): boolean {
   if (!value || sites.length === 0) return false
