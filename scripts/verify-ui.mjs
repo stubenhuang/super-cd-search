@@ -24,6 +24,7 @@
  *                                               a shared header (no H scroll)
  *   artifacts/ui/shot-8-summary-narrow.png     the same table at the 900px min
  *                                               window (still one line per row)
+ *   artifacts/ui/shot-8c-image-resolution.png   入库弹窗候选图分辨率与放大镜
  *   artifacts/ui/shot-8c-cover-preview.png     入库弹窗封面大图预览
  *   artifacts/ui/shot-7-platform-detail.png    expanded per-platform detail panel
  *   artifacts/ui/shot-10-listing-workspace.png  上架工作区（mock 归档数据）
@@ -701,19 +702,19 @@ try {
     await window.electronAPI.updateSettings({ searchPlatforms: ['discogs', 'ebay'] })
   })
 
-  // 8-pre. Stub cover bytes + local clarity verdicts so the 入库 dialog can
-  //        show every candidate's blur badge and a zoomable preview offline.
-  const clarityStubbed = await app.evaluate(({ ipcMain }, { tiny }) => {
+  // 8-pre. Stub cover bytes + sizes so the 入库 dialog can show each
+  //        candidate's resolution and a zoomable preview offline.
+  const resolutionStubbed = await app.evaluate(({ ipcMain }, { tiny }) => {
     if (!ipcMain || typeof ipcMain.handle !== 'function') return false
-    for (const channel of ['fetchImage', 'image:clarity', 'image:original']) ipcMain.removeHandler(channel)
+    for (const channel of ['fetchImage', 'image:resolution', 'image:original']) ipcMain.removeHandler(channel)
     ipcMain.handle('fetchImage', () => ({ base64: tiny, mimeType: 'image/png' }))
-    ipcMain.handle('image:clarity', (_event, url) => url.includes('ebay')
-      ? { status: 'ok', width: 200, height: 200, level: 'blurry', resolutionTier: 'low', blurScore: 18, laplacianVariance: 25, lumaStdDev: 30, reason: null }
-      : { status: 'ok', width: 800, height: 800, level: 'clear', resolutionTier: 'high', blurScore: 82, laplacianVariance: 1200, lumaStdDev: 48, reason: null })
+    ipcMain.handle('image:resolution', (_event, url) => url.includes('ebay')
+      ? { width: 200, height: 200 }
+      : { width: 800, height: 800 })
     ipcMain.handle('image:original', () => ({ base64: tiny, mimeType: 'image/png' }))
     return true
   }, { tiny: TINY_PNG })
-  check('主进程打桩封面清晰度与原图（无需网络）', clarityStubbed)
+  check('主进程打桩封面分辨率与原图（无需网络）', resolutionStubbed)
 
   // 8. A real result card from the seeded cache must render correctly.
   await window.locator('.left-panel .catalog-input').fill(SEEDED_CATALOG)
@@ -917,54 +918,58 @@ try {
       (await window.locator('.archive-modal .archive-paste-button').count()) === 1)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-8c-archive.png') })
   checkScreenshot('入库弹窗新增字段', join(ARTIFACTS, 'shot-8c-archive.png'))
-  // 8c-clarity. Every candidate reports its blur verdict; the magnifier opens
-  //             a zoomable original preview without selecting the radio.
-  const badgeTexts = await window.locator('.archive-modal .archive-clarity-badge').allInnerTexts()
-  check('每个候选封面都显示清晰度与分辨率',
-    badgeTexts.length === 2 && badgeTexts.some(text => text.includes('清晰') && text.includes('800×800')) &&
-      badgeTexts.some(text => text.includes('模糊') && text.includes('200×200')),
-    JSON.stringify(badgeTexts))
-  const selectedSummary = await window.locator('.archive-modal .archive-clarity-selected').innerText()
-  check('弹窗显示当前选中图片的清晰度',
-    selectedSummary.includes('当前选中图片') && selectedSummary.includes('清晰') && selectedSummary.includes('800×800'),
-    selectedSummary.slice(0, 100))
-  check('每个候选都有放大镜按钮',
-    (await window.locator('.archive-modal .archive-clarity-zoom').count()) === 2)
+  // 8c-resolution. Every candidate shows only its resolution + magnifier;
+  //                no blur verdict, score or "当前选中图片" summary anywhere.
+  const resolutionTexts = await window.locator('.archive-modal .archive-image-resolution').allInnerTexts()
+  check('每个候选封面只显示分辨率',
+    resolutionTexts.length === 2 && resolutionTexts.includes('800×800') && resolutionTexts.includes('200×200') &&
+      !resolutionTexts.some(text => text.includes('清晰') || text.includes('模糊')),
+    JSON.stringify(resolutionTexts))
+  const imageAreaText = await window.locator('.archive-modal .archive-images').innerText()
+  check('图片区不再显示清晰度 / 评分 / 汇总提示',
+    !imageAreaText.includes('清晰度') && !imageAreaText.includes('清晰') && !imageAreaText.includes('模糊') &&
+      (await window.locator('.archive-modal .archive-clarity-selected').count()) === 0,
+    imageAreaText.slice(0, 120))
+  check('每个候选都有常显的放大镜按钮',
+    (await window.locator('.archive-modal .archive-image-zoom').count()) === 2 &&
+      (await window.locator('.archive-modal .archive-image-zoom').first().evaluate(el => getComputedStyle(el).opacity)) === '1')
 
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-8c-image-resolution.png') })
+  checkScreenshot('入库弹窗候选图分辨率与放大镜', join(ARTIFACTS, 'shot-8c-image-resolution.png'))
   const selectedRadioBefore = await window.locator('.archive-modal input[name="archive-image"]:checked').count()
-  await window.locator('.archive-modal .archive-clarity-zoom').first().click()
-  await window.waitForSelector('.archive-clarity-preview', { timeout: 5000 })
-  const previewSrc = await window.locator('.archive-clarity-preview-img').getAttribute('src')
-  const previewMeta = await window.locator('.archive-clarity-preview-meta').innerText()
-  check('放大镜打开原图预览并显示清晰度指标',
+  await window.locator('.archive-modal .archive-image-zoom').first().click()
+  await window.waitForSelector('.archive-image-preview', { timeout: 5000 })
+  const previewSrc = await window.locator('.archive-image-preview-img').getAttribute('src')
+  const previewMeta = await window.locator('.archive-image-preview-meta').innerText()
+  check('放大镜打开原图预览且只显示分辨率',
     !!previewSrc && previewSrc.startsWith('data:image/png;base64,') &&
-      previewMeta.includes('清晰') && previewMeta.includes('800×800') &&
+      previewMeta.includes('800×800') && !previewMeta.includes('清晰度') && !previewMeta.includes('清晰') &&
       (await window.locator('.archive-modal').count()) === 1 &&
       (await window.locator('.archive-modal input[name="archive-image"]:checked').count()) === selectedRadioBefore,
     `${String(previewSrc).slice(0, 40)} / ${previewMeta.slice(0, 80)}`)
-  const scaleOf = () => window.locator('.archive-clarity-preview-img').evaluate(el => {
+  const scaleOf = () => window.locator('.archive-image-preview-img').evaluate(el => {
     const matrix = new DOMMatrixReadOnly(getComputedStyle(el).transform)
     return matrix.a
   })
-  await window.locator('.archive-clarity-preview-zoom-in').click()
+  await window.locator('.archive-image-preview-zoom-in').click()
   const zoomedScale = await scaleOf()
   check('放大按钮改变预览缩放', zoomedScale > 1, String(zoomedScale))
-  await window.locator('.archive-clarity-preview-zoom-reset').click()
+  await window.locator('.archive-image-preview-zoom-reset').click()
   check('适应窗口恢复 100%', Math.abs((await scaleOf()) - 1) < 0.01)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-8c-cover-preview.png') })
   checkScreenshot('入库弹窗封面大图预览', join(ARTIFACTS, 'shot-8c-cover-preview.png'))
   await window.keyboard.press('Escape')
   check('Esc 只关闭大图预览、不关闭入库弹窗',
-    (await window.locator('.archive-clarity-preview').count()) === 0 &&
+    (await window.locator('.archive-image-preview').count()) === 0 &&
       (await window.locator('.archive-modal').count()) === 1)
   await window.waitForTimeout(150) // focus is restored on the next animation frame
-  const focusReturned = await window.evaluate(() => document.activeElement?.classList.contains('archive-clarity-zoom'))
+  const focusReturned = await window.evaluate(() => document.activeElement?.classList.contains('archive-image-zoom'))
   check('关闭预览后焦点回到放大镜按钮', focusReturned === true)
-  await window.locator('.archive-modal .archive-clarity-zoom').first().click()
-  await window.waitForSelector('.archive-clarity-preview', { timeout: 5000 })
-  await window.locator('.archive-clarity-preview-overlay').click({ position: { x: 5, y: 5 } })
+  await window.locator('.archive-modal .archive-image-zoom').first().click()
+  await window.waitForSelector('.archive-image-preview', { timeout: 5000 })
+  await window.locator('.archive-image-preview-overlay').click({ position: { x: 5, y: 5 } })
   check('点击预览遮罩只关闭预览',
-    (await window.locator('.archive-clarity-preview').count()) === 0 &&
+    (await window.locator('.archive-image-preview').count()) === 0 &&
       (await window.locator('.archive-modal').count()) === 1)
 
 
@@ -985,20 +990,17 @@ try {
   check('粘贴图片成为选中的本地图片',
     (await window.locator('.archive-modal .archive-image-option.selected img[src^="data:image/png"]').count()) === 1)
   // The URL thumbs also use data:image/png (stub), so wait for the local label
-  // and the finished Canvas verdict before reading the selected badge.
+  // and the finished local size read before checking the resolution line.
   await window.waitForSelector('.archive-modal .archive-image-option.selected .archive-image-local-label', { timeout: 5000 })
   await window.waitForFunction(() => {
-    const badge = document.querySelector('.archive-modal .archive-image-option.selected .archive-clarity-badge')
-    return !!badge && !(badge.textContent || '').includes('检测中')
+    const line = document.querySelector('.archive-modal .archive-image-option.selected .archive-image-resolution')
+    return !!line && !(line.textContent || '').includes('读取中')
   }, null, { timeout: 5000 })
-  const localBadge = await window.locator('.archive-modal .archive-image-option.selected .archive-clarity-badge').innerText()
-  const localSummary = await window.locator('.archive-modal .archive-clarity-selected').innerText()
-  check('本地粘贴图片也给出清晰度反馈（1x1 图为未知）',
-    localBadge.includes('未知') && localSummary.includes('清晰度未知'),
-    `${localBadge} / ${localSummary}`)
-  await window.locator('.archive-modal .archive-image-option.selected .archive-clarity-zoom').click()
-  await window.waitForSelector('.archive-clarity-preview', { timeout: 5000 })
-  const localPreviewSrc = await window.locator('.archive-clarity-preview-img').getAttribute('src')
+  const localResolution = await window.locator('.archive-modal .archive-image-option.selected .archive-image-resolution').innerText()
+  check('本地粘贴图片也只显示分辨率（1x1）', localResolution.includes('1×1'), localResolution)
+  await window.locator('.archive-modal .archive-image-option.selected .archive-image-zoom').click()
+  await window.waitForSelector('.archive-image-preview', { timeout: 5000 })
+  const localPreviewSrc = await window.locator('.archive-image-preview-img').getAttribute('src')
   check('本地图片预览直接使用内存 dataUrl',
     !!localPreviewSrc && localPreviewSrc.startsWith('data:image/png;base64,'),
     String(localPreviewSrc).slice(0, 40))

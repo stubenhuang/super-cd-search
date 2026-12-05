@@ -89,13 +89,13 @@ vi.mock('../src/main/image', () => ({
   downloadImage: mockDownloadImage
 }))
 
-const { mockAnalyzeCoverClarity, mockGetOriginalCover } = vi.hoisted(() => ({
-  mockAnalyzeCoverClarity: vi.fn(),
+const { mockGetCoverResolution, mockGetOriginalCover } = vi.hoisted(() => ({
+  mockGetCoverResolution: vi.fn(),
   mockGetOriginalCover: vi.fn()
 }))
 
-vi.mock('../src/main/image/clarity', () => ({
-  analyzeCoverClarity: mockAnalyzeCoverClarity,
+vi.mock('../src/main/image/resolution', () => ({
+  getCoverResolution: mockGetCoverResolution,
   getOriginalCover: mockGetOriginalCover
 }))
 
@@ -132,7 +132,7 @@ vi.mock('../src/main/logger', () => ({
 import { registerSettingsIpc } from '../src/main/ipc/settings'
 import { registerOrchestratorIpc } from '../src/main/ipc/orchestrator'
 import { registerImageIpc } from '../src/main/ipc/image'
-import { registerCoverClarityIpc } from '../src/main/ipc/cover-clarity'
+import { registerCoverResolutionIpc } from '../src/main/ipc/cover-resolution'
 import { registerCurrencyIpc } from '../src/main/ipc/currency'
 import { registerEnrichmentIpc } from '../src/main/ipc/enrich'
 import { registerLoggingIpc } from '../src/main/ipc/log'
@@ -275,22 +275,20 @@ describe('registerImageIpc', () => {
   })
 })
 
-describe('registerCoverClarityIpc', () => {
+describe('registerCoverResolutionIpc', () => {
   beforeEach(() => {
-    mockAnalyzeCoverClarity.mockResolvedValue({ status: 'ok', level: 'clear', width: 800, height: 800 })
+    mockGetCoverResolution.mockResolvedValue({ width: 800, height: 800 })
     mockGetOriginalCover.mockResolvedValue({ base64: 'AQID', mimeType: 'image/png' })
   })
 
-  it('forwards a public cover URL to the local clarity analysis', async () => {
-    registerCoverClarityIpc()
-    expect(await handler('image:clarity')(null, 'https://example.com/a.png')).toEqual({
-      status: 'ok', level: 'clear', width: 800, height: 800
-    })
-    expect(mockAnalyzeCoverClarity).toHaveBeenCalledWith('https://example.com/a.png', false)
+  it('forwards a public cover URL to the local size read', async () => {
+    registerCoverResolutionIpc()
+    expect(await handler('image:resolution')(null, 'https://example.com/a.png')).toEqual({ width: 800, height: 800 })
+    expect(mockGetCoverResolution).toHaveBeenCalledWith('https://example.com/a.png', false)
   })
 
   it('returns the untouched original bytes for the preview', async () => {
-    registerCoverClarityIpc()
+    registerCoverResolutionIpc()
     expect(await handler('image:original')(null, 'https://example.com/a.png')).toEqual({
       base64: 'AQID', mimeType: 'image/png'
     })
@@ -298,12 +296,12 @@ describe('registerCoverClarityIpc', () => {
   })
 
   it('rejects private, non-http and non-string URLs on both channels', async () => {
-    registerCoverClarityIpc()
+    registerCoverResolutionIpc()
     for (const url of ['http://127.0.0.1/private.png', 'file:///etc/passwd', 42]) {
-      expect(await handler('image:clarity')(null, url)).toBeNull()
+      expect(await handler('image:resolution')(null, url)).toBeNull()
       expect(await handler('image:original')(null, url)).toBeNull()
     }
-    expect(mockAnalyzeCoverClarity).not.toHaveBeenCalled()
+    expect(mockGetCoverResolution).not.toHaveBeenCalled()
     expect(mockGetOriginalCover).not.toHaveBeenCalled()
   })
 })

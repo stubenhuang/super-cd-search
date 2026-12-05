@@ -1,20 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import type { ClarityLevel, CoverClarity } from '../../shared/image-clarity'
-import { useI18n, type TranslationKey } from './i18n'
-
-export const CLARITY_LABEL_KEYS = {
-  clear: 'archive.clarity.clear',
-  fair: 'archive.clarity.fair',
-  blurry: 'archive.clarity.blurry',
-  unknown: 'archive.clarity.unknown'
-} as const satisfies Record<ClarityLevel, TranslationKey>
+import type { ImageResolution } from '../../shared/image-resolution'
+import { useI18n } from './i18n'
 
 export type PreviewSource =
-  | { kind: 'url'; url: string; clarity: CoverClarity | null; fallback: string | null }
-  | { kind: 'local'; dataUrl: string; clarity: CoverClarity | null }
+  | { kind: 'url'; url: string; resolution: ImageResolution | null; fallback: string | null }
+  | { kind: 'local'; dataUrl: string; resolution: ImageResolution | null }
 
-interface ArchiveClarityPreviewProps {
+interface ArchiveImagePreviewProps {
   source: PreviewSource
   /** Zoom button to restore focus to when the preview closes. */
   trigger: HTMLElement | null
@@ -35,7 +28,7 @@ function clampZoom(value: number): number {
  * the dialog's 720px / 68vh body. Escape is handled by the dialog (capture),
  * which closes this layer first.
  */
-export function ArchiveClarityPreview({ source, trigger, onClose }: ArchiveClarityPreviewProps) {
+export function ArchiveImagePreview({ source, trigger, onClose }: ArchiveImagePreviewProps) {
   const { t } = useI18n()
   const [imageData, setImageData] = useState<string | null>(null)
   const [loadState, setLoadState] = useState<'loading' | 'ok' | 'error'>('loading')
@@ -114,29 +107,24 @@ export function ArchiveClarityPreview({ source, trigger, onClose }: ArchiveClari
     }
   }
 
-  const clarity = source.clarity
-  const levelLabel = t(CLARITY_LABEL_KEYS[clarity?.level ?? 'unknown'])
-  const metrics = clarity && clarity.width > 0
-    ? t('archive.clarity.detail', { width: clarity.width, height: clarity.height, score: clarity.blurScore })
-    : t('archive.clarity.checking')
+  const resolution = source.resolution
 
   return (
     <div
-      className="archive-clarity-preview-overlay"
+      className="archive-image-preview-overlay"
       onClick={event => { if (event.target === event.currentTarget) onClose() }}
     >
-      <div className="archive-clarity-preview" role="dialog" aria-modal="true" aria-label={t('archive.preview.title')}>
-        <div className="archive-clarity-preview-header">
-          <div className="archive-clarity-preview-title">{t('archive.preview.title')}</div>
-          <div className="archive-clarity-preview-meta">
-            <span className={`archive-clarity-level is-${clarity?.level ?? 'unknown'}`}>{levelLabel}</span>
-            <span>{metrics}</span>
-            <span className="archive-clarity-preview-hint">{t('archive.preview.hint')}</span>
+      <div className="archive-image-preview" role="dialog" aria-modal="true" aria-label={t('archive.preview.title')}>
+        <div className="archive-image-preview-header">
+          <div className="archive-image-preview-title">{t('archive.preview.title')}</div>
+          <div className="archive-image-preview-meta">
+            {resolution && <span>{t('archive.resolution', { width: resolution.width, height: resolution.height })}</span>}
+            <span className="archive-image-preview-hint">{t('archive.preview.hint')}</span>
           </div>
           <button
             ref={closeRef}
             type="button"
-            className="archive-clarity-preview-close"
+            className="archive-image-preview-close"
             title={t('archive.preview.close')}
             aria-label={t('archive.preview.close')}
             onClick={onClose}
@@ -150,7 +138,7 @@ export function ArchiveClarityPreview({ source, trigger, onClose }: ArchiveClari
 
         <div
           ref={stageRef}
-          className="archive-clarity-preview-stage"
+          className="archive-image-preview-stage"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -158,7 +146,7 @@ export function ArchiveClarityPreview({ source, trigger, onClose }: ArchiveClari
         >
           {imageData && (
             <img
-              className="archive-clarity-preview-img"
+              className="archive-image-preview-img"
               src={imageData}
               alt=""
               draggable={false}
@@ -166,10 +154,10 @@ export function ArchiveClarityPreview({ source, trigger, onClose }: ArchiveClari
             />
           )}
           {loadState !== 'ok' && (
-            <div className="archive-clarity-preview-status">
+            <div className="archive-image-preview-status">
               {loadState === 'loading' ? t('archive.preview.loading') : t('archive.preview.loadFailed')}
               {loadState === 'error' && (
-                <button type="button" className="archive-clarity-preview-retry" onClick={() => setAttempt(value => value + 1)}>
+                <button type="button" className="archive-image-preview-retry" onClick={() => setAttempt(value => value + 1)}>
                   {t('archive.preview.retry')}
                 </button>
               )}
@@ -177,17 +165,17 @@ export function ArchiveClarityPreview({ source, trigger, onClose }: ArchiveClari
           )}
         </div>
 
-        <div className="archive-clarity-preview-controls">
-          <button type="button" className="archive-clarity-preview-zoom-out" onClick={() => zoomBy(1 / ZOOM_STEP)} title={t('archive.preview.zoomOut')}>
+        <div className="archive-image-preview-controls">
+          <button type="button" className="archive-image-preview-zoom-out" onClick={() => zoomBy(1 / ZOOM_STEP)} title={t('archive.preview.zoomOut')}>
             − {t('archive.preview.zoomOut')}
           </button>
-          <button type="button" className="archive-clarity-preview-zoom-in" onClick={() => zoomBy(ZOOM_STEP)} title={t('archive.preview.zoomIn')}>
+          <button type="button" className="archive-image-preview-zoom-in" onClick={() => zoomBy(ZOOM_STEP)} title={t('archive.preview.zoomIn')}>
             + {t('archive.preview.zoomIn')}
           </button>
-          <button type="button" className="archive-clarity-preview-zoom-reset" onClick={fit} title={t('archive.preview.fit')}>
+          <button type="button" className="archive-image-preview-zoom-reset" onClick={fit} title={t('archive.preview.fit')}>
             {t('archive.preview.fit')}
           </button>
-          <span className="archive-clarity-preview-zoom-value">{Math.round(zoom * 100)}%</span>
+          <span className="archive-image-preview-zoom-value">{Math.round(zoom * 100)}%</span>
         </div>
       </div>
     </div>

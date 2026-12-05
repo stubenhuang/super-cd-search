@@ -28,17 +28,12 @@ vi.mock('electron', () => {
     },
     nativeImage: {
       // Default is an un-decodable image: `processImage` must keep falling back
-      // to the raw buffer (tests/image.test.ts depends on that). Clarity tests
-      // override this with a synthetic bitmap via mockReturnValue.
+      // to the raw buffer (tests/image.test.ts depends on that). Cover-size
+      // tests override `getSize` via mockReturnValue.
       createFromBuffer: vi.fn(() => ({
         isEmpty: () => true,
         getSize: () => ({ width: 0, height: 0 }),
-        toBitmap: () => Buffer.alloc(0),
-        resize: vi.fn(() => ({
-          getSize: () => ({ width: 0, height: 0 }),
-          toBitmap: () => Buffer.alloc(0),
-          toJPEG: vi.fn(() => Buffer.alloc(0))
-        }))
+        resize: vi.fn(() => ({ toJPEG: vi.fn(() => Buffer.alloc(0)) }))
       }))
     },
     session: {

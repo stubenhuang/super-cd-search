@@ -16,7 +16,7 @@ import type {
 import type { UpdateState } from '../shared/updater'
 import type { FeishuRecordSnapshot, FeishuSyncAck, FeishuSyncPayload, FeishuTestResult } from '../shared/feishu'
 import type { ClipboardImageResult } from '../shared/image'
-import type { CoverClarity } from '../shared/image-clarity'
+import type { ImageResolution } from '../shared/image-resolution'
 import type { FeishuSettings, ListingAccount } from '../shared/types'
 import type {
   ListingArchiveResult,
@@ -103,9 +103,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('openExternal', url),
   fetchImage: (url: string, size?: number): Promise<{ base64: string; mimeType: string } | null> =>
     ipcRenderer.invoke('fetchImage', url, size),
-  /** Blur verdict + resolution for one cover URL, computed from the original bytes. */
-  getImageClarity: (url: string): Promise<CoverClarity | null> =>
-    ipcRenderer.invoke('image:clarity', url),
+  /** Original pixel dimensions of one cover URL, read from the original bytes. */
+  getImageResolution: (url: string): Promise<ImageResolution | null> =>
+    ipcRenderer.invoke('image:resolution', url),
   /** Untouched original bytes for the zoomable cover preview (data URL payload). */
   fetchOriginalImage: (url: string): Promise<{ base64: string; mimeType: string } | null> =>
     ipcRenderer.invoke('image:original', url),

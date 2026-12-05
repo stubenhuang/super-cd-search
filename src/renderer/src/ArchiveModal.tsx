@@ -4,12 +4,12 @@ import { createPortal } from 'react-dom'
 import type { CDDetails, FeishuManualFields, FeishuSyncAck, QueryResult } from './electron-api'
 import { DETAIL_KEYS, type DetailKey } from '../../shared/details'
 import type { ConditionHistoryEntry } from '../../shared/conditionHistory'
-import type { CoverClarity } from '../../shared/image-clarity'
+
 import { useCoverImage } from './hooks/useCoverImage'
-import { useCoverClarity, useLocalClarity, type ClarityState } from './hooks/useClarity'
+import { useCoverResolution, useLocalResolution, type ResolutionState } from './hooks/useResolution'
 import { useI18n } from './i18n'
 import { ConditionInput } from './ConditionInput'
-import { ArchiveClarityPreview, CLARITY_LABEL_KEYS, type PreviewSource } from './CoverPreview'
+import { ArchiveImagePreview, type PreviewSource } from './ImagePreview'
 import type { LocalImageDraft } from './localImage'
 import {
   draftFromDataUrl,
@@ -47,15 +47,15 @@ function hasDroppedFiles(types: readonly string[] | undefined): boolean {
   return !!types && Array.from(types).includes('Files')
 }
 
-/** Small magnifier button: an SVG (never an <img>) keeps thumb counts intact. */
-function ClarityZoomButton({ onZoom }: { onZoom: (trigger: HTMLElement) => void }) {
+/** Always-visible magnifier: an SVG (never an <img>) keeps thumb counts intact. */
+function ImageZoomButton({ onZoom }: { onZoom: (trigger: HTMLElement) => void }) {
   const { t } = useI18n()
   return (
     <button
       type="button"
-      className="archive-clarity-zoom"
-      title={t('archive.clarity.zoom')}
-      aria-label={t('archive.clarity.zoom')}
+      className="archive-image-zoom"
+      title={t('archive.imageZoom')}
+      aria-label={t('archive.imageZoom')}
       onClick={event => {
         event.preventDefault()
         event.stopPropagation()
@@ -72,24 +72,19 @@ function ClarityZoomButton({ onZoom }: { onZoom: (trigger: HTMLElement) => void 
   )
 }
 
-/** "清晰 / 一般 / 模糊 / 未知" plus resolution and score, always visible. */
-function ClarityBadge({ state }: { state: ClarityState }) {
+/** One compact line under the thumbnail: original resolution + magnifier. */
+function ImageMeta({ state, onZoom }: { state: ResolutionState; onZoom: (trigger: HTMLElement) => void }) {
   const { t } = useI18n()
-  const clarity = state.clarity
-  const level = clarity?.level ?? 'unknown'
-  const hasSize = !!clarity && clarity.width > 0
-  const label = state.checking && !clarity ? t('archive.clarity.checking') : t(CLARITY_LABEL_KEYS[level])
-  const meta = hasSize
-    ? t('archive.clarity.detail', { width: clarity!.width, height: clarity!.height, score: clarity!.blurScore })
-    : state.checking ? t('archive.clarity.checking') : t('archive.clarity.unknown')
-  const tooltip = hasSize
-    ? t('archive.clarity.tooltip', { width: clarity!.width, height: clarity!.height, score: clarity!.blurScore, level: label })
-    : t('archive.clarity.hint')
+  const resolution = state.resolution
   return (
-    <span className={`archive-clarity-badge is-${level}`} title={tooltip}>
-      <span className="archive-clarity-badge-level">{label}</span>
-      <span className="archive-clarity-meta">{meta}</span>
-    </span>
+    <div className="archive-image-meta">
+      <span className="archive-image-resolution">
+        {resolution
+          ? t('archive.resolution', { width: resolution.width, height: resolution.height })
+          : state.checking ? t('archive.resolutionChecking') : t('archive.resolutionUnknown')}
+      </span>
+      <ImageZoomButton onZoom={onZoom} />
+    </div>
   )
 }
 
@@ -98,20 +93,15 @@ interface ArchiveImageOptionProps {
   selected: boolean
   onSelect: (url: string) => void
   onPreview: (source: PreviewSource, trigger: HTMLElement) => void
-  onClarity: (url: string, clarity: CoverClarity | null) => void
 }
 
-/** Hook-owning candidate: thumbnail, blur verdict and magnifier share one element. */
-const ArchiveImageOption = memo(function ArchiveImageOption({ url, selected, onSelect, onPreview, onClarity }: ArchiveImageOptionProps) {
+/** Hook-owning candidate: thumbnail and size read share one lazy element. */
+const ArchiveImageOption = memo(function ArchiveImageOption({ url, selected, onSelect, onPreview }: ArchiveImageOptionProps) {
   const { containerRef, imageData, error, loaded, onLoad, onError } = useCoverImage(url, { size: 96, lazy: true })
-  const clarityState = useCoverClarity(url, containerRef)
-
-  useEffect(() => {
-    onClarity(url, clarityState.clarity)
-  }, [url, clarityState.clarity, onClarity])
+  const resolutionState = useCoverResolution(url, containerRef)
 
   return (
-    <div className={`archive-image-option ${selected ? 'selected' : ''}`}>
+    <div className={`archive-image-option has-meta ${selected ? 'selected' : ''}`}>
       <label className="archive-image-option-pick">
         <input
           type="radio"
@@ -131,12 +121,11 @@ const ArchiveImageOption = memo(function ArchiveImageOption({ url, selected, onS
           ) : (
             <div className="archive-image-fallback" />
           )}
-          <ClarityZoomButton onZoom={trigger => onPreview({
-            kind: 'url', url, clarity: clarityState.clarity, fallback: imageData
-          }, trigger)} />
         </div>
       </label>
-      <ClarityBadge state={clarityState} />
+      <ImageMeta state={resolutionState} onZoom={trigger => onPreview({
+        kind: 'url', url, resolution: resolutionState.resolution, fallback: imageData
+      }, trigger)} />
     </div>
   )
 })
@@ -192,33 +181,17 @@ export function ArchiveModal({
   /** Highlights the image area while a file is dragged over the open dialog. */
   const [dragOver, setDragOver] = useState(false)
   const [preview, setPreview] = useState<{ source: PreviewSource; trigger: HTMLElement | null } | null>(null)
-  /** Verdicts reported by the visible candidate options, for the selected summary. */
-  const [clarityByUrl, setClarityByUrl] = useState<Map<string, CoverClarity>>(() => new Map())
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   /** Limits drop-to-image handling to this dialog, not the whole window. */
   const modalRef = useRef<HTMLDivElement | null>(null)
 
   const candidates = useMemo(() => collectImageCandidates(results), [results])
-  const localClarityState = useLocalClarity(form.localImage?.dataUrl ?? null)
+  const localResolutionState = useLocalResolution(form.localImage?.dataUrl ?? null)
 
   const openPreview = useCallback((source: PreviewSource, trigger: HTMLElement) => {
     setPreview({ source, trigger })
   }, [])
   const closePreview = useCallback(() => setPreview(null), [])
-  const handleClarity = useCallback((url: string, clarity: CoverClarity | null) => {
-    setClarityByUrl(prev => {
-      if (!clarity) {
-        if (!prev.has(url)) return prev
-        const next = new Map(prev)
-        next.delete(url)
-        return next
-      }
-      if (prev.get(url) === clarity) return prev
-      const next = new Map(prev)
-      next.set(url, clarity)
-      return next
-    })
-  }, [])
 
   /** Every user change marks the form as edited and is saved as a draft. */
   const applyForm = useCallback((updater: (prev: ArchiveFormValues) => ArchiveFormValues) => {
@@ -453,24 +426,6 @@ export function ArchiveModal({
     }
   }, [form, onSubmit, onClose, t])
 
-  const selectedState: ClarityState = form.localImage
-    ? localClarityState
-    : {
-      clarity: form.imageUrl ? clarityByUrl.get(form.imageUrl) ?? null : null,
-      checking: !!form.imageUrl && !clarityByUrl.has(form.imageUrl)
-    }
-  const selectedClarity = selectedState.clarity
-  const selectedSummary = selectedState.checking && !selectedClarity
-    ? t('archive.clarity.selectedChecking')
-    : selectedClarity && selectedClarity.level !== 'unknown' && selectedClarity.width > 0
-      ? t('archive.clarity.selected', {
-        level: t(CLARITY_LABEL_KEYS[selectedClarity.level]),
-        width: selectedClarity.width,
-        height: selectedClarity.height,
-        score: selectedClarity.blurScore
-      })
-      : t('archive.clarity.selectedUnknown')
-
   if (!isOpen) return null
 
   return (
@@ -524,12 +479,6 @@ export function ArchiveModal({
 
           <div className="archive-section-title">{t('archive.image')}</div>
           <div className="archive-image-hint">{t('archive.imageHint')}</div>
-          {(form.imageUrl || form.localImage) && (
-            <div className="archive-clarity-selected">
-              <span>{selectedSummary}</span>
-              <span className="archive-clarity-selected-hint">{t('archive.clarity.hint')}</span>
-            </div>
-          )}
           <div className={`archive-images ${dragOver ? 'drag-over' : ''}`}>
             <label className={`archive-image-option ${!form.localImage && form.imageUrl === null ? 'selected' : ''}`}>
               <input
@@ -547,11 +496,10 @@ export function ArchiveModal({
                 selected={!form.localImage && form.imageUrl === url}
                 onSelect={handleSelect}
                 onPreview={openPreview}
-                onClarity={handleClarity}
               />
             ))}
             {form.localImage && (
-              <div className="archive-image-option selected">
+              <div className="archive-image-option has-meta selected">
                 <label className="archive-image-option-pick">
                   <input
                     type="radio"
@@ -561,13 +509,12 @@ export function ArchiveModal({
                   />
                   <div className="archive-image-thumb">
                     <img src={form.localImage.dataUrl} alt="" />
-                    <ClarityZoomButton onZoom={trigger => openPreview({
-                      kind: 'local', dataUrl: form.localImage!.dataUrl, clarity: localClarityState.clarity
-                    }, trigger)} />
                   </div>
+                  <span className="archive-image-local-label">{t('archive.localImage')}</span>
                 </label>
-                <span className="archive-image-local-label">{t('archive.localImage')}</span>
-                <ClarityBadge state={localClarityState} />
+                <ImageMeta state={localResolutionState} onZoom={trigger => openPreview({
+                  kind: 'local', dataUrl: form.localImage!.dataUrl, resolution: localResolutionState.resolution
+                }, trigger)} />
               </div>
             )}
             {candidates.length === 0 && !form.localImage && (
@@ -647,7 +594,7 @@ export function ArchiveModal({
       </div>
     </div>
     {preview && createPortal(
-      <ArchiveClarityPreview source={preview.source} trigger={preview.trigger} onClose={closePreview} />,
+      <ArchiveImagePreview source={preview.source} trigger={preview.trigger} onClose={closePreview} />,
       document.body
     )}
     </>

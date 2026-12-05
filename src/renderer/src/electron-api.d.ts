@@ -34,7 +34,7 @@ import type {
   ListingActionResult
 } from '../../shared/listing'
 import type { UpdateState } from '../../shared/updater'
-import type { CoverClarity } from '../../shared/image-clarity'
+import type { ImageResolution } from '../../shared/image-resolution'
 import type { ClipboardImageResult } from '../../shared/image'
 import type {
   FeishuManualFields,
@@ -126,8 +126,8 @@ export interface IElectronAPI {
   cancelBatchQuery: () => Promise<void>
   openExternal: (url: string) => Promise<void>
   fetchImage: (url: string, size?: number) => Promise<{ base64: string; mimeType: string } | null>
-  /** Blur verdict + resolution computed locally from the original cover bytes. */
-  getImageClarity: (url: string) => Promise<CoverClarity | null>
+  /** Original pixel dimensions read locally from the cover bytes. */
+  getImageResolution: (url: string) => Promise<ImageResolution | null>
   /** Untouched original bytes for the zoomable cover preview. */
   fetchOriginalImage: (url: string) => Promise<{ base64: string; mimeType: string } | null>
   /** PNG bytes from the OS clipboard, or a reason why none are available. */

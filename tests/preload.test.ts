@@ -131,8 +131,8 @@ describe('preload API', () => {
     await api.fetchImage('https://example.com/a.png', 240)
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('fetchImage', 'https://example.com/a.png', 240)
 
-    await api.getImageClarity('https://example.com/a.png')
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('image:clarity', 'https://example.com/a.png')
+    await api.getImageResolution('https://example.com/a.png')
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('image:resolution', 'https://example.com/a.png')
 
     await api.fetchOriginalImage('https://example.com/a.png')
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('image:original', 'https://example.com/a.png')
