@@ -92,6 +92,20 @@ npm run test:coverage
 npm run verify:ui
 ```
 
+### 搜索源 URL 验证
+
+5 个日本站的 URL、请求头与等待配置集中在 `src/main/queries/llm-search-sources.ts`。下面的工具用与应用同款的无头 Chrome（stealth、请求拦截、Accept-Language、network idle 等待）验证这些 URL 能否真的 fetch 到页面，默认用验收编号 `UICD-6234` 和 `SICP-6480`：
+
+```bash
+# 直连；每站每个编号输出 status / html 长度 / 目录号命中 / 是否被 WAF 挡
+npm run verify:search-urls
+# 走应用配置的 SOCKS 代理（或指定其它编号 / 只测一个渠道 / 输出 JSON）
+npm run verify:search-urls -- --proxy=127.0.0.1:1080
+node scripts/verify-search-urls.mjs --only=cdjapan --json
+```
+
+PASS 判据：HTTP 200、页面非 WAF/限流/错误页、正文 ≥1200 字符且页面中出现该目录号。日本零售商会对部分海外 / 数据中心 IP 返回 403 / 429 / 500 或挂起 TLS，`FAIL` 通常意味着当前出口被该站封锁而非 URL 写错；加 `--reader` 会用公开的 Jina Reader 服务端通道对失败 URL 做一次对照诊断（只发公开 URL，不发送应用数据），用来区分「URL 无效」与「本机出口被封」。换用可访问的网络或代理后重跑即可。应用侧对这类错误页会重试一次，再失败则记为不缓存的 `error`（不会把错误页误当成 `not_found` 缓存一天）。
+
 ### 构建与打包
 
 ```bash

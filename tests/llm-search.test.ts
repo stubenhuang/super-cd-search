@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mocks, applyQueryDefaults, llmJson } from './helpers/llm-query-harness'
+import { mocks, applyQueryDefaults, llmJson, cannedHtml } from './helpers/llm-query-harness'
 
 vi.mock('../src/main/settings', () => ({ getSetting: mocks.mockGetSetting }))
 vi.mock('../src/main/browser/pool', () => ({ browserPool: { acquire: mocks.mockAcquire, release: mocks.mockRelease } }))
@@ -40,5 +40,30 @@ describe('runLlmSearchQuery', () => {
 
     expect(result.status).toBe('found')
     expect(mocks.mockRelease).toHaveBeenCalled()
+  })
+})
+
+describe('runLlmSearchQuery blocked pages', () => {
+  const blocked = (title: string) => `<html><title>${title}</title><body>${'x'.repeat(1400)}</body></html>`
+
+  it('retries once when the first fetch is a WAF page', async () => {
+    mocks.mockContent
+      .mockReturnValueOnce(blocked('403 Forbidden'))
+      .mockReturnValue(cannedHtml('tower'))
+
+    const result = await runLlmSearchQuery('X-1', undefined, LLM_SEARCH_SOURCE_CONFIGS.tower)
+
+    expect(result.status).toBe('found')
+    expect(mocks.mockAcquire).toHaveBeenCalledTimes(2)
+    expect(mocks.mockChat).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails without asking the LLM when both fetches are blocked', async () => {
+    mocks.mockContent.mockReturnValue(blocked('429 Too Many Requests'))
+
+    await expect(runLlmSearchQuery('X-1', undefined, LLM_SEARCH_SOURCE_CONFIGS.tower))
+      .rejects.toThrow('blocked by the retailer')
+    expect(mocks.mockChat).not.toHaveBeenCalled()
+    expect(mocks.mockRelease).toHaveBeenCalledTimes(2)
   })
 })

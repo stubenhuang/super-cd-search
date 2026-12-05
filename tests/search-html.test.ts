@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { prepareSearchHtml } from '../src/main/parser/search-html'
+import { prepareSearchHtml, isBlockedPage } from '../src/main/parser/search-html'
 
 const PAGE_URL = 'https://shop.example.com/search?q=X-1'
 
@@ -70,5 +70,28 @@ describe('prepareSearchHtml', () => {
     const content = prepareSearchHtml(`<html><body><div class="${cls}">A</div></body></html>`, PAGE_URL)
     expect(content.text).toContain(`class="${'x'.repeat(120)}"`)
     expect(content.text).not.toContain('x'.repeat(200))
+  })
+})
+
+function cannedSearchPage(): string {
+  return '<html><body><div class="card">' + '<p>result</p>'.repeat(100) + '</div></body></html>'
+}
+
+describe('isBlockedPage', () => {
+  it('detects WAF, rate-limit and retailer error bodies', () => {
+    for (const html of [
+      'local_rate_limited',
+      '<html><title>403 Forbidden</title></html>',
+      '<title>429 Too Many Requests</title>',
+      '<html>ご覧になろうとしているページは現在表示できません。</html>',
+      '<html>Just a moment...<div class="cf-challenge-running"></div></html>',
+      '<title>500 Internal Server Error</title>'
+    ]) {
+      expect(isBlockedPage(html)).toBe(true)
+    }
+  })
+
+  it('accepts a real search page', () => {
+    expect(isBlockedPage(cannedSearchPage())).toBe(false)
   })
 })

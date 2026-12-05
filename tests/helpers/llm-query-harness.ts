@@ -48,7 +48,7 @@ export const PRODUCT_URLS: Record<LlmSearchPlatform, string> = {
 export const SEARCH_URLS: Record<LlmSearchPlatform, string> = {
   kojima: 'https://kojimarokuon.com/search/?q=X-1',
   hmv: 'https://www.hmv.co.jp/en/search/keyword_X-1/target_ALL/type_sr/',
-  yahoo: 'https://shopping.yahoo.co.jp/search/X-1/0/?first=1&tab_ex=commerce',
+  yahoo: 'https://shopping.yahoo.co.jp/search?p=X-1',
   cdjapan: 'https://www.cdjapan.co.jp/searchuni?q=X-1',
   tower: 'https://tower.jp/search/item/X-1'
 }

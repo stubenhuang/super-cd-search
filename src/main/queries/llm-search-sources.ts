@@ -60,7 +60,7 @@ export const LLM_SEARCH_SOURCE_CONFIGS: Record<LlmSearchPlatform, LlmSearchSourc
     platform: 'yahoo',
     tag: 'queries.yahoo',
     baseUrl: 'https://shopping.yahoo.co.jp',
-    searchUrl: catalog => `https://shopping.yahoo.co.jp/search/${enc(catalog)}/0/?first=1&tab_ex=commerce`,
+    searchUrl: catalog => `https://shopping.yahoo.co.jp/search?p=${enc(catalog)}`,
     headers: { ...JA_ACCEPT_LANGUAGE },
     cacheContext: 'full',
     productLinkPattern: /^https?:\/\/[^/]+\/(products?|item|detail|ec)\//,

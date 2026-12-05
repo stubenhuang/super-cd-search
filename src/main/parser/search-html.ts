@@ -2,6 +2,27 @@ import { JSDOM } from 'jsdom'
 import { extractStructuredData } from './readability'
 import { isSafeExternalUrl, isPrivateNetworkUrl } from '../security/urls'
 
+/**
+ * Signatures of WAF/rate-limit/error pages that must never be handed to the
+ * LLM or cached as "no results". Retailers serve these with HTTP 200 or 4xx/5xx
+ * bodies that are still long enough to look like a real page.
+ */
+const BLOCKED_PAGE_PATTERNS = [
+  'local_rate_limited',
+  '<title>403 Forbidden',
+  '<title>429 Too Many Requests',
+  'ご覧になろうとしているページは現在表示できません',
+  'Just a moment...',
+  'cf-challenge-running',
+  'Attention Required! | Cloudflare',
+  'Access Denied',
+  '<title>500 Internal Server Error'
+]
+
+export function isBlockedPage(html: string): boolean {
+  return BLOCKED_PAGE_PATTERNS.some(pattern => html.includes(pattern))
+}
+
 /** Body HTML cap; the numbered URL/structured-data sections are appended afterwards. */
 const MAX_BODY_CHARS = 32000
 const MAX_IMAGE_URLS = 30

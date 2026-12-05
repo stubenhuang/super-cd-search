@@ -9,9 +9,9 @@ import {
   parseSearchResultResponse,
   toQueryResult
 } from '../llm/search-result'
-import { prepareSearchHtml } from '../parser/search-html'
+import { prepareSearchHtml, isBlockedPage } from '../parser/search-html'
 import { fetchPageHtml } from '../browser/fetch-html'
-import { throwIfAborted, withTimeout } from '../browser/abort'
+import { abortableDelay, throwIfAborted, withTimeout } from '../browser/abort'
 import { logger } from '../logger'
 import type { LlmSearchSourceConfig } from './llm-search-sources'
 
@@ -43,14 +43,28 @@ export async function runLlmSearchQuery(
   const startedAt = Date.now()
 
   return withTimeout(async (runSignal) => {
-    const { html, pageUrl } = await fetchPageHtml({
-      url: searchUrl,
-      headers: config.headers,
-      signal: runSignal,
-      wait: config.wait
-    })
-    if (html.length < MIN_HTML_CHARS) {
-      throw new Error(`${config.platform} search page returned no content`)
+    // A WAF/rate-limit page is not data: retry once, then fail as an uncached
+    // error instead of letting the LLM report a bogus `found:false` (cached 1d).
+    let html = ''
+    let pageUrl = searchUrl
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const fetched = await fetchPageHtml({
+        url: searchUrl,
+        headers: config.headers,
+        signal: runSignal,
+        wait: config.wait
+      })
+      html = fetched.html
+      pageUrl = fetched.pageUrl
+      if (html.length < MIN_HTML_CHARS) {
+        throw new Error(`${config.platform} search page returned no content`)
+      }
+      if (!isBlockedPage(html)) break
+      logger.warn(config.tag, 'search page blocked', {
+        catalogNumber, attempt: attempt + 1, htmlChars: html.length
+      })
+      if (attempt === 0) await abortableDelay(1000, runSignal)
+      else throw new Error(`${config.platform} search page is blocked by the retailer`)
     }
 
     const content = prepareSearchHtml(html, pageUrl, {
