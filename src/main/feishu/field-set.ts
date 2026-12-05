@@ -1,0 +1,50 @@
+import { fieldSetKey, LISTING_DETAIL_FIELDS } from '../../shared/feishu'
+import type { FeishuSettings } from '../../shared/types'
+import { listFields, normalizeFeishuSettings } from './client'
+
+/**
+ * Small in-memory snapshot of the 汇总表's real column names. `field_names`
+ * makes a request fail if it names a column that does not exist yet, so every
+ * summary/detail read intersects its desired fields with this snapshot.
+ */
+const FIELD_SET_TTL_MS = 5 * 60 * 1000
+
+interface FieldSetSnapshot {
+  names: ReadonlySet<string>
+  key: string
+  configKey: string
+  fetchedAt: number
+}
+
+let snapshot: FieldSetSnapshot | null = null
+
+/** Pure helper: only fields that really exist in the table. */
+export function intersectFields(desired: readonly string[], actual: ReadonlySet<string>): string[] {
+  return desired.filter(name => actual.has(name))
+}
+
+/** Synchronous, network-free fingerprint for the archive cache's composite key. */
+export function archiveFieldSetKey(): string {
+  return snapshot?.key ?? 'unknown'
+}
+
+/** Cached `listFields`; never creates columns (read paths must stay read-only). */
+export async function getArchiveFieldSet(
+  settings: FeishuSettings,
+  signal?: AbortSignal
+): Promise<{ names: ReadonlySet<string>; key: string }> {
+  const configKey = JSON.stringify(normalizeFeishuSettings(settings))
+  if (snapshot && snapshot.configKey === configKey && Date.now() - snapshot.fetchedAt < FIELD_SET_TTL_MS) {
+    return { names: snapshot.names, key: snapshot.key }
+  }
+  const fields = await listFields(settings, signal)
+  const names = new Set(fields.map(field => field.field_name))
+  const key = fieldSetKey(intersectFields(LISTING_DETAIL_FIELDS, names))
+  snapshot = { names, key, configKey, fetchedAt: Date.now() }
+  return { names, key }
+}
+
+/** Test hook / invalidation hook: drop the schema snapshot. */
+export function resetArchiveFieldSet(): void {
+  snapshot = null
+}

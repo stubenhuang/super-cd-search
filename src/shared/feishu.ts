@@ -111,6 +111,28 @@ export const FEISHU_FIELD_TYPE_CHECKBOX = 7
 /** Aggregate-table column holding the cover image. */
 export const FEISHU_IMAGE_FIELD = 'coverUrl'
 
+/**
+ * Fields fetched for the compact 汇总表 summary cache. Deliberately excludes
+ * `resultsJson` (up to 95k chars per row) and every detail-only column.
+ */
+export const LISTING_SUMMARY_FIELDS: readonly string[] = [
+  FEISHU_PRIMARY_FIELD, 'name', 'artist', FEISHU_IMAGE_FIELD, 'status',
+  FEISHU_LISTED_FIELD, FEISHU_LAST_UPDATED_FIELD
+]
+
+/** Fields fetched when one row's full detail is opened in the 上架 drawer. */
+export const LISTING_DETAIL_FIELDS: readonly string[] = [
+  ...LISTING_SUMMARY_FIELDS,
+  'label', 'format', 'country', 'released', 'genre',
+  FEISHU_CONDITION_FIELD, FEISHU_STOCK_LOCATION_FIELD,
+  FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, FEISHU_RESULTS_FIELD
+]
+
+/** Stable fingerprint of a field-name set; never log or broadcast this string. */
+export function fieldSetKey(names: readonly string[]): string {
+  return [...names].sort().join('\u001f')
+}
+
 /** Types for aggregate columns we may need to create (text columns default to 1). */
 export function aggregateFieldTypes(): Record<string, number> {
   return {

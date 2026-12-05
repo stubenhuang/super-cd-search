@@ -23,6 +23,8 @@ import type {
 } from '../../shared/types'
 import type {
   ListingArchiveResult,
+  ListingDetailResult,
+  ArchivedListingSummary,
   ArchivedListing,
   ListingBrowserState,
   ListingCoverContext,
@@ -74,6 +76,8 @@ export type {
   ListingAccount,
   ListingPlatform,
   ListingArchiveResult,
+  ListingDetailResult,
+  ArchivedListingSummary,
   ArchivedListing,
   ListingBrowserState,
   ListingCoverContext,

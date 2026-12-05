@@ -298,17 +298,39 @@ function tablePath(settings: FeishuSettings, suffix: string): string {
   return `/bitable/v1/apps/${encodeURIComponent(settings.appToken)}/tables/${encodeURIComponent(settings.tableId)}/${suffix}`
 }
 
+export interface ListRecordsOptions {
+  /** Restrict returned columns; GET expects a JSON-array-style string. */
+  fieldNames?: readonly string[]
+  pageSize?: number
+  automaticFields?: boolean
+  signal?: AbortSignal
+  /** Guard against a `page_token` loop. */
+  maxPages?: number
+}
+
 /**
  * List all records of a table (paged). `automatic_fields=true` exposes the
  * record creation time used as the 上架页 落库时间. Paging is a query param.
+ * The second argument stays compatible with the old `(settings, signal)` form.
  */
-export async function listRecords(settings: FeishuSettings, signal?: AbortSignal): Promise<FeishuRecord[]> {
+export async function listRecords(
+  settings: FeishuSettings,
+  options: AbortSignal | ListRecordsOptions = {}
+): Promise<FeishuRecord[]> {
+  const opts: ListRecordsOptions = options instanceof AbortSignal ? { signal: options } : options
+  const pageSize = Math.min(500, Math.max(1, Math.round(opts.pageSize ?? 100)))
+  const maxPages = opts.maxPages ?? 200
   const records: FeishuRecord[] = []
   let pageToken: string | undefined
+  let pages = 0
   do {
-    const params = new URLSearchParams({ page_size: '100', automatic_fields: 'true' })
+    const params = new URLSearchParams({
+      page_size: String(pageSize),
+      automatic_fields: String(opts.automaticFields ?? true)
+    })
+    if (opts.fieldNames) params.set('field_names', JSON.stringify([...opts.fieldNames]))
     if (pageToken) params.set('page_token', pageToken)
-    const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records')}?${params}`, { method: 'GET', signal })
+    const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records')}?${params}`, { method: 'GET', signal: opts.signal })
     for (const item of body.data?.items ?? []) {
       if (!item.record_id) continue
       const fields = item.fields ?? {}
@@ -319,6 +341,10 @@ export async function listRecords(settings: FeishuSettings, signal?: AbortSignal
       })
     }
     pageToken = body.data?.has_more ? body.data?.page_token : undefined
+    pages++
+    if (pageToken && pages >= maxPages) {
+      throw new FeishuClientError('飞书记录分页超过上限', 'api')
+    }
   } while (pageToken)
   return records
 }
@@ -581,11 +607,18 @@ export async function findStoredListingFields(
  * omitted so a table that has not been migrated yet (no price/stock columns)
  * still returns its legacy columns instead of failing the whole request.
  */
+export interface FindRecordOptions {
+  fieldNames?: readonly string[]
+  automaticFields?: boolean
+  signal?: AbortSignal
+}
+
 export async function findRecordByCatalogNumber(
   settings: FeishuSettings,
   catalogNumber: string,
-  signal?: AbortSignal
+  options: AbortSignal | FindRecordOptions = {}
 ): Promise<FeishuRecord | null> {
+  const opts: FindRecordOptions = options instanceof AbortSignal ? { signal: options } : options
   const params = new URLSearchParams({ page_size: '1' })
   const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records/search')}?${params}`, {
     method: 'POST',
@@ -594,14 +627,21 @@ export async function findRecordByCatalogNumber(
         conjunction: 'and',
         conditions: [{ field_name: FEISHU_PRIMARY_FIELD, operator: 'is', value: [catalogNumber] }]
       },
-      automatic_fields: false
+      automatic_fields: opts.automaticFields ?? false,
+      ...(opts.fieldNames ? { field_names: [...opts.fieldNames] } : {})
     },
-    signal,
+    signal: opts.signal,
     timeoutMs: ARCHIVED_LOOKUP_TIMEOUT_MS
   })
   const item = body.data?.items?.[0]
   if (!item?.record_id) return null
-  return { record_id: item.record_id, fields: item.fields ?? {} }
+  return {
+    record_id: item.record_id,
+    fields: item.fields ?? {},
+    ...(opts.automaticFields
+      ? { createdTime: automaticTime(item.created_time) ?? automaticTime(item.fields?.created_time) }
+      : {})
+  }
 }
 
 /**

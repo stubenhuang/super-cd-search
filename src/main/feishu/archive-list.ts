@@ -1,4 +1,4 @@
-import { aggregateDetails } from '../../shared/details'
+import { aggregateDetails, emptyCDDetails } from '../../shared/details'
 import {
   FEISHU_CONDITION_FIELD,
   FEISHU_IMAGE_FIELD,
@@ -15,6 +15,7 @@ import {
   isValidFeishuFileToken,
   sortArchivedByTime,
   type ArchivedListing,
+  type ArchivedListingSummary,
   type ListingArchiveResult
 } from '../../shared/listing'
 import type { CDDetails, QueryResult, QueryStatus } from '../../shared/types'
@@ -96,25 +97,26 @@ function cellNumber(raw: unknown): number | null {
 }
 
 /**
- * Turn Feishu 汇总表 rows into listing-page items. Columns written by 入库
- * (name / artist / the five detail fields / prices / 品相 / 库存位置 / coverUrl
- * attachment) are authoritative for display; resultsJson is the scraper archive
- * used for the platform results and as a fallback for legacy rows written before
- * those columns existed. This ordering is what makes a re-入库 immediately show
- * up in the 上架 page instead of the older scraped values. Missing/invalid cells
- * become null so legacy rows still fall back to createdAt via listingEffectiveTime().
+ * Parse one 汇总表 row. Columns written by 入库 (name / artist / the five
+ * detail fields / prices / 品相 / 库存位置 / coverUrl attachment) are
+ * authoritative for display; resultsJson is the scraper archive used for the
+ * platform results and as a fallback for legacy rows written before those
+ * columns existed. `includeResults:false` skips that expensive JSON entirely,
+ * accepting a small display degradation on legacy rows (the drawer's detail
+ * read fills it in).
  */
-export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedListing[] {
-  const out: ArchivedListing[] = []
-  const seen = new Set<string>()
-  for (const record of records) {
-    const fields = record.fields ?? {}
-    const catalogNumber = cellText(fields[FEISHU_PRIMARY_FIELD])
-    if (!catalogNumber || seen.has(catalogNumber.toUpperCase())) continue
-    seen.add(catalogNumber.toUpperCase())
+export function parseArchiveRecordCore(
+  record: FeishuRecord,
+  options: { includeResults: boolean }
+): ArchivedListing | null {
+  const fields = record.fields ?? {}
+  const catalogNumber = cellText(fields[FEISHU_PRIMARY_FIELD])
+  if (!catalogNumber) return null
 
+  let results: QueryResult[] = []
+  let primary: QueryResult | undefined
+  if (options.includeResults) {
     const archiveText = cellText(fields[FEISHU_RESULTS_FIELD])
-    let results: QueryResult[] = []
     if (archiveText) {
       try {
         results = parseArchivedResults(archiveText)
@@ -122,62 +124,103 @@ export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedL
         results = []
       }
     }
-    const primary =
+    primary =
       results.find(result => result.status === 'found' && result.name) ||
       results.find(result => result.status === 'found') ||
       results[0]
+  }
 
-    // 入库 confirms editable values into their own columns. Those columns are
-    // authoritative for display: resultsJson is the SCRAPER archive and must not
-    // win over a later edit (that used to leave the 上架 page showing stale
-    // title/details even though Feishu was up to date). Legacy rows without a
-    // column still fall back to the aggregated scraper results.
-    const details: CDDetails = aggregateDetails(results).details
-    for (const key of DETAIL_KEYS) {
-      const columnValue = cellText(fields[key])
-      if (columnValue) details[key] = columnValue
-    }
+  const details: CDDetails = options.includeResults ? aggregateDetails(results).details : emptyCDDetails()
+  for (const key of DETAIL_KEYS) {
+    const columnValue = cellText(fields[key])
+    if (columnValue) details[key] = columnValue
+  }
 
-    const statusText = cellText(fields['status'])
-    const status: QueryStatus | null = QUERY_STATUSES.has(statusText)
-      ? statusText as QueryStatus
-      : (primary?.status ?? null)
+  const statusText = cellText(fields['status'])
+  const status: QueryStatus | null = QUERY_STATUSES.has(statusText)
+    ? statusText as QueryStatus
+    : (options.includeResults ? (primary?.status ?? null) : null)
 
-    const coverCell = fields[FEISHU_IMAGE_FIELD]
-    const coverText = cellText(coverCell)
-    // A hand-made text column still stores the image URL directly.
-    const legacyCoverUrl = /^https?:\/\//i.test(coverText) ? coverText : null
-    const coverFileToken = coverAttachmentToken(coverCell)
-    // The attachment is exactly what the latest 入库 uploaded. When it exists
-    // it wins: the resultsJson URL may be an older CDN image (and may hit the
-    // URL-keyed image cache). Leave coverUrl null so every consumer — the
-    // drawer, the row thumbnail and the auto-fill context — uses the token.
-    const coverUrl = coverFileToken ? null : (primary?.coverUrl || legacyCoverUrl || null)
+  const coverCell = fields[FEISHU_IMAGE_FIELD]
+  const coverText = cellText(coverCell)
+  // A hand-made text column still stores the image URL directly.
+  const legacyCoverUrl = /^https?:\/\//i.test(coverText) ? coverText : null
+  const coverFileToken = coverAttachmentToken(coverCell)
+  // The attachment is exactly what the latest 入库 uploaded. When it exists
+  // it wins so every consumer uses the token instead of an older CDN image.
+  const coverUrl = coverFileToken
+    ? null
+    : ((options.includeResults ? primary?.coverUrl : null) || legacyCoverUrl || null)
 
-    out.push({
-      catalogNumber,
-      // Confirmed dialog values first; resultsJson only fills legacy rows.
-      name: cellText(fields['name']) || primary?.name || null,
-      artist: cellText(fields['artist']) || primary?.artist || null,
-      // resultsJson remains the source for platform URLs and the full results
-      // array; the attachment token is the only source for a locally uploaded
-      // cover on a not_found product.
-      coverUrl,
-      coverFileToken,
-      status,
-      details,
-      results,
-      condition: cellText(fields[FEISHU_CONDITION_FIELD]) || null,
-      stockLocation: cellText(fields[FEISHU_STOCK_LOCATION_FIELD]) || null,
-      createdAt: typeof record.createdTime === 'number' ? record.createdTime : null,
-      // Dedicated columns, not part of resultsJson: manual prices and the
-      // 入库-stamped update time. Anything malformed degrades to null.
-      priceCNY: cellNumber(fields[FEISHU_PRICE_CNY_FIELD]),
-      priceUSD: cellNumber(fields[FEISHU_PRICE_USD_FIELD]),
-      lastUpdated: cellNumber(fields[FEISHU_LAST_UPDATED_FIELD]),
-      listed: parseListedFlag(fields[FEISHU_LISTED_FIELD]),
-      recordId: record.record_id || null
-    })
+  return {
+    catalogNumber,
+    // Confirmed dialog values first; resultsJson only fills legacy rows.
+    name: cellText(fields['name']) || (options.includeResults ? primary?.name || null : null),
+    artist: cellText(fields['artist']) || (options.includeResults ? primary?.artist || null : null),
+    coverUrl,
+    coverFileToken,
+    status,
+    details,
+    results,
+    condition: cellText(fields[FEISHU_CONDITION_FIELD]) || null,
+    stockLocation: cellText(fields[FEISHU_STOCK_LOCATION_FIELD]) || null,
+    createdAt: typeof record.createdTime === 'number' ? record.createdTime : null,
+    // Dedicated columns, not part of resultsJson: manual prices and the
+    // 入库-stamped update time. Anything malformed degrades to null.
+    priceCNY: cellNumber(fields[FEISHU_PRICE_CNY_FIELD]),
+    priceUSD: cellNumber(fields[FEISHU_PRICE_USD_FIELD]),
+    lastUpdated: cellNumber(fields[FEISHU_LAST_UPDATED_FIELD]),
+    listed: parseListedFlag(fields[FEISHU_LISTED_FIELD]),
+    recordId: record.record_id || null
+  }
+}
+
+function toSummary(item: ArchivedListing): ArchivedListingSummary {
+  return {
+    catalogNumber: item.catalogNumber,
+    name: item.name,
+    artist: item.artist,
+    coverUrl: item.coverUrl,
+    coverFileToken: item.coverFileToken,
+    status: item.status,
+    listed: item.listed,
+    createdAt: item.createdAt,
+    lastUpdated: item.lastUpdated,
+    recordId: item.recordId
+  }
+}
+
+export function parseSummaryRecord(record: FeishuRecord): ArchivedListingSummary | null {
+  const item = parseArchiveRecordCore(record, { includeResults: false })
+  return item ? toSummary(item) : null
+}
+
+export function parseDetailRecord(record: FeishuRecord): ArchivedListing | null {
+  return parseArchiveRecordCore(record, { includeResults: true })
+}
+
+/** Compact cache/IPC rows; same case-insensitive dedupe and global time sort. */
+export function parseSummaryRecords(records: readonly FeishuRecord[]): ArchivedListingSummary[] {
+  const out: ArchivedListingSummary[] = []
+  const seen = new Set<string>()
+  for (const record of records) {
+    const item = parseSummaryRecord(record)
+    if (!item || seen.has(item.catalogNumber.toUpperCase())) continue
+    seen.add(item.catalogNumber.toUpperCase())
+    out.push(item)
+  }
+  return sortArchivedByTime(out)
+}
+
+/** Full rows, retained for the detail fallback path and existing callers. */
+export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedListing[] {
+  const out: ArchivedListing[] = []
+  const seen = new Set<string>()
+  for (const record of records) {
+    const item = parseDetailRecord(record)
+    if (!item || seen.has(item.catalogNumber.toUpperCase())) continue
+    seen.add(item.catalogNumber.toUpperCase())
+    out.push(item)
   }
   return sortArchivedByTime(out)
 }

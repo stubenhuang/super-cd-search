@@ -34,8 +34,14 @@ export interface ArchivedListing {
   recordId: string | null
 }
 
+/** Compact row used by the archive cache, IPC and the list; no `results` blob. */
+export type ArchivedListingSummary = Pick<ArchivedListing,
+  'catalogNumber' | 'name' | 'artist' | 'coverUrl' | 'coverFileToken' |
+  'status' | 'listed' | 'createdAt' | 'lastUpdated' | 'recordId'>
+
 export interface ListingArchiveResult {
   status: 'ok' | 'unconfigured' | 'error'
+  /** Full rows until the summary reader lands; then compact `ArchivedListingSummary[]`. */
   items: ArchivedListing[]
   message?: string
   /** Epoch ms when the main-process cache filled these items; absent on a fresh read or mocked result. */
@@ -44,6 +50,17 @@ export interface ListingArchiveResult {
   stale?: boolean
   /** True when the read overlapped a Feishu write; the snapshot was not cached and should not replace visible rows. */
   untrusted?: boolean
+  /** Fingerprint of the actual Feishu field set used for this snapshot. */
+  fieldSetKey?: string
+}
+
+/** Result of loading one row's full detail for the 上架 drawer. */
+export interface ListingDetailResult {
+  status: 'ok' | 'unconfigured' | 'error' | 'not-found'
+  item: ArchivedListing | null
+  message?: string
+  stale?: boolean
+  generation?: number
 }
 
 /** Channel used to push cache-invalidation frames from main to the renderer. */
@@ -52,6 +69,7 @@ export const LISTING_ARCHIVE_INVALIDATED_CHANNEL = 'listing:archive-invalidated'
 export type ListingArchiveInvalidationReason =
   | 'write'
   | 'settings'
+  | 'fields'
   | 'cache-clear'
   | 'updated'
   | 'swr-failed'
@@ -465,10 +483,10 @@ export function nextUnlistedCatalog(
 }
 
 /** Text + listed-state + effective-time filters, preserving the archive's order. */
-export function filterArchivedListings(
-  items: readonly ArchivedListing[],
+export function filterArchivedListings<T extends ArchivedListingSummary>(
+  items: readonly T[],
   filters: ListingFilters
-): ArchivedListing[] {
+): T[] {
   const hasTimeRange = filters.fromMs !== null || filters.toMs !== null
   return items.filter(item => {
     if (filters.onlyUnlisted && item.listed) return false
@@ -483,7 +501,7 @@ export function filterArchivedListings(
 }
 
 /** Oldest first by effective time; rows without one go last, ordered by catalog number. */
-export function sortArchivedByTime(items: readonly ArchivedListing[]): ArchivedListing[] {
+export function sortArchivedByTime<T extends ArchivedListingSummary>(items: readonly T[]): T[] {
   return [...items].sort((a, b) => {
     const left = listingEffectiveTime(a)
     const right = listingEffectiveTime(b)

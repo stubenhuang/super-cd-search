@@ -129,6 +129,32 @@ describe('listRecords automatic fields', () => {
       1_700_000_000_000, 1_600_000_000_000, null
     ])
   })
+
+  it('sends the field-name intersection and a configurable page size through paged GETs', async () => {
+    setupRoutes({
+      'POST /auth/v3/tenant_access_token/internal': okToken,
+      'GET /records?': [
+        () => json({ code: 0, data: { items: [{ record_id: 'rec-1', fields: { '编号': 'A-1' } }], has_more: true, page_token: 'p2' } }),
+        () => json({ code: 0, data: { items: [{ record_id: 'rec-2', fields: { '编号': 'B-1' } }], has_more: false } })
+      ]
+    })
+    const records = await listRecords(CONFIG, { fieldNames: ['编号', 'name'], pageSize: 500, automaticFields: true })
+    const urls = calls('GET', '/records?').map(call => call[0] as string)
+    expect(urls).toHaveLength(2)
+    expect(urls[0]).toContain('page_size=500')
+    expect(urls[0]).toContain('automatic_fields=true')
+    expect(decodeURIComponent(urls[0])).toContain('["编号","name"]')
+    expect(urls[1]).toContain('page_token=p2')
+    expect(records.map(row => row.record_id)).toEqual(['rec-1', 'rec-2'])
+  })
+
+  it('guards against an endless page_token', async () => {
+    setupRoutes({
+      'POST /auth/v3/tenant_access_token/internal': okToken,
+      'GET /records?': () => json({ code: 0, data: { items: [], has_more: true, page_token: 'again' } })
+    })
+    await expect(listRecords(CONFIG, { maxPages: 2 })).rejects.toThrow('分页超过上限')
+  })
 })
 
 describe('ensureFields', () => {
@@ -574,6 +600,23 @@ describe('findRecordByCatalogNumber', () => {
       'POST /records/search': () => json({ code: 0, data: { items: [], has_more: false } })
     })
     expect(await findRecordByCatalogNumber(CONFIG, 'MISSING')).toBeNull()
+  })
+
+  it('supports automatic fields and an explicit field list for the detail read', async () => {
+    setupRoutes({
+      'POST /auth/v3/tenant_access_token/internal': okToken,
+      'POST /records/search': () => json({
+        code: 0,
+        data: { items: [{ record_id: 'rec1', fields: { '编号': 'X-1' }, created_time: 1_700_000_000_000 }], has_more: false }
+      })
+    })
+    const result = await findRecordByCatalogNumber(CONFIG, 'X-1', {
+      fieldNames: ['编号', 'resultsJson'], automaticFields: true
+    })
+    expect(result?.createdTime).toBe(1_700_000_000_000)
+    const body = JSON.parse((calls('POST', '/records/search')[0][1] as { body: string }).body)
+    expect(body.automatic_fields).toBe(true)
+    expect(body.field_names).toEqual(['编号', 'resultsJson'])
   })
 })
 
