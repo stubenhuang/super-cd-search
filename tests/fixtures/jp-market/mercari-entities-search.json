@@ -1,0 +1,244 @@
+{
+  "meta": {
+    "nextPageToken": "v1:1",
+    "previousPageToken": "",
+    "numFound": "6645",
+    "properties": []
+  },
+  "items": [
+    {
+      "id": "m43258919204",
+      "sellerId": "227804959",
+      "buyerId": "",
+      "status": "ITEM_STATUS_ON_SALE",
+      "name": "CCXオリジナルキーホルダー",
+      "price": "1300",
+      "created": "1782526431",
+      "updated": "1790162156",
+      "thumbnails": [
+        "https://static.mercdn.net/thumb/item/webp/m43258919204_1.jpg?1782526431"
+      ],
+      "itemType": "ITEM_TYPE_MERCARI",
+      "itemConditionId": "1",
+      "shippingPayerId": "2",
+      "itemSizes": [],
+      "itemBrand": null,
+      "itemPromotions": [],
+      "shopName": "",
+      "itemSize": null,
+      "shippingMethodId": "14",
+      "categoryId": "973",
+      "isNoPrice": false,
+      "title": "",
+      "isLiked": false,
+      "photos": [
+        {
+          "uri": "https://static.mercdn.net/item/detail/webp/photos/m43258919204_1.jpg?1782526431"
+        }
+      ],
+      "auction": null,
+      "shop": null,
+      "attributes": [],
+      "preOrderState": "PRE_ORDER_STATE_UNSPECIFIED"
+    },
+    {
+      "id": "m17819375516",
+      "sellerId": "931494790",
+      "buyerId": "",
+      "status": "ITEM_STATUS_ON_SALE",
+      "name": "特捜戦隊デカレンジャー キャラクターソングス CD",
+      "price": "1200",
+      "created": "1795871461",
+      "updated": "1796445438",
+      "thumbnails": [
+        "https://static.mercdn.net/thumb/item/webp/m17819375516_1.jpg?1795871461"
+      ],
+      "itemType": "ITEM_TYPE_MERCARI",
+      "itemConditionId": "3",
+      "shippingPayerId": "2",
+      "itemSizes": [],
+      "itemBrand": null,
+      "itemPromotions": [],
+      "shopName": "",
+      "itemSize": null,
+      "shippingMethodId": "17",
+      "categoryId": "696",
+      "isNoPrice": false,
+      "title": "",
+      "isLiked": false,
+      "photos": [
+        {
+          "uri": "https://static.mercdn.net/item/detail/webp/photos/m17819375516_1.jpg?1795871461"
+        }
+      ],
+      "auction": null,
+      "shop": null,
+      "attributes": [],
+      "preOrderState": "PRE_ORDER_STATE_UNSPECIFIED"
+    },
+    {
+      "id": "m24898206758",
+      "sellerId": "324874916",
+      "buyerId": "",
+      "status": "ITEM_STATUS_ON_SALE",
+      "name": "ぐるっと どうよう ベスト70 うたで季節をたのしもう CD",
+      "price": "999",
+      "created": "1796201235",
+      "updated": "1796201235",
+      "thumbnails": [
+        "https://static.mercdn.net/thumb/item/webp/m24898206758_1.jpg?1796201235"
+      ],
+      "itemType": "ITEM_TYPE_MERCARI",
+      "itemConditionId": "3",
+      "shippingPayerId": "2",
+      "itemSizes": [],
+      "itemBrand": null,
+      "itemPromotions": [],
+      "shopName": "",
+      "itemSize": null,
+      "shippingMethodId": "17",
+      "categoryId": "699",
+      "isNoPrice": false,
+      "title": "",
+      "isLiked": false,
+      "photos": [
+        {
+          "uri": "https://static.mercdn.net/item/detail/webp/photos/m24898206758_1.jpg?1796201235"
+        }
+      ],
+      "auction": null,
+      "shop": null,
+      "attributes": [],
+      "preOrderState": "PRE_ORDER_STATE_UNSPECIFIED"
+    }
+  ],
+  "components": [
+    {
+      "rowNumber": "-1",
+      "querySuggest": {
+        "suggestFacets": {
+          "facets": [
+            {
+              "facetId": "1\u001faXRlbV9jb25kaXRpb25faWQfMQ==",
+              "displayNamesMap": {
+                "ja": "新品、未使用"
+              },
+              "searchableValue": "1",
+              "leaf": true,
+              "selected": false,
+              "metadata": null,
+              "selectedState": "FACET_SELECTED_STATE_UNSPECIFIED",
+              "parentPath": null,
+              "nestedFacets": null,
+              "searchableKey": "item_condition_id"
+            },
+            {
+              "facetId": "1\u001faXRlbV9jb25kaXRpb25faWQfMw==",
+              "displayNamesMap": {
+                "ja": "目立った傷や汚れなし"
+              },
+              "searchableValue": "3",
+              "leaf": true,
+              "selected": false,
+              "metadata": null,
+              "selectedState": "FACET_SELECTED_STATE_UNSPECIFIED",
+              "parentPath": null,
+              "nestedFacets": null,
+              "searchableKey": "item_condition_id"
+            },
+            {
+              "facetId": "1\u001fcHJpY2VfbWF4HzI2MDA=",
+              "displayNamesMap": {
+                "ja": "~¥2,600"
+              },
+              "searchableValue": "2600",
+              "leaf": true,
+              "selected": false,
+              "metadata": null,
+              "selectedState": "FACET_SELECTED_STATE_UNSPECIFIED",
+              "parentPath": null,
+              "nestedFacets": null,
+              "searchableKey": "price_max"
+            },
+            {
+              "facetId": "1\u001fc2hpcHBpbmdfcGF5ZXJfaWQfMg==",
+              "displayNamesMap": {
+                "ja": "送料込み(出品者負担)"
+              },
+              "searchableValue": "2",
+              "leaf": true,
+              "selected": false,
+              "metadata": null,
+              "selectedState": "FACET_SELECTED_STATE_UNSPECIFIED",
+              "parentPath": null,
+              "nestedFacets": null,
+              "searchableKey": "shipping_payer_id"
+            },
+            {
+              "facetId": "1\u001fcHJpY2VfbWluHzE0MjQ=",
+              "displayNamesMap": {
+                "ja": "¥1,424~"
+              },
+              "searchableValue": "1424",
+              "leaf": true,
+              "selected": false,
+              "metadata": null,
+              "selectedState": "FACET_SELECTED_STATE_UNSPECIFIED",
+              "parentPath": null,
+              "nestedFacets": null,
+              "searchableKey": "price_min"
+            },
+            {
+              "facetId": "1\u001faXRlbV90eXBlcx9tZXJjYXJp",
+              "displayNamesMap": {
+                "ja": "個人"
+              },
+              "searchableValue": "mercari",
+              "leaf": true,
+              "selected": false,
+              "metadata": null,
+              "selectedState": "FACET_SELECTED_STATE_UNSPECIFIED",
+              "parentPath": null,
+              "nestedFacets": null,
+              "searchableKey": "item_types"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "rowNumber": "0",
+      "engagementArea": {
+        "empty": {}
+      }
+    }
+  ],
+  "searchCondition": {
+    "keyword": "COCX",
+    "excludeKeyword": "",
+    "sort": "SORT_SCORE",
+    "order": "ORDER_DESC",
+    "status": [],
+    "sizeId": [],
+    "categoryId": [],
+    "brandId": [],
+    "sellerId": [],
+    "priceMin": 0,
+    "priceMax": 0,
+    "itemConditionId": [],
+    "shippingPayerId": [],
+    "shippingFromArea": [],
+    "shippingMethod": [],
+    "colorId": [],
+    "hasCoupon": false,
+    "createdAfterDate": "0",
+    "createdBeforeDate": "0",
+    "attributes": [],
+    "itemTypes": [],
+    "skuIds": [],
+    "shopIds": [],
+    "promotionValidAt": null,
+    "excludeShippingMethodIds": []
+  },
+  "searchConditionId": ""
+}

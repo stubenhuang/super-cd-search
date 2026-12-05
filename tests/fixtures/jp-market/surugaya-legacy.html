@@ -1,0 +1,29 @@
+<!--
+  构造用 fixture（非真实响应）：駿河屋历史上出现过两套搜索结果结构，
+  分别取自公开解析器所适配的 2021 版与 2024+ 版 class 名。
+  用于验证 parseSurugayaHtml 的多套选择器兼容逻辑。
+-->
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>COCX-12345の検索結果 - 駿河屋</title></head>
+<body>
+  <p class="search_result">検索結果 全2件</p>
+  <div class="item_list">
+    <div class="item">
+      <a href="/product/detail/123456789"><img src="/images/thumb/123456789.jpg" alt="CD"></a>
+      <p class="title"><a href="/product/detail/123456789">COCX-12345 サウンドトラック</a></p>
+      <p class="condition">音楽 | CD | 中古</p>
+      <p class="brand">メーカー：コロムビア</p>
+      <p class="release_date">発売日：2001/01/01</p>
+      <p class="price">￥1,280 税込</p>
+      <p class="price_normal">中古通常価格 ￥1,800 税込</p>
+      <p class="price_teika">中古：￥2,500 税込</p>
+    </div>
+    <div class="item">
+      <a href="/product/detail/987654321"><img data-src="/images/thumb/987654321.jpg" alt="CD"></a>
+      <p class="title"><a href="/product/detail/987654321">COCX-12345 限定版 CD</a></p>
+      <p class="condition">音楽 | CD | 新品</p>
+      <p class="brand">メーカー：コロムビア</p>
+      <p class="price">￥3,500 税込</p>
+    </div>
+  </div>
+</body></html>

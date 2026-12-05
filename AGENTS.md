@@ -20,7 +20,7 @@ Super CD Search 面向 **CD 卖家**：按目录号批量查询多平台 CD 信�
 - 桌面壳：**Electron**，三进程结构 —— 主进程 `src/main/`、预加载 `src/preload/`、渲染进程 `src/renderer/`，共享类型在 `src/shared/`，通过 IPC 通信。
 - 构建/打包：**electron-vite**（Vite）+ `@vitejs/plugin-react`，产物 `out/`；打包用 **electron-builder**。
 - 前端：**React 19**（函数组件 + Hooks），纯 CSS，无路由与状态管理库。
-- 抓取/解析：**Puppeteer**（`puppeteer-extra` + stealth 插件、`socks-proxy-agent` 代理）、**jsdom** + `@mozilla/readability`。
+- 抓取/解析：**Puppeteer**（`puppeteer-extra` + stealth 插件、`socks-proxy-agent` 代理）、**jsdom** + `@mozilla/readability`；智能搜索的 4 个结构化日本二手站另用 **playwright-core**（系统 Chrome）+ **cheerio** 抓取/解析（`src/main/jp-market/`）。
 - 主要依赖：`electron-store`（配置）、`electron-updater`（更新）、`zxing-wasm`（条码）、Node 内置 `http`（局域网移动端服务）。
 
 ## 日志规范

@@ -6,7 +6,7 @@ import {
   parseSearchResultResponse,
   type LlmSearchExtraction
 } from '../llm/search-result'
-import { prepareSearchHtml, isBlockedPage } from '../parser/search-html'
+import { prepareSearchHtml, isBlockedPage, type SearchPageContent } from '../parser/search-html'
 import { fetchPageHtml } from '../browser/fetch-html'
 import { abortableDelay, throwIfAborted, withTimeout } from '../browser/abort'
 import { logger } from '../logger'
@@ -17,8 +17,74 @@ export const SITE_SEARCH_HARD_TIMEOUT_MS = 90000
 /** A page shorter than this is a skeleton/error page, not a search result. */
 const MIN_HTML_CHARS = 1200
 
+interface SiteSearchContent {
+  content: SearchPageContent
+  /** Raw HTML size for legacy sites; cleaned content size for structured ones. */
+  htmlChars: number
+}
+
 /**
- * Pipeline for one 智能搜索 web site: render the search page → clean its HTML →
+ * Legacy sites render their search page in the per-site Puppeteer pool.
+ * A WAF/rate-limit page is not data: retry once, then fail as an uncached
+ * error instead of letting the LLM report a bogus `found:false` (cached 1d).
+ */
+async function buildLegacySearchContent(
+  config: LlmSearchSourceConfig,
+  catalogNumber: string,
+  searchUrl: string,
+  signal: AbortSignal
+): Promise<SiteSearchContent> {
+  let html = ''
+  let pageUrl = searchUrl
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const fetched = await fetchPageHtml({
+      url: searchUrl,
+      headers: config.headers,
+      signal,
+      wait: config.wait,
+      poolKey: config.site
+    })
+    html = fetched.html
+    pageUrl = fetched.pageUrl
+    if (html.length < MIN_HTML_CHARS) {
+      throw new Error(`${config.site} search page returned no content`)
+    }
+    if (!isBlockedPage(html)) break
+    logger.warn(config.tag, 'search page blocked', {
+      catalogNumber, attempt: attempt + 1, htmlChars: html.length
+    })
+    if (attempt === 0) await abortableDelay(1000, signal)
+    else throw new Error(`${config.site} search page is blocked by the retailer`)
+  }
+  return {
+    content: prepareSearchHtml(html, pageUrl, { productLinkPattern: config.productLinkPattern }),
+    htmlChars: html.length
+  }
+}
+
+/** Dispatch to the site's own fetch strategy without changing the LLM chain. */
+async function loadSiteContent(
+  config: LlmSearchSourceConfig,
+  catalogNumber: string,
+  searchUrl: string,
+  signal: AbortSignal
+): Promise<SiteSearchContent> {
+  if (config.structuredSource) {
+    // Lazy import keeps Playwright/Cheerio out of the legacy two-site tests.
+    const { loadStructuredSearchContent } = await import('../jp-market/search-page')
+    const content = await loadStructuredSearchContent({
+      source: config.structuredSource,
+      catalogNumber,
+      productLinkPattern: config.productLinkPattern,
+      signal
+    })
+    return { content, htmlChars: content.text.length }
+  }
+  return buildLegacySearchContent(config, catalogNumber, searchUrl, signal)
+}
+
+/**
+ * Pipeline for one 智能搜索 web site: get the cleaned search-page content →
  * ask the LLM for the single highest-confidence card → whitelist/validate.
  *
  * Failures throw so the channel can isolate this site; an explicit `found:false`
@@ -35,38 +101,11 @@ export async function runLlmSiteSearch(
   const startedAt = Date.now()
 
   return withTimeout(async (runSignal) => {
-    // A WAF/rate-limit page is not data: retry once, then fail as an uncached
-    // error instead of letting the LLM report a bogus `found:false` (cached 1d).
-    let html = ''
-    let pageUrl = searchUrl
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const fetched = await fetchPageHtml({
-        url: searchUrl,
-        headers: config.headers,
-        signal: runSignal,
-        wait: config.wait,
-        poolKey: config.site
-      })
-      html = fetched.html
-      pageUrl = fetched.pageUrl
-      if (html.length < MIN_HTML_CHARS) {
-        throw new Error(`${config.site} search page returned no content`)
-      }
-      if (!isBlockedPage(html)) break
-      logger.warn(config.tag, 'search page blocked', {
-        catalogNumber, attempt: attempt + 1, htmlChars: html.length
-      })
-      if (attempt === 0) await abortableDelay(1000, runSignal)
-      else throw new Error(`${config.site} search page is blocked by the retailer`)
-    }
-
-    const content = prepareSearchHtml(html, pageUrl, {
-      productLinkPattern: config.productLinkPattern
-    })
+    const { content, htmlChars } = await loadSiteContent(config, catalogNumber, searchUrl, runSignal)
     const prompt = buildSearchResultPrompt(config.site, catalogNumber, content)
     logger.debug(config.tag, 'LLM search prompt ready', {
       catalogNumber,
-      htmlChars: html.length,
+      htmlChars,
       textChars: content.text.length,
       imageUrls: content.imageUrls.length,
       linkUrls: content.linkUrls.length

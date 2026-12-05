@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_SMART_SEARCH_SETTINGS,
   SMART_SEARCH_SITES,
+  LEGACY_SMART_SEARCH_SITES,
   isSmartSearchApiConfigured,
   isSmartSearchSitesConfigured,
   resolveSmartSearchSettings
@@ -71,7 +72,7 @@ describe('智能搜索设置解析：新/旧形状规范化', () => {
     expect(resolved).toEqual({
       ...DEFAULT_SMART_SEARCH_SETTINGS,
       apiKey: 'sk-legacy',
-      sites: SMART_SEARCH_SITES
+      sites: LEGACY_SMART_SEARCH_SITES
     })
     expect(legacy).toEqual({ enabled: true, apiKey: 'sk-legacy' })
   })

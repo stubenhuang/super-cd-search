@@ -3,6 +3,7 @@ import type { Settings, BarcodeProvider, SettingsTransferResult } from './electr
 import type { ApifySettings, FeishuSettings, SmartSearchSite } from '../../shared/types'
 import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
 import { DEFAULT_SMART_SEARCH_SETTINGS, SMART_SEARCH_SITE_LABELS, SMART_SEARCH_SITES } from '../../shared/smart-search'
+import { cookieNames, parseCookieInput } from '../../shared/smart-search-cookies'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { useI18n } from './i18n'
@@ -35,6 +36,10 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
   const [llmApiKey, setLlmApiKey] = useState('')
   const [llmModel, setLlmModel] = useState(DEFAULT_SMART_SEARCH_SETTINGS.model)
   const [smartSites, setSmartSites] = useState<SmartSearchSite[]>([])
+  const [cookieInput, setCookieInput] = useState('')
+  const [cookieDirty, setCookieDirty] = useState(false)
+  const [cookieClear, setCookieClear] = useState(false)
+  const [cookieConfiguredNames, setCookieConfiguredNames] = useState<string[]>([])
   const [apify, setApify] = useState<ApifySettings>(DEFAULT_APIFY_SETTINGS)
   const [feishu, setFeishu] = useState<FeishuSettings>(DEFAULT_FEISHU_SETTINGS)
   const [feishuTesting, setFeishuTesting] = useState(false)
@@ -93,6 +98,10 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     setLlmApiKey(smart?.apiKey || '')
     setLlmModel(smart?.model || DEFAULT_SMART_SEARCH_SETTINGS.model)
     setSmartSites(smart?.sites ?? [])
+    setCookieInput('')
+    setCookieDirty(false)
+    setCookieClear(false)
+    setCookieConfiguredNames(cookieNames(settings.smartSearchCookies))
     setApify({ ...DEFAULT_APIFY_SETTINGS, ...settings.apify })
     setFeishu({ ...DEFAULT_FEISHU_SETTINGS, ...settings.feishu })
     setAutoUpdateEnabled(settings.autoUpdateEnabled !== false)
@@ -161,7 +170,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
   const handleSave = async () => {
     setSaving(true)
     try {
-      await window.electronAPI.updateSettings({
+      const values: Partial<Settings> = {
         discogsToken,
         ebayClientId,
         ebayClientSecret,
@@ -177,7 +186,17 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
           model: llmModel,
           sites: smartSites
         }
-      })
+      }
+      // Blank input means "keep the stored cookies"; clearing is explicit and
+      // only touches the host this field edits, so other hosts survive a save.
+      if (cookieDirty && (cookieClear || cookieInput.trim())) {
+        const existing = await window.electronAPI.getSetting('smartSearchCookies') ?? {}
+        const next = { ...existing }
+        if (cookieClear) delete next['www.suruga-ya.jp']
+        else next['www.suruga-ya.jp'] = parseCookieInput(cookieInput)
+        values.smartSearchCookies = next
+      }
+      await window.electronAPI.updateSettings(values)
       window.electronAPI.log('debug', 'settings', 'settings saved', { llmModel, llmApiBaseUrl, smartSiteCount: smartSites.length })
       onSettingsCommitted?.()
       // Saving is the commit action: close the panel right away (a success
@@ -740,6 +759,33 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                   <span className="st-check-name">{SMART_SEARCH_SITE_LABELS[site]}</span>
                 </label>
               ))}
+            </div>
+            <div className="st-field">
+              <label className="st-label">
+                <span className="st-label-icon">◈</span> {t('llm.cookiesLabel')}
+              </label>
+              <textarea
+                className="st-input"
+                data-field="smart-search-cookies"
+                rows={2}
+                value={cookieInput}
+                placeholder={t('llm.cookiesPlaceholder')}
+                onChange={e => { setCookieInput(e.target.value); setCookieDirty(true); setCookieClear(false) }}
+              />
+              <div className="st-field-hint">{t('llm.cookiesHint')}</div>
+              <div className="st-field-hint">
+                {cookieConfiguredNames.length > 0
+                  ? `${t('llm.cookiesConfigured')}: ${cookieConfiguredNames.join(', ')}`
+                  : t('llm.cookiesEmpty')}
+              </div>
+              <button
+                type="button"
+                className="st-btn-cancel"
+                data-field="smart-search-cookies-clear"
+                onClick={() => { setCookieInput(''); setCookieDirty(true); setCookieClear(true) }}
+              >
+                {t('llm.cookiesClear')}
+              </button>
             </div>
           </div>
         )

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import type { QueryResult, SmartSearchSite, SmartSearchSettings } from '../../shared/types'
 import {
   HIGH_CONFIDENCE_THRESHOLD,
@@ -7,6 +8,8 @@ import {
 } from '../../shared/smart-search'
 import { emptyCDDetails, fillMissingDetails, hasAllDetailFields } from '../../shared/details'
 import { errorMessage } from '../../shared/utils'
+import { normalizeSmartSearchCookies } from '../../shared/smart-search-cookies'
+import { readSocksProxyAddress } from '../settings/proxy'
 import { getSetting } from '../settings'
 import { logger } from '../logger'
 import { LLMClient } from '../llm/client'
@@ -23,11 +26,26 @@ import { LLM_SEARCH_SOURCE_CONFIGS } from './llm-search-sources'
 export const SMART_SEARCH_HARD_TIMEOUT_MS = 240000
 
 /**
+ * Cache namespace = selected-site signature, plus a hash of the egress/cookie
+ * state when a structured site is involved. Changing the proxy or pasting a
+ * cf_clearance must invalidate results fetched under the old network identity;
+ * hashing keeps credentials out of cache keys and logs.
+ */
+export function smartSearchCacheContext(sites: readonly SmartSearchSite[]): string {
+  const base = sites.join('+')
+  if (!sites.some(site => LLM_SEARCH_SOURCE_CONFIGS[site].structuredSource)) return base
+  const proxy = readSocksProxyAddress()
+  const cookies = normalizeSmartSearchCookies(getSetting('smartSearchCookies'))
+  const digest = createHash('sha256')
+    .update(`${proxy?.host ?? ''}:${proxy?.port ?? ''}|${JSON.stringify(cookies)}`)
+    .digest('hex')
+    .slice(0, 10)
+  return `${base}|jp:${digest}`
+}
+
+/**
  * Run the smart-search channel as ONE platform query so the cache, progress
  * events and result ordering keep their single-QueryResult assumptions.
- *
- * The `cacheContext` is the selected-site signature: changing the site
- * selection invalidates the old result instead of reusing a narrower run.
  */
 export async function querySmartSearch(
   catalogNumber: string,
@@ -44,7 +62,7 @@ export async function querySmartSearch(
   return runPlatformQuery(catalogNumber, signal, {
     platform: 'smartSearch',
     tag: 'queries.smartSearch',
-    cacheContext: sites.join('+'),
+    cacheContext: smartSearchCacheContext(sites),
     run: runSignal => withTimeout(
       innerSignal => runSmartSearchChain(catalogNumber, sites, client, innerSignal),
       SMART_SEARCH_HARD_TIMEOUT_MS,
@@ -65,7 +83,8 @@ async function runSiteChain(
   client: LLMClient,
   signal: AbortSignal
 ): Promise<SmartSiteCandidate | null> {
-  const extraction = await runLlmSiteSearch(catalogNumber, signal, LLM_SEARCH_SOURCE_CONFIGS[site], client)
+  const config = LLM_SEARCH_SOURCE_CONFIGS[site]
+  const extraction = await runLlmSiteSearch(catalogNumber, signal, config, client)
   throwIfAborted(signal)
   if (!extraction.found || !isHighConfidence(extraction.confidence)) {
     logger.debug('queries.smartSearch', 'site candidate discarded', {
@@ -90,7 +109,8 @@ async function runSiteChain(
       link: candidate.link,
       knownDetails: known,
       client,
-      signal
+      signal,
+      detailFetch: config.detailFetch
     })
     : known
   // tryExtractSiteDetails swallows errors (including AbortError), so a cancel

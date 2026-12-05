@@ -1,7 +1,7 @@
 import { errorMessage } from '../../shared/utils'
 import { ipcMain } from 'electron'
 import { SocksProxyAgent } from 'socks-proxy-agent'
-import { getSetting } from '../settings'
+import { readSocksProxyAddress } from '../settings/proxy'
 import { logger } from '../logger'
 import type { ThrottleStatus } from '../../shared/types'
 
@@ -135,13 +135,10 @@ export async function throttledFetch(
       try {
         let response: Response
 
-        const proxyEnabled = getSetting('proxyEnabled')
-        const proxyHost = getSetting('proxyHost')
-        const proxyPort = getSetting('proxyPort')
-
+        const address = readSocksProxyAddress()
         const requestOptions: NodeFetchOptions = { ...options, signal: controller.signal }
-        if (proxyEnabled && proxyHost && proxyPort) {
-          requestOptions.agent = getProxyAgent(proxyHost, proxyPort)
+        if (address) {
+          requestOptions.agent = getProxyAgent(address.host, address.port)
         }
         response = await fetch(url, requestOptions)
         clearTimeout(timeout)

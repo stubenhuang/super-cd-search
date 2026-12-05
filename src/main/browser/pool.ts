@@ -2,7 +2,7 @@ import { type Browser, type Page } from 'puppeteer'
 import { puppeteer } from './puppeteer'
 import { findChromeExecutable } from './chrome-path'
 import { generateFingerprint, type Fingerprint } from './fingerprint'
-import { getSetting } from '../settings'
+import { readSocksProxy } from '../settings/proxy'
 import { logger } from '../logger'
 
 const DEFAULT_GROUP = 'default'
@@ -16,7 +16,13 @@ const DEFAULT_QUOTA = 3
 const GROUP_QUOTAS: Record<string, number> = {
   [DEFAULT_GROUP]: DEFAULT_QUOTA,
   kojima: 2,
-  cdjapan: 2
+  cdjapan: 2,
+  // Structured sites use their own shared Playwright browser; these slots are
+  // only a defensive fallback for a Puppeteer detail-page fetch.
+  surugaya: 1,
+  yahoo: 1,
+  yahoo_closed: 1,
+  mercari: 1
 }
 
 function quotaFor(key: string): number {
@@ -245,13 +251,10 @@ class BrowserPool {
       '--disable-gpu'
     ]
 
-    const proxyEnabled = getSetting('proxyEnabled')
-    const proxyHost = getSetting('proxyHost')
-    const proxyPort = getSetting('proxyPort')
-
-    if (proxyEnabled && proxyHost && proxyPort) {
-      args.push(`--proxy-server=socks5://${proxyHost}:${proxyPort}`)
-      logger.debug('browser.pool', 'launching browser with SOCKS proxy', { proxyHost, proxyPort })
+    const proxy = readSocksProxy()
+    if (proxy) {
+      args.push(`--proxy-server=${proxy.server}`)
+      logger.debug('browser.pool', 'launching browser with SOCKS proxy')
     }
 
     // Prefer a system Chrome/Edge install so headless scraping works even when
