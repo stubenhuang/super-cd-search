@@ -6,6 +6,7 @@ vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mockConvert }
 import {
   buildWsaEvidence,
   normalizeWsaExtraction,
+  pickBestWsaHit,
   extractionToQueryResult,
   wsaHitsToRawItems,
   type WsaExtraction
@@ -138,6 +139,24 @@ describe('normalizeWsaExtraction', () => {
     const accumulated = [...hits, hit({ url: 'https://third.example.com/item/3' })]
     expect(normalizeWsaExtraction(answer({ evidenceIndex: 2, link: 'https://third.example.com/item/3' }), accumulated))
       .toMatchObject({ evidenceIndex: 2, link: 'https://third.example.com/item/3' })
+  })
+})
+
+describe('pickBestWsaHit', () => {
+  const hits = [hit(), hit({ url: 'https://other.example.com/item/2' }), hit({ url: 'https://third.example.com/item/3' })]
+
+  it('returns exactly the evidence chosen by the agent', () => {
+    expect(pickBestWsaHit(hits, normalizeWsaExtraction(answer({ evidenceIndex: 2, link: hits[2].url }), hits))).toBe(hits[2])
+  })
+
+  it('falls back to the final link and then the first hit', () => {
+    expect(pickBestWsaHit(hits, normalizeWsaExtraction(answer({ evidenceIndex: 99 }), hits))).toBe(hits[0])
+    expect(pickBestWsaHit(hits, normalizeWsaExtraction(answer({ evidenceIndex: null, link: hits[1].url }), hits))).toBe(hits[1])
+    expect(pickBestWsaHit(hits, null)).toBe(hits[0])
+  })
+
+  it('returns null without evidence', () => {
+    expect(pickBestWsaHit([], normalizeWsaExtraction(answer(), []))).toBeNull()
   })
 })
 

@@ -123,6 +123,19 @@ export function normalizeWsaExtraction(parsed: unknown, hits: readonly WsaHit[])
   }
 }
 
+/**
+ * The one evidence row shown for 元宝搜索. The agent picks a global evidence
+ * index; its validated link and the first hit are the fallbacks, mirroring the
+ * fallbacks in normalizeWsaExtraction.
+ */
+export function pickBestWsaHit(hits: readonly WsaHit[], extraction: WsaExtraction | null): WsaHit | null {
+  if (hits.length === 0) return null
+  const index = extraction?.evidenceIndex
+  if (index !== null && index !== undefined && index >= 0 && index < hits.length) return hits[index]
+  const byLink = extraction?.link ? hits.find(hit => hit.url === extraction.link) : undefined
+  return byLink ?? hits[0]
+}
+
 /** Flat scalar evidence rows; keys must match PLATFORM_TABLE_FIELDS.yuanbao. */
 export function wsaHitsToRawItems(hits: readonly WsaHit[]): RawItem[] {
   return hits.map(hit => ({
