@@ -97,7 +97,7 @@ const searchTool = () => agentOptions().tools as Array<Record<string, unknown>> 
   errorFunction: (ctx: { context: { lastError?: WsaClientError } }, err: unknown) => string
   execute: (input: unknown, ctx?: { context: unknown }, details?: { signal?: AbortSignal }) => Promise<string>
 }>[]
-const runOptions = () => m.runFn.mock.calls[0][2] as { context: { hits: WsaHit[]; searchCount: number; lastError?: WsaClientError }; maxTurns: number; signal: AbortSignal }
+const runOptions = () => m.runFn.mock.calls[0][2] as { context: { hits: WsaHit[]; searchCount: number; site?: string; siteFailure?: WsaClientError; lastError?: WsaClientError }; maxTurns: number; signal: AbortSignal }
 const runInput = () => m.runFn.mock.calls[0][1] as string
 
 beforeEach(() => {
@@ -178,7 +178,7 @@ describe('search_web tool', () => {
     const text = await searchTool()[0].execute(
       { query: 'UCCG-90530 CD' }, { context: ctx }, { signal: controller.signal }
     )
-    expect(m.mockSearchWsa).toHaveBeenCalledWith('UCCG-90530 CD', 'sk-test', controller.signal)
+    expect(m.mockSearchWsa).toHaveBeenCalledWith('UCCG-90530 CD', 'sk-test', undefined, controller.signal)
     expect(ctx.hits).toHaveLength(2)
     expect(ctx.searchCount).toBe(2)
     expect(text).toContain('[1]')
@@ -230,6 +230,43 @@ describe('search_web tool', () => {
     const message = searchTool()[0].errorFunction({ context: ctx }, error)
     expect(message).toContain('鉴权失败')
     expect(ctx.lastError).toBe(error)
+  })
+
+  it('carries the same Site restriction into the context, input and every refinement', async () => {
+    const site = 'www.hmv.co.jp|tower.jp'
+    await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit()], llm, 'sk-test', site)
+    expect(runOptions().context).toMatchObject({ site })
+    expect(runInput()).toContain(`Site restriction (all searches): ${site}`)
+    expect(agentOptions().instructions).toContain('do not add "site:"')
+    const ctx = runOptions().context
+    const controller = new AbortController()
+    await searchTool()[0].execute(
+      { query: 'UCCG-90530 CD' }, { context: ctx }, { signal: controller.signal }
+    )
+    expect(m.mockSearchWsa).toHaveBeenCalledWith('UCCG-90530 CD', 'sk-test', site, controller.signal)
+  })
+
+  it('blocks further paid searches after a Site restriction failure', async () => {
+    const site = 'www.hmv.co.jp|tower.jp'
+    await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit()], llm, 'sk-test', site)
+    const ctx = runOptions().context
+    const tool = searchTool()[0]
+    const error = new WsaClientError('元宝搜索在限定站点内没有命中', 'business', 'SiteNoResults')
+    tool.errorFunction({ context: ctx }, error)
+    expect(ctx.siteFailure).toBe(error)
+    const text = await tool.execute({ query: 'another refinement' }, { context: ctx })
+    expect(text).toContain('search_web is disabled after a Site restriction failure')
+    expect(m.mockSearchWsa).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a site failure when the agent concludes found=false', async () => {
+    const error = new WsaClientError('元宝搜索在限定站点内没有命中', 'business', 'SiteNoResults')
+    m.runFn.mockImplementationOnce((_agent, _input, options: { context: { siteFailure?: WsaClientError } }) => {
+      options.context.siteFailure = error
+      return Promise.resolve({ finalOutput: answer({ found: false }), state: {} })
+    })
+    await expect(runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test', 'tower.jp'))
+      .rejects.toMatchObject({ kind: 'business', code: 'SiteNoResults' })
   })
 })
 
@@ -286,13 +323,13 @@ describe('runYuanbaoAgent outcomes and errors', () => {
   it('preserves cancellation before and during the run', async () => {
     const controller = new AbortController()
     controller.abort()
-    await expect(runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test', controller.signal))
+    await expect(runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test', undefined, controller.signal))
       .rejects.toMatchObject({ name: 'AbortError' })
     expect(m.openaiCtor).not.toHaveBeenCalled()
 
     const second = new AbortController()
     m.runFn.mockRejectedValueOnce(Object.assign(new Error('aborted'), { name: 'AbortError' }))
-    const promise = runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test', second.signal)
+    const promise = runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test', undefined, second.signal)
     // Let runFn be invoked before aborting the caller signal.
     await vi.waitFor(() => expect(m.runFn).toHaveBeenCalled())
     second.abort()

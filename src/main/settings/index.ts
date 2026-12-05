@@ -7,7 +7,7 @@ import electronStore from 'electron-store'
 import type { Settings, LLMSettings, ApifySettings, FeishuSettings, WsaSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
 import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
-import { DEFAULT_WSA_SETTINGS } from '../../shared/wsa'
+import { DEFAULT_WSA_SETTINGS, resolveWsaSettings } from '../../shared/wsa'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { normalizeListingAccounts } from '../../shared/listing'
 import { logger } from '../logger'
@@ -74,7 +74,8 @@ const schema = {
   wsa: {
     type: 'object' as const,
     properties: {
-      apiKey: { type: 'string' as const, default: '' }
+      apiKey: { type: 'string' as const, default: '' },
+      sites: { type: 'string' as const, default: DEFAULT_WSA_SETTINGS.sites }
     },
     default: {}
   },
@@ -274,7 +275,7 @@ export function getSettings(): Settings {
     proxyPort: store.get('proxyPort') as number || undefined,
     llm: store.get('llm') as LLMSettings | undefined,
     apify: resolveApifySettings(store.get('apify') as ApifySettings | undefined),
-    wsa: { ...DEFAULT_WSA_SETTINGS, ...(store.get('wsa') as WsaSettings | undefined) },
+    wsa: resolveWsaSettings(store.get('wsa') as WsaSettings | undefined),
     feishu: { ...DEFAULT_FEISHU_SETTINGS, ...(store.get('feishu') as FeishuSettings | undefined) },
     // Drop platform ids from older versions that no longer exist (e.g. the
     // removed marketplace channels) so a stale settings file never leaks an

@@ -30,6 +30,10 @@ interface ToolCallSignal { signal?: AbortSignal }
 export interface YuanbaoAgentContext {
   apiKey: string
   signal?: AbortSignal
+  /** Same normalized `Site` value for every refinement search. */
+  site?: string
+  /** A site-restriction failure stops further paid searches. */
+  siteFailure?: WsaClientError
   /** Accumulated, URL-deduplicated evidence. Indices are global and stable. */
   hits: WsaHit[]
   searchCount: number
@@ -161,7 +165,12 @@ function contextOf(runContext?: RunContext<YuanbaoAgentContext>): YuanbaoAgentCo
 function searchErrorFunction(runContext: RunContext<YuanbaoAgentContext>, error: unknown): string {
   const ctx = contextOf(runContext)
   if (error instanceof WsaClientError) {
-    if (ctx) ctx.lastError = error
+    if (ctx) {
+      ctx.lastError = error
+      if (ctx.site && (error.code === 'InvalidParameter' || error.code === 'SiteNoResults')) {
+        ctx.siteFailure = error
+      }
+    }
     return `search_web failed: ${error.message}. Try a different query or conclude from the existing evidence.`
   }
   return `search_web failed: ${errorMessage(error)}. Try a different query or conclude from the existing evidence.`
@@ -194,16 +203,21 @@ const searchWebTool = tool({
     if (ctx.searchCount >= MAX_AGENT_SEARCHES) {
       return `Search budget exhausted (${MAX_AGENT_SEARCHES} SearchPro calls in total). Conclude from the existing evidence.`
     }
+    // Never spend another paid call after a Site restriction failure.
+    if (ctx.siteFailure) {
+      return `search_web is disabled after a Site restriction failure: ${ctx.siteFailure.message} Conclude from the existing evidence.`
+    }
     // Increment before the await so parallel tool calls can never exceed the cap.
     ctx.searchCount++
-    const hits = await searchWsa(query, ctx.apiKey, details?.signal ?? ctx.signal)
+    const hits = await searchWsa(query, ctx.apiKey, ctx.site, details?.signal ?? ctx.signal)
     const start = ctx.hits.length
     const fresh = appendHits(ctx.hits, hits)
     logger.debug('wsa.agent', 'refinement search', {
       query: query.slice(0, 80),
       searchCount: ctx.searchCount,
       added: fresh.length,
-      total: ctx.hits.length
+      total: ctx.hits.length,
+      site: ctx.site ?? null
     })
     if (fresh.length === 0) {
       return `Query "${query}" returned no new evidence. ${ctx.hits.length} evidence blocks remain available.`
@@ -214,9 +228,10 @@ const searchWebTool = tool({
   }
 })
 
-function buildAgentInput(catalogNumber: string, keyword: string, hits: readonly WsaHit[]): string {
+function buildAgentInput(catalogNumber: string, keyword: string, hits: readonly WsaHit[], site?: string): string {
   return `Catalog Number (primary disambiguation key): ${catalogNumber}
 Starting keyword (artist and/or album title from an earlier search): ${keyword}
+Site restriction (all searches): ${site ?? 'none (full web)'}
 
 Current evidence (SearchPro results):
 ${buildWsaEvidence(hits, INPUT_EVIDENCE_CONTENT) || '(no evidence yet; call search_web with a refined query)'}
@@ -258,6 +273,7 @@ export async function runYuanbaoAgent(
   initialHits: readonly WsaHit[],
   llm: LLMSettings | undefined,
   apiKey: string,
+  site?: string,
   signal?: AbortSignal
 ): Promise<YuanbaoAgentResult> {
   throwIfAborted(signal)
@@ -267,6 +283,8 @@ export async function runYuanbaoAgent(
   const ctx: YuanbaoAgentContext = {
     apiKey,
     signal,
+    site,
+    siteFailure: undefined,
     hits: [...initialHits],
     searchCount: 1,
     lastError: undefined
@@ -292,16 +310,23 @@ export async function runYuanbaoAgent(
   })
   const agent = new Agent<YuanbaoAgentContext, JsonSchemaDefinition>({
     name: 'Yuanbao CD release identifier',
-    instructions: INSTRUCTIONS,
+    instructions: site
+      ? `${INSTRUCTIONS}\n- All searches are restricted to the configured Japanese CD sites; do not add "site:" operators or other domains to the query.`
+      : INSTRUCTIONS,
     model: llm.model,
     tools: [searchWebTool],
     outputType: OUTPUT_SCHEMA
   })
   const startedAt = Date.now()
-  logger.debug('wsa.agent', 'run start', { model: llm.model, initialHits: initialHits.length })
+  logger.debug('wsa.agent', 'run start', {
+    model: llm.model,
+    initialHits: initialHits.length,
+    site: site ?? null,
+    siteCount: site ? site.split('|').length : 0
+  })
   try {
     const result = await withTimeout(
-      runSignal => runner.run(agent, buildAgentInput(catalogNumber, keyword, ctx.hits), {
+      runSignal => runner.run(agent, buildAgentInput(catalogNumber, keyword, ctx.hits, site), {
         context: ctx,
         maxTurns: MAX_AGENT_TURNS,
         signal: runSignal
@@ -316,7 +341,7 @@ export async function runYuanbaoAgent(
     }
     // Do not turn a classified, retryable service failure into a cached not_found.
     // A successful conclusion still wins even if one refinement search failed.
-    if (!extraction.found && ctx.lastError) throw ctx.lastError
+    if (!extraction.found && (ctx.siteFailure ?? ctx.lastError)) throw ctx.siteFailure ?? ctx.lastError
     logger.debug('wsa.agent', 'run complete', {
       found: extraction.found,
       searches: ctx.searchCount,

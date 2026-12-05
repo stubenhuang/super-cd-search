@@ -101,9 +101,10 @@ describe('runYuanbaoAgent with the real SDK loop', () => {
       { toolCall: 'third' },
       { content: JSON.stringify(final) }
     ])
-    const result = await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit('https://shop.example.com/seed')], { ...llm, apiBaseUrl: baseURL }, 'sk-test')
+    const result = await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit('https://shop.example.com/seed')], { ...llm, apiBaseUrl: baseURL }, 'sk-test', 'www.hmv.co.jp|tower.jp')
 
     expect(mockSearchWsa).toHaveBeenCalledTimes(MAX_AGENT_SEARCHES - 1)
+    for (const call of mockSearchWsa.mock.calls) expect(call[2]).toBe('www.hmv.co.jp|tower.jp')
     expect(result.hits.map(h => h.url)).toEqual([
       'https://shop.example.com/seed',
       'https://shop.example.com/first',

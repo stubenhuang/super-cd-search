@@ -156,7 +156,7 @@ describe('searchWsa', () => {
 
     const controller = new AbortController()
     controller.abort()
-    await expect(searchWsa('UCCG-90530', 'sk-test', controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(searchWsa('UCCG-90530', 'sk-test', undefined, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(mockThrottledFetch).not.toHaveBeenCalled()
   })
 
@@ -169,5 +169,62 @@ describe('searchWsa', () => {
     const err = new WsaClientError('hint', 'missing_llm')
     expect(err).toBeInstanceOf(Error)
     expect(err.kind).toBe('missing_llm')
+  })
+})
+
+describe('searchWsa site restriction', () => {
+  const site = 'www.hmv.co.jp|tower.jp'
+
+  it('sends one request carrying Site and keeps the API key out of the URL', async () => {
+    mockThrottledFetch.mockResolvedValue(okResponse(success([pageJson('https://www.hmv.co.jp/1')])))
+
+    const hits = await searchWsa('Artist Album', 'sk-test', site)
+
+    expect(hits).toHaveLength(1)
+    expect(mockThrottledFetch).toHaveBeenCalledTimes(1)
+    const [, url, init] = mockThrottledFetch.mock.calls[0]
+    expect(JSON.parse(init.body)).toEqual({ Query: 'Artist Album', Cnt: 10, Site: site })
+    expect(url).not.toContain('sk-test')
+  })
+
+  it('gives an actionable message for InvalidParameter under a site restriction', async () => {
+    mockThrottledFetch.mockResolvedValue(okResponse({ Response: { Error: { Code: 'InvalidParameter', Message: '' } } }))
+    await expect(searchWsa('UCCG-90530', 'sk-test', site)).rejects.toMatchObject({
+      kind: 'business',
+      code: 'InvalidParameter',
+      message: expect.stringContaining('清空域名列表')
+    })
+    expect(mockThrottledFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails loudly without retry when the site-restricted search returns no pages', async () => {
+    mockThrottledFetch.mockResolvedValue(okResponse(success([])))
+    await expect(searchWsa('UCCG-90530', 'sk-test', site)).rejects.toMatchObject({
+      kind: 'business',
+      code: 'SiteNoResults',
+      message: expect.stringContaining('不会自动改全网检索或重试')
+    })
+    expect(mockThrottledFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps only allowlisted hostnames and counts what was filtered', async () => {
+    mockThrottledFetch.mockResolvedValue(okResponse(success([
+      pageJson('https://www.hmv.co.jp/1'),
+      pageJson('https://item.tower.jp/2'),
+      pageJson('https://apple.co/3'),
+      pageJson('https://evilwww.hmv.co.jp/4')
+    ])))
+
+    const hits = await searchWsa('UCCG-90530', 'sk-test', site)
+
+    expect(hits.map(hit => hit.url)).toEqual(['https://www.hmv.co.jp/1', 'https://item.tower.jp/2'])
+  })
+
+  it('classifies an ignored Site (all hits off-site) as SiteNoResults', async () => {
+    mockThrottledFetch.mockResolvedValue(okResponse(success([
+      pageJson('https://apple.co/3'), pageJson('https://genius.com/4')
+    ])))
+    await expect(searchWsa('UCCG-90530', 'sk-test', site)).rejects.toMatchObject({ code: 'SiteNoResults' })
+    expect(mockThrottledFetch).toHaveBeenCalledTimes(1)
   })
 })

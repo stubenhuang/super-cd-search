@@ -1,6 +1,7 @@
 import { throttledFetch } from '../throttle'
 import { isSafeExternalUrl, isPrivateNetworkUrl } from '../security/urls'
 import { errorMessage, normalizeCoverUrl } from '../../shared/utils'
+import { isHostAllowed } from '../../shared/wsa'
 import { throwIfAborted } from '../browser/abort'
 import { logger } from '../logger'
 
@@ -110,13 +111,21 @@ export function parseWsaPages(pages: unknown): WsaHit[] {
   return out
 }
 
-function businessMessage(code: string, message: string): string {
+function businessMessage(code: string, message: string, site?: string): string {
   switch (code) {
     case 'UnauthorizedOperation': return '元宝搜索鉴权失败：请检查服务 API Key 是否正确、是否已开通服务'
     case 'RequestLimitExceeded': return '元宝搜索触发频率限制或额度耗尽，请稍后重试'
     case 'ResourceNotFound': return '元宝搜索资源未开通，请先在控制台开通服务'
     case 'ResourceUnavailable': return '元宝搜索资源不可用，请检查账户是否欠费或额度是否用尽'
-    case 'InvalidParameter': return '元宝搜索参数不合法，请检查查询词与档位支持的参数'
+    case 'InvalidParameter':
+      return site
+        ? '元宝搜索参数不合法：站点限制（Site）可能不被当前服务档位支持（仅标准版/尊享版/旗舰版），或一次指定多个域名不被接受。请到设置 →「元宝搜索 (WSA)」核对域名、缩减为单个域名，或清空域名列表退回全网检索；本次不会自动重试'
+        : '元宝搜索参数不合法，请检查查询词与档位支持的参数'
+    // Local classification, not an API code: the site-restricted search was
+    // billed but produced nothing usable. Fail loudly instead of silently
+    // falling back to a full-web search or spending another paid call.
+    case 'SiteNoResults':
+      return '元宝搜索在限定站点内没有命中（本次已计费）。多域名 Site 属于官方未文档化用法，请核对精确主机名（根域名与 www 主机名不同）、确认档位支持 Site，或清空域名列表退回全网检索；为避免重复计费，本次不会自动改全网检索或重试'
     case 'InternalError': return '元宝搜索服务内部错误，请稍后重试'
     default: return `元宝搜索返回错误 ${code}${message ? `：${message}` : ''}`
   }
@@ -138,14 +147,16 @@ export function buildWsaQuery(keyword: string): string {
 }
 
 /**
- * One POST to SearchPro using the shared phase-one keyword. Business errors
- * arrive with HTTP 200 in `Response.Error`, so they are checked *before*
- * parsing `Pages`; otherwise a bad key would look like a successful search
- * with zero results.
+ * One POST to SearchPro using the shared phase-one keyword. `site` is the
+ * already-normalized `a.com|b.co.jp` allowlist from buildWsaSite(); when absent
+ * the request stays a full-web search. Business errors arrive with HTTP 200 in
+ * `Response.Error`, so they are checked *before* parsing `Pages`; otherwise a
+ * bad key would look like a successful search with zero results.
  */
 export async function searchWsa(
   keyword: string,
   apiKey: string,
+  site?: string,
   signal?: AbortSignal
 ): Promise<WsaHit[]> {
   throwIfAborted(signal)
@@ -155,8 +166,9 @@ export async function searchWsa(
   const query = buildWsaQuery(keyword)
   // Defense in depth: the orchestrator already skips empty keywords.
   if (!query) throw new WsaClientError('元宝搜索缺少可用关键词，已跳过付费请求', 'business')
+  const siteHosts = site ? site.split('|') : []
   const startedAt = Date.now()
-  logger.debug('wsa.client', 'search start', { query, cnt: WSA_CNT })
+  logger.debug('wsa.client', 'search start', { query, cnt: WSA_CNT, site: site ?? null, siteCount: siteHosts.length })
 
   let response: Response
   try {
@@ -167,7 +179,11 @@ export async function searchWsa(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${key}`
       },
-      body: JSON.stringify({ Query: query, Cnt: WSA_CNT }),
+      body: JSON.stringify({
+        Query: query,
+        Cnt: WSA_CNT,
+        ...(site ? { Site: site } : {})
+      }),
       ...(signal ? { signal } : {})
     }, WSA_THROTTLE)
   } catch (err) {
@@ -195,15 +211,42 @@ export async function searchWsa(
   if (failure && typeof failure === 'object') {
     const code = typeof failure.Code === 'string' ? failure.Code : 'Unknown'
     const message = typeof failure.Message === 'string' ? failure.Message : ''
-    logger.warn('wsa.client', 'search business error', { code, requestId: str(payload.RequestId, MAX_SHORT) })
-    throw new WsaClientError(businessMessage(code, message), 'business', code)
+    logger.warn('wsa.client', 'search business error', {
+      code,
+      requestId: str(payload.RequestId, MAX_SHORT),
+      site: site ?? null,
+      siteCount: siteHosts.length
+    })
+    throw new WsaClientError(businessMessage(code, message, site), 'business', code)
   }
 
-  const hits = parseWsaPages(payload.Pages)
+  const parsed = parseWsaPages(payload.Pages)
+  // Safety net for the undocumented multi-domain Site usage: the API may ignore
+  // it and still return unrelated hosts. filteredCount distinguishes that from
+  // a genuine zero-hit site-restricted search.
+  const hits = site ? parsed.filter(hit => isHostAllowed(hit.url, siteHosts)) : parsed
+  const filteredCount = parsed.length - hits.length
+  const requestId = str(payload.RequestId, MAX_SHORT)
   logger.debug('wsa.client', 'search complete', {
-    pageCount: hits.length,
+    pageCount: parsed.length,
+    kept: hits.length,
+    filteredCount,
+    site: site ?? null,
+    siteCount: siteHosts.length,
     durationMs: Date.now() - startedAt,
-    requestId: str(payload.RequestId, MAX_SHORT)
+    requestId
   })
+  if (site && hits.length === 0) {
+    logger.warn('wsa.client', 'site-limited search returned no pages', {
+      query,
+      site,
+      siteCount: siteHosts.length,
+      pageCount: parsed.length,
+      filteredCount,
+      requestId,
+      hint: 'Site may be ignored or unsupported; check exact hostnames or clear the site list'
+    })
+    throw new WsaClientError(businessMessage('SiteNoResults', '', site), 'business', 'SiteNoResults')
+  }
   return hits
 }

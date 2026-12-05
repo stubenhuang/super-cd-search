@@ -609,6 +609,24 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-apify.png') })
   checkScreenshot('Apify 设置分区', join(ARTIFACTS, 'shot-6b-apify.png'))
 
+  // 6b-2b. The WSA section owns the configurable Site allowlist for 元宝搜索.
+  const wsaNav = window.locator('.settings-nav-item', { hasText: '元宝搜索 (WSA)' })
+  check('设置导航出现「元宝搜索 (WSA)」分区', (await wsaNav.count()) === 1)
+  await wsaNav.click()
+  await window.waitForTimeout(200)
+  check('WSA 分区提供服务 API Key 密码输入框',
+    (await window.locator('[data-field="wsa-apiKey"][type="password"]').count()) === 1)
+  check('WSA 分区提供限定站点文本域',
+    (await window.locator('textarea[data-field="wsa-sites"]').count()) === 1)
+  const wsaSitesText = await window.locator('textarea[data-field="wsa-sites"]').inputValue()
+  check('限定站点默认包含五个精确主机名',
+    ['kojimarokuon.com', 'www.hmv.co.jp', 'shopping.yahoo.co.jp', 'www.cdjapan.co.jp', 'tower.jp']
+      .every(host => wsaSitesText.includes(host)), wsaSitesText)
+  check('WSA 分区显示本次实际发送的 Site',
+    (await window.locator('[data-field="wsa-sites-effective"]').innerText()).includes('kojimarokuon.com|'))
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-wsa.png') })
+  checkScreenshot('元宝搜索 (WSA) 设置分区', join(ARTIFACTS, 'shot-6b-wsa.png'))
+
   // 6b-3. The Feishu archiving section must expose the master switch and all
   //       four credential inputs. The image toggle and mapping-table id are
   //       gone: archiving is manual and images are always uploaded.

@@ -433,6 +433,13 @@
   background: var(--st-bg-tertiary);
 }
 
+.st-textarea {
+  min-height: 96px;
+  resize: vertical;
+  line-height: 1.6;
+  font-family: var(--st-font-mono);
+}
+
 /* === Toggle Switch === */
 .st-toggle-row {
   display: flex;

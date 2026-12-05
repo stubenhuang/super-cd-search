@@ -64,6 +64,13 @@ export interface QueryResult {
 export interface WsaSettings {
   /** Service API KEY (`sk-…`); sent only as `Authorization: Bearer`, never logged. */
   apiKey: string
+  /**
+   * Raw settings text for the SearchPro `Site` allowlist: one hostname per line
+   * (commas / `|` / whitespace also accepted). Normalized by `parseWsaSites()`
+   * when a request is built, so the user's text is never silently rewritten.
+   * An empty string disables `Site` and restores the full-web search.
+   */
+  sites: string
 }
 
 /** Settings for archiving a catalog number into a Feishu Bitable table. */

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import type { Settings, BarcodeProvider, SettingsTransferResult } from './electron-api'
 import type { ApifySettings, FeishuSettings, WsaSettings } from '../../shared/types'
 import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
-import { DEFAULT_WSA_SETTINGS } from '../../shared/wsa'
+import { buildWsaSite, DEFAULT_WSA_SETTINGS } from '../../shared/wsa'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { useI18n } from './i18n'
@@ -614,6 +614,24 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
                 placeholder={t('wsa.apiKeyPlaceholder')}
               />
               <div className="st-field-hint">{t('wsa.apiKeyHint')}</div>
+            </div>
+            <div className="st-field">
+              <label className="st-label">
+                <span className="st-label-icon">◈</span> {t('wsa.sites')}
+              </label>
+              <textarea
+                className="st-input st-textarea"
+                data-field="wsa-sites"
+                rows={6}
+                spellCheck={false}
+                value={wsa.sites}
+                onChange={e => setWsa(prev => ({ ...prev, sites: e.target.value }))}
+                placeholder={t('wsa.sitesPlaceholder')}
+              />
+              <div className="st-field-hint">{t('wsa.sitesHint')}</div>
+              <div className="st-field-hint" data-field="wsa-sites-effective">
+                {t('wsa.sitesEffective')} {buildWsaSite(wsa.sites) ?? t('wsa.sitesCleared')}
+              </div>
             </div>
           </div>
         )

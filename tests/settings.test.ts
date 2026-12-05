@@ -57,6 +57,17 @@ describe('settings', () => {
     expect(getSettings().autoSmartGenerate).toBe(true)
   })
 
+  it('normalizes the WSA site list without overwriting an explicitly cleared one', () => {
+    expect(getSettings().wsa).toEqual(DEFAULT_WSA_SETTINGS)
+    setSetting('wsa', { ...DEFAULT_WSA_SETTINGS, apiKey: 'sk-test', sites: '' })
+    expect(getSettings().wsa).toEqual({ apiKey: 'sk-test', sites: '' })
+    expect(getSetting('wsa')?.sites).toBe('')
+
+    setSetting('wsa', { apiKey: 'sk-test' } as typeof DEFAULT_WSA_SETTINGS)
+    expect(getSettings().wsa).toEqual({ ...DEFAULT_WSA_SETTINGS, apiKey: 'sk-test' })
+    expect(PUBLIC_SETTING_KEYS.has('wsa')).toBe(true)
+  })
+
   it('round-trips scalar settings', () => {
     setSetting('discogsToken', 'token-123')
     setSetting('proxyEnabled', true)
