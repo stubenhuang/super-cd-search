@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ArchivedListingSummary, ListingAccount, ListingBrowserState } from './electron-api'
 import {
   discogsReleaseUrl,
@@ -28,6 +28,7 @@ import {
   mergeListingDetail,
   type DetailState
 } from './listing-detail-state'
+import { computeListingWindow, indexToScrollTop, LISTING_ROW_STEP } from './listing-window'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import { LISTING_PLATFORMS, LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
@@ -80,7 +81,10 @@ export function ListingPage() {
   const [focusSeq, setFocusSeq] = useState(0)
   const [coverProgress, setCoverProgress] = useState<ListingCoverProgress | null>(null)
   const viewSlotRef = useRef<HTMLDivElement>(null)
-  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
+  const listRef = useRef<HTMLDivElement>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportHeight, setViewportHeight] = useState(0)
+  const frameRef = useRef<number | null>(null)
   /** Latest progress run; stale frames from an older chooser are ignored. */
   const coverRunRef = useRef<string | null>(null)
   /** Only the newest archive request may paint; the page unmounts on tab switch. */
@@ -320,6 +324,57 @@ export function ListingPage() {
     [archive.items, query, onlyUnlisted, fromMs, toMs]
   )
 
+  const windowRange = useMemo(
+    () => computeListingWindow({ scrollTop, viewportHeight, total: filtered.length }),
+    [scrollTop, viewportHeight, filtered.length]
+  )
+
+  /** One scroll listener + ResizeObserver; coalesce scroll updates into a frame. */
+  useLayoutEffect(() => {
+    const element = listRef.current
+    if (!element) return
+    const measure = () => {
+      setViewportHeight(element.clientHeight)
+      setScrollTop(element.scrollTop)
+    }
+    measure()
+    const onScroll = () => {
+      if (frameRef.current !== null) return
+      frameRef.current = window.requestAnimationFrame(() => {
+        frameRef.current = null
+        setScrollTop(element.scrollTop)
+      })
+    }
+    element.addEventListener('scroll', onScroll, { passive: true })
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    window.addEventListener('resize', measure)
+    return () => {
+      element.removeEventListener('scroll', onScroll)
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+      if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current)
+      frameRef.current = null
+    }
+  }, [selected])
+
+  /** Filters start at the top; a shorter list clamps the scroll offset. */
+  useEffect(() => {
+    const element = listRef.current
+    if (!element) return
+    element.scrollTop = 0
+    setScrollTop(0)
+  }, [query, onlyUnlisted, fromMs, toMs])
+  useEffect(() => {
+    const element = listRef.current
+    if (!element) return
+    const max = Math.max(0, filtered.length * LISTING_ROW_STEP - element.clientHeight)
+    if (element.scrollTop > max) {
+      element.scrollTop = max
+      setScrollTop(max)
+    }
+  }, [filtered.length])
+
   /** Position in the frozen workspace order; boundaries disable the buttons. */
   const currentIndex = selected ? workspaceOrder.indexOf(selected.catalogNumber) : -1
   const hasPrev = currentIndex > 0
@@ -330,13 +385,24 @@ export function ListingPage() {
     if (selected || !focusCatalog) return
     // A silent refresh changes `filtered` but must not replay the animation.
     if (highlightedSeqRef.current === focusSeq) return
-    const row = rowRefs.current.get(focusCatalog)
-    if (!row) return
+    const index = filtered.findIndex(item => item.catalogNumber === focusCatalog)
+    if (index < 0) {
+      setFocusCatalog(null)
+      return
+    }
+    const element = listRef.current
+    if (element) {
+      const target = indexToScrollTop(index, element.clientHeight, filtered.length)
+      const far = Math.abs(element.scrollTop - target) > element.clientHeight * 3
+      element.scrollTo({ top: target, behavior: far ? 'auto' : 'smooth' })
+      setScrollTop(target)
+    }
+    // Wait until the virtual window actually contains the target row.
+    if (index < windowRange.start || index >= windowRange.end) return
     highlightedSeqRef.current = focusSeq
-    row.scrollIntoView({ block: 'center', behavior: 'smooth' })
     const timer = window.setTimeout(() => setFocusCatalog(null), 4000)
     return () => window.clearTimeout(timer)
-  }, [focusCatalog, focusSeq, selected, filtered])
+  }, [focusCatalog, focusSeq, selected, filtered, windowRange.start, windowRange.end])
 
   /** Enter the workspace from the list, freezing the current filtered order. */
   const handleSelect = useCallback((item: ArchivedListingSummary) => {
@@ -632,7 +698,7 @@ export function ListingPage() {
             </div>
           </div>
         ) : (
-          <div className="listing-list">
+          <div className="listing-list" ref={listRef}>
             {archive.kind === 'loading' && <p className="listing-state-text">{t('listing.loading')}</p>}
             {archive.kind === 'unconfigured' && (
               <div className="listing-state-box">
@@ -648,30 +714,40 @@ export function ListingPage() {
             {archive.kind === 'ok' && filtered.length === 0 && (
               <p className="listing-state-text">{t('listing.empty')}</p>
             )}
-            {archive.kind === 'ok' && filtered.map(item => (
+            {archive.kind === 'ok' && filtered.length > 0 && (
               <div
-                key={item.catalogNumber}
-                ref={node => {
-                  if (node) rowRefs.current.set(item.catalogNumber, node)
-                  else rowRefs.current.delete(item.catalogNumber)
-                }}
-                className={`listing-row ${focusCatalog === item.catalogNumber ? 'listing-row-focused' : ''}`}
+                className="listing-list-inner"
+                style={{ height: filtered.length * LISTING_ROW_STEP + 28 }}
               >
-                <ListingCover url={item.coverUrl} attachmentToken={item.coverFileToken} />
-                <div className="listing-row-main">
-                  <strong>{item.name || item.catalogNumber}</strong>
-                  <span>{item.catalogNumber}{item.artist ? ` — ${item.artist}` : ''}</span>
-                  <span className="listing-row-time">{t('listing.time.title')} {formatListingTime(listingEffectiveTime(item))}</span>
+                <div
+                  className="listing-list-window"
+                  style={{ transform: `translateY(${windowRange.padTop}px)` }}
+                >
+                  {filtered.slice(windowRange.start, windowRange.end).map((item, offset) => (
+                    <div
+                      key={item.catalogNumber}
+                      data-index={windowRange.start + offset}
+                      data-catalog={item.catalogNumber}
+                      className={`listing-row ${focusCatalog === item.catalogNumber ? 'listing-row-focused' : ''}`}
+                    >
+                      <ListingCover url={item.coverUrl} attachmentToken={item.coverFileToken} />
+                      <div className="listing-row-main">
+                        <strong>{item.name || item.catalogNumber}</strong>
+                        <span>{item.catalogNumber}{item.artist ? ` — ${item.artist}` : ''}</span>
+                        <span className="listing-row-time">{t('listing.time.title')} {formatListingTime(listingEffectiveTime(item))}</span>
+                      </div>
+                      <span className="listing-listed-slot">
+                        {item.listed && <span className="listing-listed-badge">{t('listing.listed.badge')}</span>}
+                      </span>
+                      <span className={`listing-row-status status-${item.status ?? 'none'}`}>{item.status || '—'}</span>
+                      <button type="button" className="listing-publish-btn" onClick={() => handleSelect(item)}>
+                        {t('listing.publish')}
+                      </button>
+                    </div>
+                  ))}
                 </div>
-                <span className="listing-listed-slot">
-                  {item.listed && <span className="listing-listed-badge">{t('listing.listed.badge')}</span>}
-                </span>
-                <span className={`listing-row-status status-${item.status ?? 'none'}`}>{item.status || '—'}</span>
-                <button type="button" className="listing-publish-btn" onClick={() => handleSelect(item)}>
-                  {t('listing.publish')}
-                </button>
               </div>
-            ))}
+            )}
           </div>
         )}
       </div>

@@ -1333,6 +1333,83 @@ try {
     emptyNotice.includes('暂无数据') && copiedAfterEmpty === copiedBeforeEmpty,
     `${emptyNotice} / ${copiedBeforeEmpty}→${copiedAfterEmpty}`)
 
+  // 9b. 大列表虚拟滚动：1000 条摘要，DOM 行数有界、索引连续、焦点回归与预取范围。
+  const BIG_COUNT = 1000
+  const bigSummaries = Array.from({ length: BIG_COUNT }, (_, index) => ({
+    catalogNumber: `SMOKE-V-${String(index).padStart(4, '0')}`,
+    name: null, artist: null, coverUrl: null, coverFileToken: null,
+    status: null, listed: false, createdAt: Date.now() + index,
+    lastUpdated: null, recordId: `rec-v-${index}`
+  }))
+  const virtualMocked = await app.evaluate(({ ipcMain }, summaries) => {
+    if (!ipcMain || typeof ipcMain.handle !== 'function') return false
+    ipcMain.removeHandler('listing:archive')
+    ipcMain.handle('listing:archive', () => ({ status: 'ok', items: summaries }))
+    ipcMain.removeHandler('listing:archive-detail')
+    globalThis.__detailCalls = []
+    ipcMain.handle('listing:archive-detail', (_event, options) => {
+      const catalog = options?.catalogNumber
+      globalThis.__detailCalls.push(catalog)
+      return {
+        status: 'ok',
+        item: {
+          catalogNumber: catalog, name: null, artist: null, coverUrl: null,
+          coverFileToken: null, status: null,
+          details: { label: null, format: null, country: null, released: null, genre: null },
+          results: [], condition: null, stockLocation: null, createdAt: 0,
+          priceCNY: null, priceUSD: null, lastUpdated: null, listed: false,
+          recordId: `rec-${catalog}`
+        }
+      }
+    })
+    return true
+  }, bigSummaries)
+  check('主进程注入 1000 条摘要（无需飞书 / 网络）', virtualMocked)
+
+  await window.locator('.listing-drawer-close').click()
+  await window.waitForSelector('.listing-row')
+  await window.locator('.listing-toolbar button', { hasText: '刷新' }).click()
+  await window.waitForFunction(
+    count => document.querySelector('.listing-count')?.textContent?.includes(String(count)),
+    BIG_COUNT
+  )
+  const domRows = await window.locator('.listing-row').count()
+  check('虚拟列表 DOM 行数有界', domRows > 0 && domRows <= 30, String(domRows))
+  const innerHeight = await window.locator('.listing-list-inner').evaluate(el => el.getBoundingClientRect().height)
+  check('撑高容器等于总行数×行距', Math.abs(innerHeight - (BIG_COUNT * 78 + 28)) < 2, String(innerHeight))
+
+  await window.evaluate(target => { document.querySelector('.listing-list').scrollTop = target }, 500 * 78)
+  await window.waitForFunction(() => {
+    const first = document.querySelector('.listing-row[data-index]')
+    return first && Number(first.getAttribute('data-index')) >= 494
+  })
+  const indices = await window.locator('.listing-row').evaluateAll(
+    rows => rows.map(row => Number(row.getAttribute('data-index')))
+  )
+  check('滚动后窗口索引连续且有界',
+    indices.length <= 30 && indices.every((value, i) => i === 0 || value === indices[i - 1] + 1),
+    JSON.stringify({ first: indices[0], last: indices[indices.length - 1], count: indices.length }))
+
+  const focusRow = window.locator('.listing-row').nth(10)
+  const focusCatalog = await focusRow.getAttribute('data-catalog')
+  const focusIndex = Number(await focusRow.getAttribute('data-index'))
+  await focusRow.locator('.listing-publish-btn').click()
+  await window.waitForSelector('.listing-detail')
+  await window.locator('.listing-drawer-close').click()
+  await window.waitForSelector('.listing-row-focused', { timeout: 5000 })
+  const highlighted = await window.locator('.listing-row-focused').getAttribute('data-catalog')
+  const scrollAfterFocus = await window.locator('.listing-list').evaluate(el => el.scrollTop)
+  check('返回列表滚回目标行并只高亮一条',
+    highlighted === focusCatalog && (await window.locator('.listing-row-focused').count()) === 1 &&
+    Math.abs(scrollAfterFocus - (focusIndex * 78 - 351)) <= 78,
+    JSON.stringify({ focusCatalog, focusIndex, highlighted, scrollAfterFocus }))
+  const detailCalls = [...new Set(await app.evaluate(() => globalThis.__detailCalls))]
+  check('详情按需读取且预取只覆盖当前与相邻项',
+    detailCalls.includes(focusCatalog) && detailCalls.length <= 4,
+    JSON.stringify(detailCalls))
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-11-listing-virtual.png') })
+  checkScreenshot('大列表虚拟滚动', join(ARTIFACTS, 'shot-11-listing-virtual.png'))
+
   // 10. FlowDialog is reachable only through a real search. Seed an offline LLM
   //     config into the throwaway profile and stub detail:enrich, so no API key
   //     or network is involved. Reloading makes App re-read autoSmartGenerate
