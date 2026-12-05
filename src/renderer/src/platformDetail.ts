@@ -27,7 +27,7 @@ export function getPlatformTabs(results: readonly QueryResult[]): Platform[] {
   return PLATFORMS.filter(platform => withItems.has(platform))
 }
 
-/** Curated columns of a platform's Feishu detail table (raw scraper keys). */
+/** Curated columns of a platform's raw detail table (raw scraper keys). */
 export function visibleColumns(platform: Platform): readonly string[] {
   return PLATFORM_TABLE_FIELDS[platform]
 }

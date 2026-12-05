@@ -74,6 +74,8 @@ describe('visibleColumns', () => {
   it('equals the curated Feishu detail columns for the platform', () => {
     expect(visibleColumns('discogs')).toEqual(PLATFORM_TABLE_FIELDS.discogs)
     expect(visibleColumns('taobao')).toEqual(['title', 'priceCNY', 'url', 'coverUrl'])
+    expect(visibleColumns('yuanbao')).toEqual(PLATFORM_TABLE_FIELDS.yuanbao)
+    expect(visibleColumns('yuanbao')).toContain('confidence')
   })
 
   it('excludes the per-record metadata columns', () => {

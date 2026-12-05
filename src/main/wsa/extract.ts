@@ -13,18 +13,37 @@ const CURRENCIES: readonly Currency[] = ['JPY', 'EUR', 'GBP', 'CNY', 'USD']
 const MAX_FIELD = 300
 const DEFAULT_EVIDENCE_CONTENT = 2000
 
-/** Whitelisted, clipped shape of the agent's answer. Prices stay in the original currency. */
-export interface WsaExtraction {
-  found: boolean
+/**
+ * The agent self-filters with this threshold; the code re-validates every item
+ * with the same number so a model that inflates its scores cannot invent rows.
+ */
+export const WSA_MIN_CONFIDENCE = 0.7
+
+/** One whitelisted, high-confidence product (prices stay in the original currency). */
+export interface WsaItem {
   name: string | null
   artist: string | null
   details: CDDetails
   priceMin: number | null
   priceMax: number | null
   currency: Currency | null
-  link: string | null
+  /** Verbatim URL of hits[evidenceIndex]. */
+  link: string
   coverUrl: string | null
-  evidenceIndex: number | null
+  evidenceIndex: number
+  confidence: number
+}
+
+/** Invariant: found === (items.length > 0). Items are ordered by confidence descending. */
+export interface WsaExtraction {
+  found: boolean
+  items: WsaItem[]
+}
+
+/** Backing evidence for one validated item, in confidence order. */
+export interface WsaSelectedItem {
+  item: WsaItem
+  hit: WsaHit
 }
 
 function str(value: unknown): string | null {
@@ -37,6 +56,22 @@ function positiveNumber(value: unknown): number | null {
 
 function safeUrl(value: unknown): string | null {
   return isSafeExternalUrl(value) && !isPrivateNetworkUrl(value) ? value : null
+}
+
+function confidenceOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null
+}
+
+function detailsOf(value: unknown): CDDetails {
+  const details = emptyCDDetails()
+  const raw = value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {}
+  for (const key of DETAIL_KEYS) {
+    const detail = str(raw[key])
+    if (detail) details[key] = detail
+  }
+  return details
 }
 
 /**
@@ -61,34 +96,25 @@ export function buildWsaEvidence(
   }).join('\n\n')
 }
 
-/** Whitelist and validate the structured final output against the actual evidence URLs. */
-export function normalizeWsaExtraction(parsed: unknown, hits: readonly WsaHit[]): WsaExtraction | null {
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-  const value = parsed as Record<string, unknown>
+/** Validate one model-supplied candidate against the actual numbered evidence. */
+function whitelistWsaItem(raw: unknown, hits: readonly WsaHit[]): WsaItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const value = raw as Record<string, unknown>
 
-  const empty: WsaExtraction = {
-    found: false,
-    name: null,
-    artist: null,
-    details: emptyCDDetails(),
-    priceMin: null,
-    priceMax: null,
-    currency: null,
-    link: null,
-    coverUrl: null,
-    evidenceIndex: null
-  }
-  if (value.found !== true) return empty
+  // Use the raw number: no string coercion, percentage scaling or rounding.
+  const confidence = confidenceOf(value.confidence)
+  if (confidence === null || confidence < WSA_MIN_CONFIDENCE) return null
 
-  const details = emptyCDDetails()
-  const rawDetails = value.details && typeof value.details === 'object' && !Array.isArray(value.details)
-    ? value.details as Record<string, unknown>
-    : {}
-  for (const key of DETAIL_KEYS) {
-    const detail = str(rawDetails[key])
-    if (detail) details[key] = detail
-  }
+  const index = value.evidenceIndex
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= hits.length) return null
+  const hit = hits[index]
+  const link = safeUrl(hit.url)
+  if (!link) return null
+  const linkProvided = value.link !== null && value.link !== undefined
+  const modelLink = linkProvided ? safeUrl(value.link) : null
+  if (linkProvided && modelLink !== link) return null
 
+  const modelCover = safeUrl(normalizeCoverUrl('', typeof value.coverUrl === 'string' ? value.coverUrl : null))
   const currency = typeof value.currency === 'string' && CURRENCIES.includes(value.currency.toUpperCase() as Currency)
     ? value.currency.toUpperCase() as Currency
     : null
@@ -96,82 +122,123 @@ export function normalizeWsaExtraction(parsed: unknown, hits: readonly WsaHit[])
     logger.debug('wsa.extract', 'unsupported currency', { currency: String(value.currency).slice(0, 20) })
   }
 
-  const urls = new Set(hits.map(hit => hit.url).filter((url): url is string => !!url))
-  const evidenceIndex = typeof value.evidenceIndex === 'number' && Number.isInteger(value.evidenceIndex) &&
-    value.evidenceIndex >= 0 && value.evidenceIndex < hits.length
-    ? value.evidenceIndex
-    : null
-  const best = evidenceIndex !== null ? hits[evidenceIndex] : hits[0]
-  const modelLink = safeUrl(value.link)
-  const link = modelLink && urls.has(modelLink)
-    ? modelLink
-    : best?.url ?? null
-  const modelCover = safeUrl(normalizeCoverUrl('', typeof value.coverUrl === 'string' ? value.coverUrl : null))
-  const coverUrl = modelCover ?? best?.coverUrl ?? null
+  let priceMin: number | null = null
+  let priceMax: number | null = null
+  if (currency) {
+    const lo = positiveNumber(value.priceMin)
+    const hi = positiveNumber(value.priceMax)
+    const low = lo ?? hi
+    const high = hi ?? lo
+    if (low !== null && high !== null) {
+      priceMin = Math.min(low, high)
+      priceMax = Math.max(low, high)
+    }
+  }
 
   return {
-    found: true,
     name: str(value.name),
     artist: str(value.artist),
-    details,
-    priceMin: currency ? positiveNumber(value.priceMin) : null,
-    priceMax: currency ? positiveNumber(value.priceMax) : null,
+    details: detailsOf(value.details),
+    priceMin,
+    priceMax,
     currency,
     link,
-    coverUrl,
-    evidenceIndex
+    coverUrl: modelCover ?? safeUrl(hit.coverUrl),
+    evidenceIndex: index,
+    confidence
   }
 }
 
 /**
- * The one evidence row shown for 元宝搜索. The agent picks a global evidence
- * index; its validated link and the first hit are the fallbacks, mirroring the
- * fallbacks in normalizeWsaExtraction.
+ * Whitelist and validate the agent's structured output. A structurally broken
+ * answer (`found: true` without an items array) returns null so the entry point
+ * raises an `llm` error instead of caching a false not_found for a whole day.
  */
-export function pickBestWsaHit(hits: readonly WsaHit[], extraction: WsaExtraction | null): WsaHit | null {
-  if (hits.length === 0) return null
-  const index = extraction?.evidenceIndex
-  if (index !== null && index !== undefined && index >= 0 && index < hits.length) return hits[index]
-  const byLink = extraction?.link ? hits.find(hit => hit.url === extraction.link) : undefined
-  return byLink ?? hits[0]
+export function normalizeWsaExtraction(parsed: unknown, hits: readonly WsaHit[]): WsaExtraction | null {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const value = parsed as Record<string, unknown>
+  if (value.found !== true) return { found: false, items: [] }
+  if (!Array.isArray(value.items)) return null
+
+  // The hits are URL-deduplicated, so deduping by link also dedupes evidence
+  // indices: one evidence row can never carry two different confidences.
+  const byLink = new Map<string, WsaItem>()
+  let dropped = 0
+  for (const raw of value.items) {
+    const item = whitelistWsaItem(raw, hits)
+    if (!item) {
+      dropped++
+      continue
+    }
+    const existing = byLink.get(item.link)
+    if (!existing) {
+      byLink.set(item.link, item)
+    } else {
+      dropped++
+      if (item.confidence > existing.confidence) byLink.set(item.link, item)
+    }
+  }
+  const items = [...byLink.values()]
+    .sort((a, b) => b.confidence - a.confidence || a.evidenceIndex - b.evidenceIndex)
+  logger.debug('wsa.extract', 'items filtered', {
+    submitted: value.items.length,
+    dropped,
+    kept: items.length
+  })
+  return { found: items.length > 0, items }
 }
 
-/** Flat scalar evidence rows; keys must match PLATFORM_TABLE_FIELDS.yuanbao. */
-export function wsaHitsToRawItems(hits: readonly WsaHit[]): RawItem[] {
-  return hits.map(hit => ({
+/** Backing evidence for every high-confidence item. Never falls back to hits[0]. */
+export function selectWsaItems(
+  hits: readonly WsaHit[],
+  extraction: WsaExtraction | null
+): WsaSelectedItem[] {
+  if (!extraction?.found || extraction.items.length === 0) return []
+  return extraction.items.flatMap(item => {
+    const hit = hits[item.evidenceIndex]
+    return hit && item.link === hit.url ? [{ item, hit }] : []
+  })
+}
+
+/** Flat scalar evidence rows; keys and order must match PLATFORM_TABLE_FIELDS.yuanbao. */
+export function wsaItemsToRawItems(rows: readonly WsaSelectedItem[]): RawItem[] {
+  return rows.map(({ item, hit }) => ({
     title: hit.title,
     url: hit.url,
     passage: hit.passage,
     site: hit.site,
     date: hit.date,
     score: hit.score,
-    coverUrl: hit.coverUrl
+    coverUrl: item.coverUrl ?? hit.coverUrl,
+    confidence: item.confidence
   }))
 }
 
-/** Fold the extraction into the shared QueryResult shape (USD-normalized prices). */
+/** Fold the high-confidence items into the shared QueryResult shape (USD-normalized prices). */
 export async function extractionToQueryResult(extraction: WsaExtraction | null): Promise<QueryResult> {
-  if (!extraction || !extraction.found) return notFound('yuanbao')
+  const items = extraction?.found ? extraction.items : []
+  const best = items[0]
+  if (!best) return notFound('yuanbao')
 
-  let priceMin: number | null = null
-  let priceMax: number | null = null
-  if (extraction.currency && extraction.priceMin !== null && extraction.priceMax !== null) {
-    const [low, high] = await Promise.all([
-      convertToUSDWithFallback(extraction.priceMin, extraction.currency),
-      convertToUSDWithFallback(extraction.priceMax, extraction.currency)
-    ])
-    priceMin = Math.min(low, high)
-    priceMax = Math.max(low, high)
+  const conversions: Array<Promise<number>> = []
+  for (const item of items) {
+    if (!item.currency) continue
+    for (const amount of [item.priceMin, item.priceMax]) {
+      if (amount !== null) conversions.push(convertToUSDWithFallback(amount, item.currency))
+    }
   }
-  const details = detailsOrUndefined(extraction.details)
+  const prices = (await Promise.all(conversions)).filter(price => Number.isFinite(price))
+  const priceMin = prices.length > 0 ? Math.min(...prices) : null
+  const priceMax = prices.length > 0 ? Math.max(...prices) : null
+  const details = detailsOrUndefined(best.details)
   return {
     platform: 'yuanbao',
-    name: extraction.name,
-    artist: extraction.artist,
+    name: best.name,
+    artist: best.artist,
     priceMin,
     priceMax,
-    coverUrl: extraction.coverUrl,
-    link: extraction.link,
+    coverUrl: best.coverUrl,
+    link: best.link,
     status: 'found',
     ...(details ? { details } : {})
   }

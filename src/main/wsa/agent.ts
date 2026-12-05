@@ -14,7 +14,7 @@ import { errorMessage } from '../../shared/utils'
 import { createAbortError, isTimeoutError, throwIfAborted, withTimeout } from '../browser/abort'
 import { logger } from '../logger'
 import { searchWsa, WsaClientError, type WsaHit } from './client'
-import { buildWsaEvidence, normalizeWsaExtraction, type WsaExtraction } from './extract'
+import { buildWsaEvidence, normalizeWsaExtraction, WSA_MIN_CONFIDENCE, type WsaExtraction } from './extract'
 
 /** Total SearchPro calls across the seeded search and the agent's refinements. */
 export const MAX_AGENT_SEARCHES = 3
@@ -104,40 +104,59 @@ const OUTPUT_SCHEMA: JsonSchemaDefinition = {
   schema: {
     type: 'object',
     properties: {
-      found: { type: 'boolean', description: 'True only when the evidence identifies exactly this release.' },
-      name: { type: ['string', 'null'], description: 'Album title or null.' },
-      artist: { type: ['string', 'null'], description: 'Artist name or null.' },
-      details: {
-        type: ['object', 'null'],
-        properties: {
-          label: { type: ['string', 'null'] },
-          format: { type: ['string', 'null'] },
-          country: { type: ['string', 'null'] },
-          released: { type: ['string', 'null'] },
-          genre: { type: ['string', 'null'] }
+      found: { type: 'boolean', description: 'True only when "items" has at least one high-confidence product.' },
+      items: {
+        type: 'array',
+        description: `Every high-confidence product (confidence >= ${WSA_MIN_CONFIDENCE}), highest confidence first; [] when none.`,
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: ['string', 'null'], description: 'Album title or null.' },
+            artist: { type: ['string', 'null'], description: 'Artist name or null.' },
+            details: {
+              type: ['object', 'null'],
+              properties: {
+                label: { type: ['string', 'null'] },
+                format: { type: ['string', 'null'] },
+                country: { type: ['string', 'null'] },
+                released: { type: ['string', 'null'] },
+                genre: { type: ['string', 'null'] }
+              }
+            },
+            priceMin: { type: ['number', 'null'], description: 'Lowest price in the ORIGINAL currency, or null.' },
+            priceMax: { type: ['number', 'null'], description: 'Highest price in the ORIGINAL currency, or null.' },
+            currency: { type: ['string', 'null'], description: 'One of JPY | CNY | USD | EUR | GBP, or null.' },
+            link: { type: ['string', 'null'], description: 'Verbatim url of the [i] evidence block this product came from.' },
+            coverUrl: { type: ['string', 'null'], description: 'http/https image URL, or null.' },
+            evidenceIndex: { type: 'integer', description: 'One of the numbered [i] evidence blocks.' },
+            confidence: {
+              type: 'number',
+              minimum: 0,
+              maximum: 1,
+              description: `0..1 confidence; only >= ${WSA_MIN_CONFIDENCE} may be listed; the host re-checks it.`
+            }
+          },
+          required: ['name', 'artist', 'details', 'priceMin', 'priceMax', 'currency', 'link', 'coverUrl', 'evidenceIndex', 'confidence'],
+          additionalProperties: true
         }
-      },
-      priceMin: { type: ['number', 'null'], description: 'Lowest price in the original currency or null.' },
-      priceMax: { type: ['number', 'null'], description: 'Highest price in the original currency or null.' },
-      currency: { type: ['string', 'null'], description: 'One of JPY | CNY | USD | EUR | GBP, or null.' },
-      link: { type: ['string', 'null'], description: 'Verbatim URL from the evidence, or null.' },
-      coverUrl: { type: ['string', 'null'], description: 'http/https image URL from the evidence, or null.' },
-      evidenceIndex: { type: ['integer', 'null'], description: 'One of the numbered [i] evidence blocks, or null.' }
+      }
     },
-    required: ['found', 'name', 'artist', 'details', 'priceMin', 'priceMax', 'currency', 'link', 'coverUrl', 'evidenceIndex'],
+    required: ['found', 'items'],
     additionalProperties: true
   }
 }
 
-const INSTRUCTIONS = `You identify ONE CD release from web-search evidence and return structured metadata.
+const INSTRUCTIONS = `You identify EVERY high-confidence CD product from web-search evidence and return structured metadata for each one in "items".
 - The Catalog Number is the primary disambiguation key. The starting keyword (artist and/or album title) is only a hint from an earlier search.
 - Cross-check the evidence: name, artist, and ideally the catalog number must point at the SAME release. When several releases match, prefer the one whose evidence mentions the catalog number. General web results often omit the catalog number, so do not require it, but never accept a different release just because the album title looks similar.
+- The number of results is not limited: different product pages or different shops selling the same edition each get their own "items" entry with their own [i], price and currency. Do not force yourself to pick a single product, and never reuse one [i] for two entries.
+- Give each entry a "confidence" NUMBER in [0, 1] (not a string or a percentage): 0.9-1.0 when the evidence states the catalog number and name/artist/format agree; ${WSA_MIN_CONFIDENCE}-0.9 when name + artist + CD/format strongly match but the evidence omits the catalog number. Omit anything below ${WSA_MIN_CONFIDENCE}: mere title similarity, a different release or reissue, a blog/aggregator, an untrustworthy price/currency, or contradictory evidence. Only list products with confidence >= ${WSA_MIN_CONFIDENCE}; do not inflate every score to 1.0. The host re-checks this same fixed threshold and discards low-confidence entries.
 - If the evidence is weak or ambiguous, call search_web with a BETTER query: quote the exact album title, add the catalog number, add "CD", label, release year, or a relevant site/language. Never repeat an identical query. At most 2 additional searches are available; call it only when it can change the answer.
-- Use ONLY the numbered evidence blocks. Evidence indices are global and stable; [i] maps directly to "evidenceIndex". Never invent fields, prices, a currency, an URL, or an image URL.
+- Use ONLY the numbered evidence blocks. Evidence indices are global and stable; [i] maps directly to "evidenceIndex". "link" must be copied verbatim from that block's url. Never invent fields, prices, a currency, an URL, or an image URL.
 - "name", "artist" and the five detail fields come from evidence only: normalize country/genre to English, format to Discogs style ("CD, Album"), released to an ISO date or year; use null when unclear. Do not copy the input keyword into these fields unless evidence supports it.
-- "priceMin"/"priceMax" are numbers in the ORIGINAL currency (no symbols, no commas). "currency" must be one of JPY | CNY | USD | EUR | GBP. Set all three to null when no believable price appears; never guess a currency.
-- "link" must be copied verbatim from an evidence URL. "coverUrl" must be an http/https image URL or null.
-- If no evidence clearly describes this release, set "found" to false and every other field to null (details to five nulls).
+- "priceMin"/"priceMax" are numbers in the ORIGINAL currency (no symbols, no commas). "currency" must be one of JPY | CNY | USD | EUR | GBP. Set all three to null when no believable price appears; never guess a currency from the site's domain and never convert currencies.
+- "coverUrl" must be an http/https image URL or null.
+- Set "found" to true if and only if "items" is non-empty. When no product qualifies, output found=false and items=[] (do not pad the list with a low-confidence product).
 - Produce the final structured output directly; do not explain yourself.`
 
 function hitKey(hit: WsaHit): string {
@@ -224,7 +243,7 @@ const searchWebTool = tool({
     }
     return `New evidence from query "${query}" (global indices [${start}]..[${ctx.hits.length - 1}]):\n\n` +
       buildWsaEvidence(fresh, TOOL_EVIDENCE_CONTENT, start) +
-      `\n\nUse these [i] indices in evidenceIndex and copy link verbatim from them.`
+      `\n\nUse these [i] indices in evidenceIndex, copy link verbatim, and score confidence for items.`
   }
 })
 
@@ -236,7 +255,7 @@ Site restriction (all searches): ${site ?? 'none (full web)'}
 Current evidence (SearchPro results):
 ${buildWsaEvidence(hits, INPUT_EVIDENCE_CONTENT) || '(no evidence yet; call search_web with a refined query)'}
 
-Identify the single CD release described by this evidence and return its structured metadata.`
+Identify the single CD release described by this evidence, then list EVERY high-confidence product it supports as "items", sorted by "confidence" descending, with confidence in [0, 1] and only >= ${WSA_MIN_CONFIDENCE}. Copy "link" verbatim from its numbered evidence block and set "evidenceIndex" to that [i]. Set found=false and items=[] when no product qualifies.`
 }
 
 function unwrapAgentError(err: unknown, ctx: YuanbaoAgentContext): unknown {
@@ -344,6 +363,7 @@ export async function runYuanbaoAgent(
     if (!extraction.found && (ctx.siteFailure ?? ctx.lastError)) throw ctx.siteFailure ?? ctx.lastError
     logger.debug('wsa.agent', 'run complete', {
       found: extraction.found,
+      items: extraction.items.length,
       searches: ctx.searchCount,
       hits: ctx.hits.length,
       requests: result.state?.usage?.requests,

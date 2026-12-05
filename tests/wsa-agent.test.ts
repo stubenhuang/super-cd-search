@@ -55,6 +55,7 @@ import {
   runYuanbaoAgent
 } from '../src/main/wsa/agent'
 import { WsaClientError } from '../src/main/wsa/client'
+import { WSA_MIN_CONFIDENCE } from '../src/main/wsa/extract'
 import { MaxTurnsExceededError, ModelBehaviorError, ToolCallError } from '@openai/agents'
 import type { WsaHit } from '../src/main/wsa/client'
 
@@ -75,8 +76,7 @@ const hit = (overrides: Partial<WsaHit> = {}): WsaHit => ({
   coverUrl: 'https://shop.example.com/cover.jpg',
   ...overrides
 })
-const answer = (extra: Record<string, unknown> = {}) => ({
-  found: true,
+const item = (extra: Record<string, unknown> = {}) => ({
   name: 'Album',
   artist: 'Artist',
   details: { label: 'Label', format: 'CD, Album', country: 'Japan', released: '2025-01-01', genre: 'Jazz' },
@@ -86,6 +86,12 @@ const answer = (extra: Record<string, unknown> = {}) => ({
   link: 'https://shop.example.com/item/1',
   coverUrl: 'https://shop.example.com/cover.jpg',
   evidenceIndex: 0,
+  confidence: 0.9,
+  ...extra
+})
+const answer = (extra: Record<string, unknown> = {}) => ({
+  found: true,
+  items: [item()],
   ...extra
 })
 
@@ -139,14 +145,23 @@ describe('runYuanbaoAgent configuration', () => {
     expect(searchTool()[0].name).toBe('search_web')
     expect(searchTool()[0].strict).toBe(false)
     expect(agent.outputType).toMatchObject({ type: 'json_schema', name: 'yuanbao_cd_release', strict: false })
+    const schema = (agent.outputType as { schema: Record<string, any> }).schema
+    expect(schema.type).toBe('object')
+    expect(schema.required).toEqual(['found', 'items'])
+    expect(schema.properties.items.type).toBe('array')
+    expect(schema.properties.items.items.properties.confidence).toMatchObject({ minimum: 0, maximum: 1 })
     expect(agent.instructions).toContain('primary disambiguation key')
     expect(agent.instructions).toContain('Never invent')
+    expect(agent.instructions).toContain('confidence')
+    expect(agent.instructions).toContain(String(WSA_MIN_CONFIDENCE))
     expect(runInput()).toContain('UCCG-90530')
     expect(runInput()).toContain('Artist Album')
     expect(runInput()).toContain('[0] title: Album page')
+    expect(runInput()).toContain('"confidence" descending')
     expect(runOptions()).toMatchObject({ maxTurns: MAX_AGENT_TURNS, context: { searchCount: 1 } })
     expect(runOptions().signal).toBeInstanceOf(AbortSignal)
     expect(result.extraction?.found).toBe(true)
+    expect(result.extraction?.items).toHaveLength(1)
     expect(result.hits).toEqual([hit()])
     expect(m.closeFn).toHaveBeenCalledTimes(1)
   })
@@ -268,17 +283,31 @@ describe('search_web tool', () => {
     await expect(runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test', 'tower.jp'))
       .rejects.toMatchObject({ kind: 'business', code: 'SiteNoResults' })
   })
+
+  it('prefers a site failure when the agent only offers low-confidence items', async () => {
+    const error = new WsaClientError('元宝搜索在限定站点内没有命中', 'business', 'SiteNoResults')
+    m.runFn.mockImplementationOnce((_agent, _input, options: { context: { siteFailure?: WsaClientError } }) => {
+      options.context.siteFailure = error
+      return Promise.resolve({ finalOutput: answer({ items: [item({ confidence: 0.5 })] }), state: {} })
+    })
+    await expect(runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test', 'tower.jp'))
+      .rejects.toMatchObject({ kind: 'business', code: 'SiteNoResults' })
+  })
 })
 
 describe('runYuanbaoAgent outcomes and errors', () => {
-  it('returns one normalized extraction for found=false answers', async () => {
+  it('returns an empty extraction for found=false answers', async () => {
     m.runFn.mockResolvedValue({ finalOutput: answer({ found: false }), state: { usage: { requests: 1 } } })
     const result = await runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test')
-    expect(result.extraction).toMatchObject({ found: false, name: null, currency: null })
+    expect(result.extraction).toEqual({ found: false, items: [] })
   })
 
-  it('treats a non-object finalOutput as an llm error', async () => {
+  it('treats a non-object finalOutput or a malformed items array as an llm error', async () => {
     m.runFn.mockResolvedValue({ finalOutput: undefined, state: {} })
+    await expect(runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test'))
+      .rejects.toMatchObject({ kind: 'llm' })
+
+    m.runFn.mockResolvedValue({ finalOutput: { found: true, items: {} }, state: {} })
     await expect(runYuanbaoAgent('UCCG-90530', 'kw', [hit()], llm, 'sk-test'))
       .rejects.toMatchObject({ kind: 'llm' })
   })

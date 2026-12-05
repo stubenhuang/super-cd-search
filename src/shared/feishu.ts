@@ -163,7 +163,7 @@ export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
   tower: ['name', 'artist', 'coverUrl', 'link', 'priceText', 'format', 'released', 'label', 'country'],
   xianyu: ['title', 'priceCNY', 'url', 'coverUrl'],
   taobao: ['title', 'priceCNY', 'url', 'coverUrl'],
-  yuanbao: ['title', 'url', 'passage', 'site', 'date', 'score', 'coverUrl']
+  yuanbao: ['title', 'url', 'passage', 'site', 'date', 'score', 'coverUrl', 'confidence']
 }
 
 /** The per-platform raw column holding the listing image (used by the UI and as an image candidate). */

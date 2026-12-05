@@ -60,6 +60,16 @@ describe('serializeResults', () => {
     expect(parsed[0].link).toBe('https://example/a')
   })
 
+  it('keeps the yuanbao confidence column through serialize/parse', () => {
+    const rawItems = [
+      { title: 'A', url: 'https://shop.example.com/1', confidence: 0.95 },
+      { title: 'B', url: 'https://shop.example.com/2', confidence: 0.8 }
+    ]
+    const text = serializeResults([result('yuanbao', 'found', { rawItems })])!
+    expect(JSON.parse(text)[0].rawItems).toEqual(rawItems)
+    expect(parseArchivedResults(text)[0].rawItems).toEqual(rawItems)
+  })
+
   it('drops rawItems first when the JSON approaches Feishu\'s 100k limit', () => {
     const rawItems = Array.from({ length: 200 }, (_, i) => ({ title: `T${i}`, blob: 'x'.repeat(600) }))
     const text = serializeResults([result('taobao', 'found', { rawItems })])

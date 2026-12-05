@@ -4,13 +4,13 @@ const {
   mockSearchWsa,
   mockRunYuanbaoAgent,
   mockExtractionToQueryResult,
-  mockWsaHitsToRawItems,
+  mockWsaItemsToRawItems,
   mockGetSetting
 } = vi.hoisted(() => ({
   mockSearchWsa: vi.fn(),
   mockRunYuanbaoAgent: vi.fn(),
   mockExtractionToQueryResult: vi.fn(),
-  mockWsaHitsToRawItems: vi.fn(),
+  mockWsaItemsToRawItems: vi.fn(),
   mockGetSetting: vi.fn()
 }))
 
@@ -24,13 +24,14 @@ vi.mock('../src/main/wsa/extract', async (importOriginal) => {
   return {
     ...actual,
     extractionToQueryResult: mockExtractionToQueryResult,
-    wsaHitsToRawItems: mockWsaHitsToRawItems
+    wsaItemsToRawItems: mockWsaItemsToRawItems
   }
 })
 vi.mock('../src/main/settings', () => ({ getSetting: mockGetSetting }))
 
 import { queryYuanbao } from '../src/main/queries/yuanbao'
 import { WsaClientError } from '../src/main/wsa/client'
+import type { WsaExtraction, WsaItem } from '../src/main/wsa/extract'
 import { buildWsaSite, DEFAULT_WSA_SETTINGS } from '../src/shared/wsa'
 import { clearAllCaches, getCachedQueryResult } from '../src/main/queries/cache'
 
@@ -43,8 +44,27 @@ const llm = {
   apiKey: 'secret-key',
   model: 'hy4-flash'
 }
-const hits = [{ title: 'Album', url: 'https://shop.example.com/1', passage: null, content: null, site: null, date: null, score: null, coverUrl: null }]
-const rawItems = [{ title: 'Album', url: 'https://shop.example.com/1' }]
+const hit = (url: string) => ({
+  title: 'Album', url, passage: null, content: null, site: null, date: null, score: null, coverUrl: null
+})
+const hits = [hit('https://shop.example.com/1'), hit('https://shop.example.com/2'), hit('https://shop.example.com/3')]
+const item = (evidenceIndex: number, confidence: number): WsaItem => ({
+  name: 'Album',
+  artist: 'Artist',
+  details: { label: null, format: null, country: null, released: null, genre: null },
+  priceMin: null,
+  priceMax: null,
+  currency: null,
+  link: hits[evidenceIndex].url,
+  coverUrl: null,
+  evidenceIndex,
+  confidence
+})
+const extraction: WsaExtraction = { found: true, items: [item(0, 0.95), item(2, 0.8)] }
+const rawItems = [
+  { title: 'Album', url: hits[0].url, confidence: 0.95 },
+  { title: 'Album', url: hits[2].url, confidence: 0.8 }
+]
 const found = {
   platform: 'yuanbao' as const,
   name: 'Album',
@@ -52,7 +72,7 @@ const found = {
   priceMin: 10,
   priceMax: 20,
   coverUrl: null,
-  link: 'https://shop.example.com/1',
+  link: hits[0].url,
   status: 'found' as const
 }
 
@@ -61,22 +81,25 @@ beforeEach(() => {
   clearAllCaches()
   mockGetSetting.mockImplementation((key: string) => key === 'wsa' ? wsa : key === 'llm' ? llm : undefined)
   mockSearchWsa.mockResolvedValue(hits)
-  mockRunYuanbaoAgent.mockResolvedValue({ extraction: { found: true }, hits })
-  mockExtractionToQueryResult.mockImplementation(async (extraction: { found: boolean } | null) =>
-    extraction?.found ? found : { platform: 'yuanbao', status: 'not_found' }
+  mockRunYuanbaoAgent.mockResolvedValue({ extraction, hits })
+  mockExtractionToQueryResult.mockImplementation(async (value: WsaExtraction | null) =>
+    value?.found ? found : { platform: 'yuanbao', status: 'not_found' }
   )
-  mockWsaHitsToRawItems.mockReturnValue(rawItems)
+  mockWsaItemsToRawItems.mockReturnValue(rawItems)
 })
 
 describe('queryYuanbao', () => {
-  it('seeds one search, runs the agent, folds the single result and attaches one evidence row', async () => {
+  it('seeds one search, runs the agent and attaches one row per high-confidence item', async () => {
     const controller = new AbortController()
     const result = await queryYuanbao('UCCG-90530', keyword, controller.signal)
 
     expect(mockSearchWsa).toHaveBeenCalledWith(keyword, 'sk-test', site, controller.signal)
     expect(mockRunYuanbaoAgent).toHaveBeenCalledWith('UCCG-90530', keyword, hits, llm, 'sk-test', site, controller.signal)
-    expect(mockExtractionToQueryResult).toHaveBeenCalledWith({ found: true })
-    expect(mockWsaHitsToRawItems).toHaveBeenCalledWith([hits[0]])
+    expect(mockExtractionToQueryResult).toHaveBeenCalledWith(extraction)
+    expect(mockWsaItemsToRawItems).toHaveBeenCalledWith([
+      { item: extraction.items[0], hit: hits[0] },
+      { item: extraction.items[1], hit: hits[2] }
+    ])
     expect(result).toMatchObject({ platform: 'yuanbao', status: 'found', name: 'Album' })
     expect(result.rawItems).toEqual(rawItems)
   })
@@ -100,42 +123,32 @@ describe('queryYuanbao', () => {
     expect(mockRunYuanbaoAgent).toHaveBeenCalledTimes(1)
   })
 
-  it('picks only the agent-chosen evidence from a later search round', async () => {
-    const later = { ...hits[0], url: 'https://shop.example.com/3' }
-    const merged = [...hits, { ...hits[0], url: 'https://shop.example.com/2' }, later]
-    mockRunYuanbaoAgent.mockResolvedValue({
-      extraction: { found: true, evidenceIndex: 2, link: later.url },
-      hits: merged
-    })
+  it('attaches evidence from later agent search rounds in confidence order', async () => {
+    const later: WsaExtraction = { found: true, items: [item(2, 0.9), item(1, 0.75)] }
+    mockRunYuanbaoAgent.mockResolvedValue({ extraction: later, hits })
     const result = await queryYuanbao('UCCG-90530', keyword)
-    expect(mockWsaHitsToRawItems).toHaveBeenCalledWith([later])
+    expect(mockWsaItemsToRawItems).toHaveBeenCalledWith([
+      { item: later.items[0], hit: hits[2] },
+      { item: later.items[1], hit: hits[1] }
+    ])
     expect(result.rawItems).toEqual(rawItems)
-  })
-
-  it('falls back to the evidence matching the final link', async () => {
-    const second = { ...hits[0], url: 'https://shop.example.com/2' }
-    mockRunYuanbaoAgent.mockResolvedValue({
-      extraction: { found: true, evidenceIndex: null, link: second.url },
-      hits: [hits[0], second]
-    })
-    await queryYuanbao('UCCG-90530', keyword)
-    expect(mockWsaHitsToRawItems).toHaveBeenCalledWith([second])
   })
 
   it('returns a bare not_found when no evidence was found at all', async () => {
     mockSearchWsa.mockResolvedValue([])
-    mockRunYuanbaoAgent.mockResolvedValue({ extraction: { found: false }, hits: [] })
+    mockRunYuanbaoAgent.mockResolvedValue({ extraction: { found: false, items: [] }, hits: [] })
     const result = await queryYuanbao('UCCG-90530', keyword)
     expect(result.status).toBe('not_found')
     expect(result.rawItems).toBeUndefined()
-    expect(mockWsaHitsToRawItems).not.toHaveBeenCalled()
+    expect(mockWsaItemsToRawItems).not.toHaveBeenCalled()
   })
 
-  it('still shows only one reference row for a not_found conclusion with evidence', async () => {
-    const merged = [...hits, { ...hits[0], url: 'https://shop.example.com/2' }]
-    mockRunYuanbaoAgent.mockResolvedValue({ extraction: { found: false }, hits: merged })
-    await queryYuanbao('UCCG-90530', keyword)
-    expect(mockWsaHitsToRawItems).toHaveBeenCalledWith([hits[0]])
+  it('is a pure not_found when evidence exists but no product is high-confidence', async () => {
+    mockRunYuanbaoAgent.mockResolvedValue({ extraction: { found: false, items: [] }, hits })
+    const result = await queryYuanbao('UCCG-90530', keyword)
+    expect(result.status).toBe('not_found')
+    expect(result.rawItems).toBeUndefined()
+    expect(mockWsaItemsToRawItems).not.toHaveBeenCalled()
   })
 
   it('reuses a cached found result without calling the paid services again', async () => {
@@ -154,11 +167,11 @@ describe('queryYuanbao', () => {
     expect(mockSearchWsa).toHaveBeenCalledWith(keyword, 'sk-test', site, undefined)
   })
 
-  it('isolates the site-restricted evidence results from the previous cache namespaces', async () => {
+  it('isolates the multi-item evidence results from the previous cache namespaces', async () => {
     await queryYuanbao('UCCG-90530', keyword)
-    expect(getCachedQueryResult('yuanbao', 'UCCG-90530', 'wsa-v5')).toMatchObject({ status: 'found' })
+    expect(getCachedQueryResult('yuanbao', 'UCCG-90530', 'wsa-v6')).toMatchObject({ status: 'found' })
+    expect(getCachedQueryResult('yuanbao', 'UCCG-90530', 'wsa-v5')).toBeNull()
     expect(getCachedQueryResult('yuanbao', 'UCCG-90530', 'wsa-v4')).toBeNull()
-    expect(getCachedQueryResult('yuanbao', 'UCCG-90530', 'wsa-v3')).toBeNull()
   })
 
   it('falls back to the default five sites for a legacy config without sites', async () => {
@@ -182,7 +195,7 @@ describe('queryYuanbao', () => {
     const first = await queryYuanbao('UCCG-90530', keyword)
     expect(first).toMatchObject({ status: 'error', error: expect.stringContaining('限定站点内没有命中') })
     expect(mockRunYuanbaoAgent).not.toHaveBeenCalled()
-    expect(getCachedQueryResult('yuanbao', 'UCCG-90530', 'wsa-v5')).toBeNull()
+    expect(getCachedQueryResult('yuanbao', 'UCCG-90530', 'wsa-v6')).toBeNull()
   })
 
   it('surfaces seed business errors as uncached error results', async () => {

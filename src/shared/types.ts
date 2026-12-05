@@ -56,7 +56,7 @@ export interface QueryResult {
   status: QueryStatus
   error?: string
   details?: CDDetails
-  /** Raw scraper items for the per-platform Feishu tables; absent on not_found/error. */
+  /** Flat raw rows shown in the platform detail table and archived in resultsJson; absent on not_found/error. */
   rawItems?: RawItem[]
 }
 

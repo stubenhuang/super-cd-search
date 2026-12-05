@@ -82,9 +82,8 @@ afterEach(async () => {
 })
 
 describe('runYuanbaoAgent with the real SDK loop', () => {
-  it('refines the query, caps paid searches and returns one normalized result', async () => {
-    const final = {
-      found: true,
+  it('refines the query, caps paid searches and returns multiple high-confidence items', async () => {
+    const finalItem = (extra: Record<string, unknown> = {}) => ({
       name: 'Album',
       artist: 'Artist',
       details: { label: null, format: null, country: null, released: null, genre: null },
@@ -93,7 +92,16 @@ describe('runYuanbaoAgent with the real SDK loop', () => {
       currency: null,
       link: 'https://shop.example.com/second',
       coverUrl: null,
-      evidenceIndex: 2
+      evidenceIndex: 2,
+      confidence: 0.92,
+      ...extra
+    })
+    const final = {
+      found: true,
+      items: [
+        finalItem(),
+        finalItem({ confidence: 0.8, evidenceIndex: 0, link: 'https://shop.example.com/seed' })
+      ]
     }
     await startServer([
       { toolCall: 'first' },
@@ -110,7 +118,11 @@ describe('runYuanbaoAgent with the real SDK loop', () => {
       'https://shop.example.com/first',
       'https://shop.example.com/second'
     ])
-    expect(result.extraction).toMatchObject({ found: true, evidenceIndex: 2, link: 'https://shop.example.com/second' })
+    expect(result.extraction?.items).toHaveLength(2)
+    expect(result.extraction?.items.map(entry => [entry.confidence, entry.link])).toEqual([
+      [0.92, 'https://shop.example.com/second'],
+      [0.8, 'https://shop.example.com/seed']
+    ])
     expect(bodies.length).toBeLessThanOrEqual(6)
     for (const body of bodies) {
       expect(body.response_format).toEqual({ type: 'json_object' })
@@ -123,14 +135,26 @@ describe('runYuanbaoAgent with the real SDK loop', () => {
   })
 
   it('stops with a found=false conclusion when the model declines to search', async () => {
-    const final = {
-      found: false, name: null, artist: null,
-      details: { label: null, format: null, country: null, released: null, genre: null },
-      priceMin: null, priceMax: null, currency: null, link: null, coverUrl: null, evidenceIndex: null
-    }
+    const final = { found: false, items: [] }
     await startServer([{ content: JSON.stringify(final) }])
     const result = await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit('https://shop.example.com/seed')], { ...llm, apiBaseUrl: baseURL }, 'sk-test')
     expect(result.extraction?.found).toBe(false)
     expect(mockSearchWsa).not.toHaveBeenCalled()
+  })
+
+  it('discards a low-confidence item in the real SDK loop', async () => {
+    const final = {
+      found: true,
+      items: [{
+        name: 'Album', artist: 'Artist',
+        details: { label: null, format: null, country: null, released: null, genre: null },
+        priceMin: null, priceMax: null, currency: null,
+        link: 'https://shop.example.com/seed', coverUrl: null,
+        evidenceIndex: 0, confidence: 0.5
+      }]
+    }
+    await startServer([{ content: JSON.stringify(final) }])
+    const result = await runYuanbaoAgent('UCCG-90530', 'Artist Album', [hit('https://shop.example.com/seed')], { ...llm, apiBaseUrl: baseURL }, 'sk-test')
+    expect(result.extraction).toEqual({ found: false, items: [] })
   })
 })

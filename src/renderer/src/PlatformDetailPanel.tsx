@@ -134,9 +134,9 @@ function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
 }
 
 /**
- * Expandable per-platform detail view for one result row. Renders the same raw
- * rows that are written to that platform's Feishu detail table, entirely from
- * renderer-local `QueryResult.rawItems` (no IPC, offline).
+ * Expandable per-platform detail view for one result row. Renders the flat raw
+ * rows archived in `resultsJson`, entirely from renderer-local
+ * `QueryResult.rawItems` (no IPC, offline).
  */
 export function PlatformDetailPanel({ id, catalogNumber, results }: PlatformDetailPanelProps) {
   const { t } = useI18n()
