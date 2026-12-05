@@ -97,10 +97,11 @@ function resolveImageSearchCover(results: QueryResult[]): string | null {
 }
 
 /**
- * Taobao's keyword comes from the phase-one results, in canonical platform
- * order: the first found result's artist/name as "{artist} {name}". Whichever
- * part exists is used; null means no usable identity, so the caller skips the
- * paid search instead of falling back to the (near-useless) catalog number.
+ * Shared phase-two keyword for Taobao and 元宝搜索, derived from the phase-one
+ * results in canonical platform order: the first found result's artist/name as
+ * "{artist} {name}". Whichever part exists is used; null means no usable
+ * identity, so the caller skips the paid search instead of falling back to the
+ * (near-useless) catalog number.
  */
 function resolveTaobaoKeyword(results: QueryResult[]): string | null {
   const primary = results.find(r => r.status === 'found' && r.name?.trim()) ??
@@ -159,14 +160,15 @@ async function queryAllPlatforms(
     { name: 'hmv', query: () => queryHmv(catalogNumber, signal) },
     { name: 'yahoo', query: () => queryYahoo(catalogNumber, signal) },
     { name: 'cdjapan', query: () => queryCdjapan(catalogNumber, signal) },
-    { name: 'tower', query: () => queryTower(catalogNumber, signal) },
-    { name: 'yuanbao', query: () => queryYuanbao(catalogNumber, signal) }
+    { name: 'tower', query: () => queryTower(catalogNumber, signal) }
   ]
 
   const enabledText = registry.filter(p => enabledPlatforms.includes(p.name))
   const enabledImages = IMAGE_PLATFORMS.filter(p => enabledPlatforms.includes(p))
-  // Taobao needs the album/artist from phase one, so it also runs in phase two.
+  // Taobao and 元宝搜索 need the album/artist keyword from phase one, so both
+  // run in phase two.
   const enabledTaobao = enabledPlatforms.includes('taobao')
+  const enabledYuanbao = enabledPlatforms.includes('yuanbao')
 
   // Phase one: run every text platform concurrently; the browser pool and
   // per-domain throttles act as natural concurrency limits.
@@ -192,15 +194,18 @@ async function queryAllPlatforms(
     return errorResult(platform.name, message)
   })
 
-  // Phase two: Xianyu needs a cover image and Taobao needs the album/artist,
-  // both collected from the phase-one results above (which may themselves be
-  // archived results). They run concurrently and abort-aware. A channel already
-  // found in Feishu skips its prerequisite entirely; a missing prerequisite
-  // produces an uncached not_found result so a transient gap never sticks.
+  // Phase two: Xianyu needs a cover image, while Taobao and 元宝搜索 share the
+  // album/artist keyword, all collected from the phase-one results above (which
+  // may themselves be archived results). They run concurrently and abort-aware.
+  // A channel already found in Feishu skips its prerequisite entirely; a
+  // missing prerequisite produces an uncached not_found result so a transient
+  // gap never sticks.
   let phaseTwoResults: QueryResult[] = []
-  if ((enabledImages.length > 0 || enabledTaobao) && !signal.aborted) {
+  if ((enabledImages.length > 0 || enabledTaobao || enabledYuanbao) && !signal.aborted) {
     // Only download a cover / resolve a keyword for channels we must query.
     const needCover = enabledImages.some(name => !archived.has(name))
+    const needKeyword = (enabledTaobao && !archived.has('taobao')) ||
+      (enabledYuanbao && !archived.has('yuanbao'))
     const coverUrl = needCover ? resolveImageSearchCover(textResults) : null
     const downloaded = coverUrl ? await downloadImage(coverUrl, 1000) : null
     if (signal.aborted) {
@@ -208,9 +213,8 @@ async function queryAllPlatforms(
       throw new Error('Aborted')
     }
     const imageBase64 = downloaded?.base64 ?? null
-    const keyword = enabledTaobao && !archived.has('taobao')
-      ? resolveTaobaoKeyword(textResults)
-      : null
+    // Parsed once: Taobao and 元宝搜索 search the same "artist name" keyword.
+    const keyword = needKeyword ? resolveTaobaoKeyword(textResults) : null
 
     const entries: Array<{ name: Platform; query: () => Promise<QueryResult> }> = []
     for (const name of enabledImages) {
@@ -237,6 +241,17 @@ async function queryAllPlatforms(
       } else {
         const kw = keyword
         entries.push({ name: 'taobao', query: () => queryTaobao(catalogNumber, kw, signal) })
+      }
+    }
+    if (enabledYuanbao) {
+      const hit = archived.get('yuanbao')
+      if (hit) {
+        entries.push({ name: 'yuanbao', query: () => Promise.resolve(hit) })
+      } else if (!keyword) {
+        phaseTwoResults.push({ ...notFound('yuanbao'), error: '无可用专辑信息，无法执行元宝搜索' })
+      } else {
+        const kw = keyword
+        entries.push({ name: 'yuanbao', query: () => queryYuanbao(catalogNumber, kw, signal) })
       }
     }
 
@@ -283,8 +298,8 @@ export function cancelBatchQuery(): void {
   }
 }
 
-// Default to the free text platforms. Taobao is a paid Apify source and must
-// stay opt-in even though it is now a text/catalog-number platform.
+// Default to the free text platforms. Taobao (Apify) and 元宝搜索 (WSA + LLM)
+// are paid opt-in sources and both run in phase two.
 export async function executeBatchQuery(catalogNumbers: string[], platforms: Platform[] = DEFAULT_SEARCH_PLATFORMS): Promise<BatchQueryResult[]> {
   const batchStartedAt = Date.now()
   logger.debug('orchestrator', 'execute batch query start', { requestedCatalogNumbers: catalogNumbers, platforms })

@@ -43,7 +43,11 @@ function safeUrl(value: unknown): string | null {
 }
 
 /** Build the evidence-only extraction prompt. Never include credentials or full response bodies. */
-export function buildYuanbaoExtractPrompt(catalogNumber: string, hits: readonly WsaHit[]): ChatMessage[] {
+export function buildYuanbaoExtractPrompt(
+  catalogNumber: string,
+  keyword: string,
+  hits: readonly WsaHit[]
+): ChatMessage[] {
   const evidence = hits.map((hit, index) => {
     const lines = [
       `[${index}] title: ${hit.title ?? '(none)'}`,
@@ -62,12 +66,13 @@ export function buildYuanbaoExtractPrompt(catalogNumber: string, hits: readonly 
     },
     {
       role: 'user',
-      content: `Catalog Number: ${catalogNumber}
+      content: `Search keyword (artist and/or album title used for this web search): ${keyword}
+Catalog Number (secondary disambiguation hint): ${catalogNumber}
 
 Evidence (SearchPro results):
 ${evidence}
 
-Extract the release matching the catalog number and return exactly this JSON shape:
+Extract the release that best matches the search keyword and return exactly this JSON shape:
 {
   "found": true,
   "name": "album title or null",
@@ -88,8 +93,8 @@ Extract the release matching the catalog number and return exactly this JSON sha
 }
 
 Rules:
-1. Set "found" to false when the evidence does not clearly describe this catalog number; then set every other field to null (details to five nulls).
-2. "name", "artist" and the five detail fields: use the evidence only; normalize country/genre to English, format to Discogs style ("CD, Album"), released to ISO date or year; set null when unclear.
+1. Set "found" to false only when no evidence clearly describes a release matching the search keyword (artist and/or album title); then set every other field to null (details to five nulls). These are general web-search results and usually will NOT mention the catalog number: never require the catalog number to appear, and never set "found" to false for that reason alone. When several releases match the keyword, prefer the one whose evidence mentions the catalog number.
+2. "name", "artist" and the five detail fields: use the evidence only; normalize country/genre to English, format to Discogs style ("CD, Album"), released to ISO date or year; set null when unclear. Do not copy the search keyword into these fields unless the evidence supports it.
 3. "priceMin"/"priceMax" are numbers in the ORIGINAL currency (no symbols, no commas). "currency" must be one of JPY | CNY | USD | EUR | GBP. Set all three to null when no believable price appears in the evidence; never guess a currency.
 4. "link" must be copied verbatim from an evidence URL. "evidenceIndex" must be one of the listed [i] numbers and should point at the best evidence for this release.
 5. "coverUrl" must be an http/https image URL, or null.
@@ -184,6 +189,7 @@ export function parseYuanbaoExtractResponse(content: string, hits: readonly WsaH
  */
 export async function extractYuanbao(
   catalogNumber: string,
+  keyword: string,
   hits: readonly WsaHit[],
   signal?: AbortSignal
 ): Promise<WsaExtraction | null> {
@@ -192,7 +198,7 @@ export async function extractYuanbao(
     throw new WsaClientError('请先在「LLM 配置」中填好 API Base URL、API Key 与 Model', 'missing_llm')
   }
   throwIfAborted(signal)
-  const messages = buildYuanbaoExtractPrompt(catalogNumber, hits)
+  const messages = buildYuanbaoExtractPrompt(catalogNumber, keyword, hits)
   const startedAt = Date.now()
   logger.debug('wsa.extract', 'extract start', {
     model: llm.model,

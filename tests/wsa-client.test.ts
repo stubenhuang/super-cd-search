@@ -4,6 +4,7 @@ const { mockThrottledFetch } = vi.hoisted(() => ({ mockThrottledFetch: vi.fn() }
 vi.mock('../src/main/throttle', () => ({ throttledFetch: mockThrottledFetch }))
 
 import {
+  buildWsaQuery,
   parseWsaPages,
   searchWsa,
   WsaClientError,
@@ -74,11 +75,24 @@ describe('parseWsaPages', () => {
   })
 })
 
+describe('buildWsaQuery', () => {
+  it('folds whitespace while keeping case and CJK/Japanese text intact', () => {
+    expect(buildWsaQuery('  Pink   Floyd\tAnimals\n')).toBe('Pink Floyd Animals')
+    expect(buildWsaQuery('河合奈保子  Brilliant  Naoko')).toBe('河合奈保子 Brilliant Naoko')
+    expect(buildWsaQuery('')).toBe('')
+    expect(buildWsaQuery('   ')).toBe('')
+  })
+
+  it('caps the keyword at 200 characters', () => {
+    expect(buildWsaQuery('a'.repeat(250))).toHaveLength(200)
+  })
+})
+
 describe('searchWsa', () => {
-  it('sends one authenticated POST with the normalized query and Cnt', async () => {
+  it('sends one authenticated POST with the normalized keyword and Cnt', async () => {
     mockThrottledFetch.mockResolvedValue(okResponse(success([pageJson('https://example.com/1')])))
 
-    const hits = await searchWsa('uccg90530', 'sk-test')
+    const hits = await searchWsa('  Pink   Floyd  Animals  ', 'sk-test')
 
     expect(hits).toHaveLength(1)
     expect(mockThrottledFetch).toHaveBeenCalledTimes(1)
@@ -90,7 +104,7 @@ describe('searchWsa', () => {
       'Content-Type': 'application/json',
       Authorization: 'Bearer sk-test'
     })
-    expect(JSON.parse(init.body)).toEqual({ Query: 'UCCG-90530', Cnt: 10 })
+    expect(JSON.parse(init.body)).toEqual({ Query: 'Pink Floyd Animals', Cnt: 10 })
     expect(throttle).toMatchObject({ minDelay: 300, maxDelay: 800 })
     expect(url).not.toContain('sk-test')
   })
@@ -143,6 +157,11 @@ describe('searchWsa', () => {
     const controller = new AbortController()
     controller.abort()
     await expect(searchWsa('UCCG-90530', 'sk-test', controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(mockThrottledFetch).not.toHaveBeenCalled()
+  })
+
+  it('never sends a paid request for an empty keyword', async () => {
+    await expect(searchWsa('   ', 'sk-test')).rejects.toMatchObject({ kind: 'business' })
     expect(mockThrottledFetch).not.toHaveBeenCalled()
   })
 

@@ -1,16 +1,17 @@
 import { throttledFetch } from '../throttle'
 import { isSafeExternalUrl, isPrivateNetworkUrl } from '../security/urls'
-import { errorMessage, normalizeCatalogNumber, normalizeCoverUrl } from '../../shared/utils'
+import { errorMessage, normalizeCoverUrl } from '../../shared/utils'
 import { throwIfAborted } from '../browser/abort'
 import { logger } from '../logger'
 
 export const WSA_DOMAIN = 'api.wsa.cloud.tencent.com'
 export const WSA_SEARCH_URL = `https://${WSA_DOMAIN}/SearchPro`
-/** `Cnt` only accepts 10/20/30/40/50; one full-web query per catalog number. */
+/** `Cnt` only accepts 10/20/30/40/50; one full-web query per keyword. */
 export const WSA_CNT = 10
 /** Light throttle for an authenticated API (the 2-6s default is for anonymous web traffic). */
 export const WSA_THROTTLE = { minDelay: 300, maxDelay: 800 }
 
+const MAX_QUERY = 200
 const MAX_TITLE = 300
 const MAX_PASSAGE = 1500
 const MAX_CONTENT = 4000
@@ -131,13 +132,19 @@ interface WsaApiResponse {
   Error?: { Code?: unknown; Message?: unknown }
 }
 
+/** Clean the phase-one keyword; keep case, spaces and CJK/Japanese text intact. */
+export function buildWsaQuery(keyword: string): string {
+  return keyword.trim().replace(/\s+/g, ' ').slice(0, MAX_QUERY)
+}
+
 /**
- * One POST to SearchPro. Business errors arrive with HTTP 200 in
- * `Response.Error`, so they are checked *before* parsing `Pages`; otherwise a
- * bad key would look like a successful search with zero results.
+ * One POST to SearchPro using the shared phase-one keyword. Business errors
+ * arrive with HTTP 200 in `Response.Error`, so they are checked *before*
+ * parsing `Pages`; otherwise a bad key would look like a successful search
+ * with zero results.
  */
 export async function searchWsa(
-  catalogNumber: string,
+  keyword: string,
   apiKey: string,
   signal?: AbortSignal
 ): Promise<WsaHit[]> {
@@ -145,7 +152,9 @@ export async function searchWsa(
   const key = apiKey.trim()
   if (!key) throw new WsaClientError('请先在设置的「元宝搜索 (WSA)」分区配置服务 API Key', 'missing_key')
 
-  const query = normalizeCatalogNumber(catalogNumber).slice(0, 200)
+  const query = buildWsaQuery(keyword)
+  // Defense in depth: the orchestrator already skips empty keywords.
+  if (!query) throw new WsaClientError('元宝搜索缺少可用关键词，已跳过付费请求', 'business')
   const startedAt = Date.now()
   logger.debug('wsa.client', 'search start', { query, cnt: WSA_CNT })
 

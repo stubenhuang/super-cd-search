@@ -8,20 +8,24 @@ import { runPlatformQuery } from './runner'
 import { notFound, queryError, withRawItems } from './types'
 
 /**
- * 元宝搜索 source: one SearchPro call per catalog number, then the configured
- * LLM extracts a full QueryResult from the returned web pages.
+ * 元宝搜索 source: one SearchPro call keyed by the shared phase-one keyword,
+ * then the configured LLM extracts a full QueryResult. `catalogNumber` stays
+ * the cache key and a secondary prompt hint (same convention as queryTaobao).
  *
  * Opt-in paid source; a missing WSA key or incomplete LLM config short-circuits
  * before any request is made. `llm.enabled` (the smart-generation switch) is
  * intentionally NOT checked — only the three connection fields are required.
  */
-export function queryYuanbao(catalogNumber: string, signal?: AbortSignal): Promise<QueryResult> {
+export function queryYuanbao(
+  catalogNumber: string,
+  keyword: string,
+  signal?: AbortSignal
+): Promise<QueryResult> {
   return runPlatformQuery(catalogNumber, signal, {
     platform: 'yuanbao',
     tag: 'queries.yuanbao',
-    // Local namespace: prompt/extraction changes can bump this instead of the
-    // global QUERY_CACHE_VERSION.
-    cacheContext: 'wsa-v1',
+    // Keyword semantics changed (album/artist instead of catalog number).
+    cacheContext: 'wsa-v2',
     mapError: (err) => queryError('yuanbao', err instanceof WsaClientError
       ? err.message
       : `元宝搜索失败：${errorMessage(err)}`),
@@ -35,12 +39,12 @@ export function queryYuanbao(catalogNumber: string, signal?: AbortSignal): Promi
         throw new WsaClientError('请先在「LLM 配置」中填好 API Base URL、API Key 与 Model', 'missing_llm')
       }
 
-      const hits = await searchWsa(catalogNumber, wsa.apiKey, runSignal)
-      logger.debug('queries.yuanbao', 'search pages', { catalogNumber, pageCount: hits.length })
+      const hits = await searchWsa(keyword, wsa.apiKey, runSignal)
+      logger.debug('queries.yuanbao', 'search pages', { catalogNumber, keyword, pageCount: hits.length })
       if (hits.length === 0) return notFound('yuanbao')
 
       const rawItems = wsaHitsToRawItems(hits)
-      const extraction = await extractYuanbao(catalogNumber, hits, runSignal)
+      const extraction = await extractYuanbao(catalogNumber, keyword, hits, runSignal)
       const result = await extractionToQueryResult(extraction)
       return withRawItems(result, rawItems)
     }

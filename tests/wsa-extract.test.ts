@@ -61,13 +61,22 @@ afterEach(() => {
 })
 
 describe('buildYuanbaoExtractPrompt', () => {
-  it('embeds the catalog number and evidence without any credential', () => {
-    const messages = buildYuanbaoExtractPrompt('UCCG-90530', [hit()])
+  it('embeds the keyword, the catalog hint and the evidence without any credential', () => {
+    const messages = buildYuanbaoExtractPrompt('UCCG-90530', 'Artist Album', [hit()])
     expect(messages).toHaveLength(2)
-    expect(messages[1].content).toContain('UCCG-90530')
-    expect(messages[1].content).toContain('https://shop.example.com/item/1')
-    expect(messages[1].content).toContain('evidenceIndex')
-    expect(messages[1].content).not.toContain('Bearer')
+    const prompt = messages[1].content
+    expect(prompt).toContain('UCCG-90530')
+    expect(prompt).toContain('Artist Album')
+    expect(prompt).toContain('https://shop.example.com/item/1')
+    expect(prompt).toContain('evidenceIndex')
+    expect(prompt).not.toContain('Bearer')
+  })
+
+  it('treats the catalog number as a hint, not an evidence requirement', () => {
+    const prompt = buildYuanbaoExtractPrompt('UCCG-90530', 'Artist Album', [hit()])[1].content
+    expect(prompt).not.toContain('matching the catalog number')
+    expect(prompt).toContain('never require the catalog number')
+    expect(prompt).toContain('secondary disambiguation hint')
   })
 })
 
@@ -206,7 +215,7 @@ describe('extractYuanbao', () => {
     mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : undefined)
     fetchMock.mockResolvedValue(okLlm(answer()))
 
-    const result = await extractYuanbao('UCCG-90530', [hit()])
+    const result = await extractYuanbao('UCCG-90530', 'Artist Album', [hit()])
 
     expect(result?.found).toBe(true)
     expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -219,22 +228,22 @@ describe('extractYuanbao', () => {
 
   it('reports missing LLM config and LLM failures instead of faking not_found', async () => {
     mockGetSetting.mockReturnValue(undefined)
-    await expect(extractYuanbao('UCCG-90530', [hit()])).rejects.toMatchObject({ kind: 'missing_llm' })
+    await expect(extractYuanbao('UCCG-90530', 'Artist Album', [hit()])).rejects.toMatchObject({ kind: 'missing_llm' })
     expect(fetchMock).not.toHaveBeenCalled()
 
     mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : undefined)
     fetchMock.mockResolvedValueOnce(new Response('server error', { status: 500 }))
-    await expect(extractYuanbao('UCCG-90530', [hit()])).rejects.toMatchObject({ kind: 'llm' })
+    await expect(extractYuanbao('UCCG-90530', 'Artist Album', [hit()])).rejects.toMatchObject({ kind: 'llm' })
 
     fetchMock.mockResolvedValueOnce(okLlm('plain prose, not json'))
-    await expect(extractYuanbao('UCCG-90530', [hit()])).rejects.toThrow('无法解析')
+    await expect(extractYuanbao('UCCG-90530', 'Artist Album', [hit()])).rejects.toThrow('无法解析')
   })
 
   it('preserves cancellation before the request', async () => {
     mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : undefined)
     const controller = new AbortController()
     controller.abort()
-    await expect(extractYuanbao('UCCG-90530', [hit()], controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(extractYuanbao('UCCG-90530', 'Artist Album', [hit()], controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
