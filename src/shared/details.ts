@@ -52,8 +52,8 @@ export function detailsOrUndefined(details: CDDetails): CDDetails | undefined {
 /**
  * Fill the fields `target` is still missing from `incoming`, trimming values.
  *
- * Shared by the LLM enrichment (main process) and the renderer's detail modal,
- * which both used to carry their own copy of this loop.
+ * Shared by the 智能搜索 pipeline and the renderer's detail modal, which both
+ * used to carry their own copy of this loop.
  */
 export function fillMissingDetails(target: CDDetails, incoming?: CDDetails | null): void {
   if (!incoming) return

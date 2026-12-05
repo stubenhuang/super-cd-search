@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { PLATFORM_TABLE_FIELDS } from '../src/shared/feishu'
-import { LLM_SEARCH_PLATFORMS } from '../src/shared/search-sources'
+import { SMART_SEARCH_SITES, SMART_SEARCH_SITE_LABELS, HIGH_CONFIDENCE_THRESHOLD, isHighConfidence } from '../src/shared/smart-search'
 import type { SearchPageContent } from '../src/main/parser/search-html'
 import {
   parseSearchResultResponse,
   normalizeSearchExtraction,
-  rawItemForPlatform,
-  toQueryResult,
+  rawItemForSite,
+  toSiteCandidate,
   type SearchResultConfig
 } from '../src/main/llm/search-result'
 import type { LlmSearchExtraction } from '../src/main/llm/search-result'
@@ -33,6 +33,7 @@ const config: SearchResultConfig = {
 
 const foundJson = (overrides: Record<string, unknown> = {}) => JSON.stringify({
   found: true,
+  confidence: 0.95,
   name: 'Album',
   artist: 'Artist',
   priceMin: 3000,
@@ -72,6 +73,7 @@ describe('normalizeSearchExtraction', () => {
     })
     expect(result.link).toBe('https://shop.example.com/product/X-1')
     expect(result.coverUrl).toBe('https://st.example.com/cover.jpg')
+    expect(result.confidence).toBe(0.95)
   })
 
   it('validates currency, swaps a reversed price range and fills one-sided prices', () => {
@@ -114,41 +116,81 @@ describe('normalizeSearchExtraction', () => {
   })
 })
 
-describe('rawItemForPlatform', () => {
-  const base = extract(foundJson())! as LlmSearchExtraction
+describe('normalizeSearchExtraction confidence', () => {
+  it('clamps out-of-range and malformed scores into 0..1', () => {
+    expect(extract(foundJson({ confidence: 2.5 }))!.confidence).toBe(1)
+    expect(extract(foundJson({ confidence: -3 }))!.confidence).toBe(0)
+    expect(extract(foundJson({ confidence: 'high' }))!.confidence).toBe(0)
+    expect(extract(foundJson({ confidence: null }))!.confidence).toBe(0)
+    expect(extract('{"found": false, "confidence": 1}')!.confidence).toBe(0)
+  })
 
-  it('produces exactly the shared column names with scalar values for all five platforms', () => {
-    for (const platform of LLM_SEARCH_PLATFORMS) {
-      const item = rawItemForPlatform(base, platform, 20)
-      expect(Object.keys(item).sort()).toEqual([...PLATFORM_TABLE_FIELDS[platform]].sort())
-      for (const value of Object.values(item)) {
-        expect(['string', 'number', 'boolean'].includes(typeof value) || value === null).toBe(true)
-      }
-    }
-    expect(rawItemForPlatform(base, 'kojima', 20).price).toBe(20)
+  it('marks exactly the high-confidence threshold as acceptable', () => {
+    expect(HIGH_CONFIDENCE_THRESHOLD).toBe(0.7)
+    expect(isHighConfidence(extract(foundJson({ confidence: 0.7 }))!.confidence)).toBe(true)
+    expect(isHighConfidence(extract(foundJson({ confidence: 0.69 }))!.confidence)).toBe(false)
+    expect(isHighConfidence(1.2)).toBe(false)
+    expect(isHighConfidence(Number.NaN)).toBe(false)
+    expect(isHighConfidence('0.9')).toBe(false)
+    expect(extract(foundJson({ confidence: 1.2 }))!.confidence).toBe(1)
   })
 })
 
-describe('toQueryResult', () => {
+describe('rawItemForSite', () => {
+  const base = extract(foundJson())! as LlmSearchExtraction
+
+  it('produces exactly the smart-search column names with scalar values for both sites', () => {
+    for (const site of SMART_SEARCH_SITES) {
+      const item = rawItemForSite(base, site, 20)
+      expect(Object.keys(item).sort()).toEqual([...PLATFORM_TABLE_FIELDS.smartSearch].sort())
+      for (const value of Object.values(item)) {
+        expect(['string', 'number', 'boolean'].includes(typeof value) || value === null).toBe(true)
+      }
+      expect(item.site).toBe(SMART_SEARCH_SITE_LABELS[site])
+      expect(item.storeName).toBe(SMART_SEARCH_SITE_LABELS[site])
+      expect(item.confidence).toBe(0.95)
+      expect(item.price).toBe(20)
+    }
+  })
+
+  it('uses an explicit storeName and falls back to a null USD price', () => {
+    const named = rawItemForSite(extract(foundJson({ storeName: 'Shop' }))!, 'kojima', null)
+    expect(named.storeName).toBe('Shop')
+    expect(named.price).toBeNull()
+  })
+})
+
+describe('toSiteCandidate', () => {
   beforeEach(() => { vi.clearAllMocks() })
 
   it('converts prices to USD and attaches one evidence row', async () => {
-    const result = await toQueryResult(extract(foundJson())!, 'kojima')
-    expect(result).toMatchObject({
-      platform: 'kojima',
-      status: 'found',
+    const candidate = await toSiteCandidate(extract(foundJson())!, 'kojima')
+
+    expect(candidate).toMatchObject({
+      site: 'kojima',
+      confidence: 0.95,
+      name: 'Album',
       priceMin: 3000,
       priceMax: 4000,
       link: 'https://shop.example.com/product/X-1'
     })
     expect(mockConvert).toHaveBeenCalledWith(3000, 'JPY')
-    expect(result.rawItems).toHaveLength(1)
+    expect(mockConvert).toHaveBeenCalledWith(4000, 'JPY')
+    expect(candidate!.rawItem).toEqual(rawItemForSite(extract(foundJson())!, 'kojima', 3000))
   })
 
-  it('returns not_found without rawItems when the LLM found no card', async () => {
-    const result = await toQueryResult(extract('{"found": false}')!, 'cdjapan')
-    expect(result.status).toBe('not_found')
-    expect(result.rawItems).toBeUndefined()
+  it('returns null without converting when the LLM found no card', async () => {
+    expect(await toSiteCandidate(extract('{"found": false}')!, 'cdjapan')).toBeNull()
     expect(mockConvert).not.toHaveBeenCalled()
+  })
+
+  it('survives a failed currency conversion with null prices', async () => {
+    mockConvert.mockResolvedValueOnce(null as unknown as number)
+      .mockResolvedValueOnce(null as unknown as number)
+
+    const candidate = await toSiteCandidate(extract(foundJson())!, 'cdjapan')
+    expect(candidate!.priceMin).toBeNull()
+    expect(candidate!.priceMax).toBeNull()
+    expect(candidate!.rawItem.price).toBeNull()
   })
 })

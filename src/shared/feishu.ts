@@ -178,8 +178,8 @@ export type FeishuRecordFields = Record<string, FeishuFieldValue>
 export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
   discogs: ['id', 'title', 'catno', 'year', 'format', 'cover_image', 'uri', 'communityHave', 'communityWant'],
   ebay: ['title', 'imageUrl', 'itemWebUrl', 'priceValue', 'priceCurrency'],
-  kojima: ['name', 'coverUrl', 'link', 'price'],
-  cdjapan: ['name', 'artist', 'coverUrl', 'releaseDate', 'priceText', 'priceCurrency', 'format'],
+  /** One row per fetched web site; `site`/`confidence` identify the source. */
+  smartSearch: ['site', 'confidence', 'name', 'artist', 'coverUrl', 'link', 'price', 'priceText', 'priceCurrency', 'releaseDate', 'format', 'released', 'label', 'country', 'storeName'],
   xianyu: ['title', 'priceCNY', 'url', 'coverUrl'],
   taobao: ['title', 'priceCNY', 'url', 'coverUrl']
 }
@@ -188,8 +188,7 @@ export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
 export const PLATFORM_TABLE_IMAGE_FIELDS: Record<Platform, string> = {
   discogs: 'cover_image',
   ebay: 'imageUrl',
-  kojima: 'coverUrl',
-  cdjapan: 'coverUrl',
+  smartSearch: 'coverUrl',
   xianyu: 'coverUrl',
   taobao: 'coverUrl'
 }
@@ -223,8 +222,6 @@ export interface FeishuManualFields {
 export interface FeishuSyncRow {
   catalogNumber: string
   results: QueryResult[]
-  /** Accumulated LLM-generated details, if any (fill-missing, never overwrite). */
-  enrichedDetails?: CDDetails | null
   /** Present only for a manual 入库; overrides derived columns. */
   manual?: FeishuManualFields
 }

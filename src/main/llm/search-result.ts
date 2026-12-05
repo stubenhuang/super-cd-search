@@ -1,12 +1,12 @@
-import type { CDDetails, QueryResult, RawItem } from '../../shared/types'
-import type { LlmSearchPlatform } from '../../shared/search-sources'
+import type { CDDetails, RawItem, SmartSearchSite } from '../../shared/types'
 import { PLATFORM_TABLE_FIELDS } from '../../shared/feishu'
+import { SMART_SEARCH_SITE_LABELS } from '../../shared/smart-search'
 import { DETAIL_KEYS, detailsOrUndefined, emptyCDDetails } from '../../shared/details'
 import { normalizeCoverUrl, normalizeUrl } from '../../shared/utils'
 import { convertToUSDWithFallback, type Currency } from '../currency'
 import { isSafeExternalUrl, isPrivateNetworkUrl } from '../security/urls'
-import { withRawItems, notFound } from '../queries/types'
 import type { SearchPageContent } from '../parser/search-html'
+import type { SmartSiteCandidate } from './smart-search'
 
 const CURRENCIES: Currency[] = ['JPY', 'USD', 'EUR', 'GBP', 'CNY']
 
@@ -19,6 +19,8 @@ export interface SearchResultConfig {
 
 export interface LlmSearchExtraction {
   found: boolean
+  /** LLM-judged 0..1 certainty that the card matches the catalog number. */
+  confidence: number
   name: string | null
   artist: string | null
   /** Amount in the page's original currency, not USD. */
@@ -47,13 +49,19 @@ function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
 }
 
+/** Clamp an LLM-reported confidence into 0..1; malformed values mean "no match". */
+function confidence(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0
+  return Math.min(1, Math.max(0, value))
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null
 }
 
-/** Same tolerant JSON extraction as enrich.ts's parseLLMDetailResponse. */
+/** Same tolerant JSON extraction as the detail-fill response parser. */
 export function parseSearchResultResponse(content: string): unknown | null {
   try {
     const cleaned = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
@@ -81,7 +89,7 @@ function safeMemberUrl(
 /**
  * Whitelist and sanitize an LLM response. The HTML is untrusted input, so only
  * known keys survive, every URL must be one of the page's extracted URLs and
- * every value is length/type checked before it reaches QueryResult or rawItems.
+ * every value is length/type checked before it reaches a QueryResult or rawItems.
  * Returns null for structurally broken responses (caller maps that to error).
  */
 export function normalizeSearchExtraction(
@@ -92,6 +100,8 @@ export function normalizeSearchExtraction(
   const record = asRecord(parsed)
   if (!record || typeof record.found !== 'boolean') return null
 
+  const found = record.found
+  const score = confidence(record.confidence)
   const name = str(record.name)
   const artist = str(record.artist)
   const priceCurrencyRaw = str(record.priceCurrency)?.toUpperCase() ?? ''
@@ -130,10 +140,11 @@ export function normalizeSearchExtraction(
   if (!details.label) details.label = str(record.label)
   if (!details.country) details.country = str(record.country)
 
-  if (record.found && !name && !link && !coverUrl && priceMin === null) return null
+  if (found && !name && !link && !coverUrl && priceMin === null) return null
 
   return {
-    found: record.found,
+    found,
+    confidence: found ? score : 0,
     name,
     artist,
     priceMin,
@@ -153,15 +164,17 @@ export function normalizeSearchExtraction(
 }
 
 /**
- * Build the single evidence row for the platform detail panel / Feishu archive.
- * Column names come from the shared table contract, never from the LLM output.
+ * Build the single evidence row for one web site. Column names come from the
+ * shared table contract, never from the LLM output.
  */
-export function rawItemForPlatform(
+export function rawItemForSite(
   extraction: LlmSearchExtraction,
-  platform: LlmSearchPlatform,
+  site: SmartSearchSite,
   usdPrice: number | null
 ): RawItem {
   const values: Record<string, string | number | null> = {
+    site: SMART_SEARCH_SITE_LABELS[site],
+    confidence: extraction.confidence,
     name: extraction.name,
     artist: extraction.artist,
     coverUrl: extraction.coverUrl,
@@ -174,21 +187,21 @@ export function rawItemForPlatform(
     released: extraction.released || extraction.releaseDate,
     label: (extraction.label || extraction.details?.label) ?? null,
     country: (extraction.country || extraction.details?.country) ?? null,
-    storeName: extraction.storeName
+    storeName: extraction.storeName ?? SMART_SEARCH_SITE_LABELS[site]
   }
   const item: RawItem = {}
-  for (const column of PLATFORM_TABLE_FIELDS[platform]) {
+  for (const column of PLATFORM_TABLE_FIELDS.smartSearch) {
     item[column] = values[column] ?? null
   }
   return item
 }
 
-/** Convert the whitelisted extraction into the standard QueryResult shape. */
-export async function toQueryResult(
+/** Convert a whitelisted extraction into one candidate of the smart-search channel. */
+export async function toSiteCandidate(
   extraction: LlmSearchExtraction,
-  platform: LlmSearchPlatform
-): Promise<QueryResult> {
-  if (!extraction.found) return notFound(platform)
+  site: SmartSearchSite
+): Promise<SmartSiteCandidate | null> {
+  if (!extraction.found) return null
 
   const usdMin = extraction.priceMin !== null
     ? await convertToUSDWithFallback(extraction.priceMin, extraction.priceCurrency)
@@ -197,15 +210,16 @@ export async function toQueryResult(
     ? await convertToUSDWithFallback(extraction.priceMax, extraction.priceCurrency)
     : null
 
-  return withRawItems({
-    platform,
+  return {
+    site,
+    confidence: extraction.confidence,
     name: extraction.name,
     artist: extraction.artist,
     priceMin: usdMin,
     priceMax: usdMax,
     coverUrl: extraction.coverUrl,
     link: extraction.link,
-    status: 'found',
-    details: extraction.details
-  }, [rawItemForPlatform(extraction, platform, usdMin ?? usdMax)])
+    details: extraction.details,
+    rawItem: rawItemForSite(extraction, site, usdMin ?? usdMax)
+  }
 }

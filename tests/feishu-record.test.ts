@@ -55,12 +55,12 @@ describe('buildPriceAll', () => {
     const json = buildPriceAll([
       result({ platform: 'discogs', priceMin: 12.5, priceMax: 30 }),
       result({ platform: 'ebay', status: 'error', error: 'timeout' }),
-      result({ platform: 'kojima', priceMin: 8, priceMax: null })
+      result({ platform: 'smartSearch', priceMin: 8, priceMax: null })
     ])
     expect(JSON.parse(json)).toEqual({
       discogs: { priceMin: 12.5, priceMax: 30 },
       ebay: { priceMin: null, priceMax: null },
-      kojima: { priceMin: 8, priceMax: null }
+      smartSearch: { priceMin: 8, priceMax: null }
     })
   })
 
@@ -124,25 +124,24 @@ describe('buildFeishuFields', () => {
       catalogNumber: 'X-2',
       results: [
         result({ platform: 'ebay', status: 'error', error: 'rate limited' }),
-        result({ platform: 'cdjapan', status: 'error', error: 'blocked' })
+        result({ platform: 'smartSearch', status: 'error', error: 'blocked' })
       ]
     })
     expect(fields.status).toBe('error')
     expect(fields.error).toBe('rate limited')
   })
 
-  it('merges scraped details with LLM details (fill missing, never overwrite)', () => {
+  it('aggregates scraped details across channels (richest source wins, missing fields filled)', () => {
     const results = [
       result({ platform: 'discogs', status: 'found', name: 'A', details: details({ label: 'EMI', released: '1977', genre: 'Prog' }) }),
-      result({ platform: 'cdjapan', details: details({ label: 'Wrong', format: 'CD' }) })
+      result({ platform: 'smartSearch', details: details({ label: 'Wrong', format: 'CD', country: 'US' }) })
     ]
     const fields = buildFeishuFields({
       catalogNumber: 'X-3',
-      results,
-      enrichedDetails: details({ label: 'LLM Label', genre: 'LLM Genre', country: 'US' })
+      results
     })
-    // The richer scraped source (3 valid fields) wins over the poorer one on
-    // the fields it defines; LLM only fills what is still empty.
+    // Equal scores keep input order: the richer scraped source wins on the
+    // fields it defines, the 智能搜索 channel only fills what is still empty.
     expect(fields.label).toBe('EMI')
     expect(fields.released).toBe('1977')
     expect(fields.genre).toBe('Prog')
@@ -154,11 +153,10 @@ describe('buildFeishuFields', () => {
     }))
   })
 
-  it('uses LLM details when no source carries any detail field', () => {
+  it('uses the only channel carrying detail fields', () => {
     const fields = buildFeishuFields({
       catalogNumber: 'X-4',
-      results: [result()],
-      enrichedDetails: details({ genre: 'Jazz' })
+      results: [result({ platform: 'smartSearch', details: details({ genre: 'Jazz' }) })]
     })
     expect(fields.genre).toBe('Jazz')
     expect(fields.detail).toBe(detailText({ catalog: 'X-4', genre: 'Jazz' }))
@@ -184,8 +182,7 @@ describe('buildFeishuFields', () => {
   it('never emits a column outside the configured fields', () => {
     const fields = buildFeishuFields({
       catalogNumber: 'X-5',
-      results: [result({ status: 'error', error: 'oops', details: details({ label: 'L' }) })],
-      enrichedDetails: details({ format: 'CD' })
+      results: [result({ status: 'error', error: 'oops', details: details({ label: 'L', format: 'CD' }) })],
     })
     expect(Object.keys(fields).every(key => (FEISHU_FIELDS as readonly string[]).includes(key))).toBe(true)
   })
@@ -207,7 +204,7 @@ describe('buildFeishuFields', () => {
 
   it('derives every column from the merged archive so the row stays self-consistent', () => {
     const archived = result({
-      platform: 'cdjapan', status: 'found', name: 'Archived CDJapan',
+      platform: 'smartSearch', status: 'found', name: 'Archived 智能搜索',
       priceMin: 30, priceMax: 40, details: details({ label: 'Toshiba' })
     })
     const fields = buildFeishuFields({
@@ -219,12 +216,12 @@ describe('buildFeishuFields', () => {
     }, [archived])
 
     const parsed = JSON.parse(fields.resultsJson) as QueryResult[]
-    expect(parsed.map(r => r.platform)).toEqual(['discogs', 'cdjapan'])
+    expect(parsed.map(r => r.platform)).toEqual(['discogs', 'smartSearch'])
     // priceAll must cover the same channel set as resultsJson, not just the
     // latest batch — otherwise narrowing the search sources desynchronises them.
     expect(JSON.parse(fields.priceAll)).toEqual({
       discogs: { priceMin: 10, priceMax: 20 },
-      cdjapan: { priceMin: 30, priceMax: 40 }
+      smartSearch: { priceMin: 30, priceMax: 40 }
     })
     // Details are aggregated across every channel too, not only the fresh batch.
     expect(fields.label).toBe('Toshiba')

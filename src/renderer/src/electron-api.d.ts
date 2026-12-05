@@ -7,9 +7,6 @@ import type {
   BatchQueryProgress,
   BatchQueryResult,
   DisplayCurrency,
-  DetailEnrichProgress,
-  DetailEnrichProgressStatus,
-  DetailEnrichmentResult,
   LanCandidate,
   LanServerStatus,
   LanCatalogAddedEvent,
@@ -55,9 +52,6 @@ export type {
   ThrottleStatus,
   BatchQueryResult,
   DisplayCurrency,
-  DetailEnrichProgress,
-  DetailEnrichProgressStatus,
-  DetailEnrichmentResult,
   LanCandidate,
   LanServerStatus,
   LanCatalogAddedEvent,
@@ -117,12 +111,6 @@ export interface IElectronAPI {
   getThrottleStatus: () => Promise<ThrottleStatus>
   getUsdToDisplayRate: (target: DisplayCurrency) => Promise<number>
   executeBatchQuery: (catalogNumbers: string[], platforms?: Platform[]) => Promise<BatchQueryResult[]>
-  enrichDetails: (
-    catalogNumber: string,
-    existingResults: QueryResult[],
-    knownDetails?: CDDetails | null
-  ) => Promise<DetailEnrichmentResult>
-  cancelEnrichDetails: () => Promise<void>
   cancelBatchQuery: () => Promise<void>
   openExternal: (url: string) => Promise<void>
   fetchImage: (url: string, size?: number) => Promise<{ base64: string; mimeType: string } | null>

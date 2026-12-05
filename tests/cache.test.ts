@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from 'fs'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -8,15 +8,13 @@ import {
   cacheQueryResult,
   getCachedProductData,
   cacheProductData,
-  getCachedEnrichment,
-  cacheEnrichment,
   clearAllCaches,
   clearSearchCache,
   initCachePersistence,
   flushCacheToDisk,
   QUERY_CACHE_VERSION
 } from '../src/main/queries/cache'
-import type { QueryResult, CDDetails } from '../src/shared/types'
+import type { QueryResult } from '../src/shared/types'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -109,9 +107,9 @@ describe('query result cache', () => {
   })
 
   it('isolates entries per query context', () => {
-    cacheQueryResult('UCCG-90530', found('cdjapan'), 'fast')
-    expect(getCachedQueryResult('cdjapan', 'UCCG-90530', 'fast')?.name).toBe('Album')
-    expect(getCachedQueryResult('cdjapan', 'UCCG-90530', 'full')).toBeNull()
+    cacheQueryResult('UCCG-90530', found('smartSearch'), 'fast')
+    expect(getCachedQueryResult('smartSearch', 'UCCG-90530', 'fast')?.name).toBe('Album')
+    expect(getCachedQueryResult('smartSearch', 'UCCG-90530', 'full')).toBeNull()
   })
 
   it('never caches error results', () => {
@@ -132,7 +130,7 @@ describe('query result cache', () => {
 
   it('never caches challenge results', () => {
     const challengeResult: QueryResult = {
-      platform: 'cdjapan',
+      platform: 'smartSearch',
       name: null,
       artist: null,
       priceMin: null,
@@ -143,11 +141,11 @@ describe('query result cache', () => {
       error: '需要验证'
     }
     cacheQueryResult('X-1', challengeResult)
-    expect(getCachedQueryResult('cdjapan', 'X-1')).toBeNull()
+    expect(getCachedQueryResult('smartSearch', 'X-1')).toBeNull()
   })
 })
 
-describe('product detail cache', () => {
+describe('product detail cache (smart-search sites)', () => {
   afterEach(() => clearAllCaches())
 
   it('round-trips details keyed by product URL', () => {
@@ -163,39 +161,29 @@ describe('product detail cache', () => {
     expect(getCachedProductData('kojima', 'https://www.cdjapan.co.jp/product/1')).toBeNull()
   })
 
-  it('clearAllCaches clears every cache', () => {
+  it('isolates the 智能搜索 channel key from its internal site keys', () => {
+    const url = 'https://example.com/product/3'
+    cacheProductData('smartSearch', url, { price: 30 })
+    expect(getCachedProductData<{ price: number }>('smartSearch', url)).toEqual({ price: 30 })
+    expect(getCachedProductData('kojima', url)).toBeNull()
+    expect(getCachedProductData('cdjapan', url)).toBeNull()
+  })
+
+  it('clearAllCaches clears every remaining cache layer', () => {
     cacheProductData('kojima', 'https://kojimarokuon.com/p/1', { format: 'CD' })
-    cacheQueryResult('X-1', found('kojima', 'Album X'))
-    cacheEnrichment('X-1', { label: 'L', format: 'CD', country: null, released: null, genre: null })
+    cacheQueryResult('X-1', found('smartSearch', 'Album X'))
     clearAllCaches()
 
     expect(getCachedProductData('kojima', 'https://kojimarokuon.com/p/1')).toBeNull()
-    expect(getCachedQueryResult('kojima', 'X-1')).toBeNull()
-    expect(getCachedEnrichment('X-1')).toBeNull()
-  })
-})
-
-describe('LLM enrichment cache', () => {
-  afterEach(() => clearAllCaches())
-
-  const details: CDDetails = { label: 'L', format: 'CD', country: 'Japan', released: '2024', genre: 'Jazz' }
-
-  it('round-trips details keyed by catalog number', () => {
-    expect(getCachedEnrichment('X-1')).toBeNull()
-    cacheEnrichment('X-1', details)
-    expect(getCachedEnrichment('x-1')).toEqual(details)
+    expect(getCachedQueryResult('smartSearch', 'X-1')).toBeNull()
   })
 
-  it('stores a copy of the generated details', () => {
-    cacheEnrichment('X-1', details)
-    details.genre = 'Rock'
-    expect(getCachedEnrichment('X-1')?.genre).toBe('Jazz')
-  })
-
-  it('clearSearchCache also clears enrichment entries', () => {
-    cacheEnrichment('X-1', details)
+  it('clearSearchCache also clears product-detail entries', () => {
+    cacheProductData('cdjapan', 'https://www.cdjapan.co.jp/product/1', { format: 'CD' })
+    cacheQueryResult('X-1', found('discogs'))
     clearSearchCache()
-    expect(getCachedEnrichment('X-1')).toBeNull()
+    expect(getCachedProductData('cdjapan', 'https://www.cdjapan.co.jp/product/1')).toBeNull()
+    expect(getCachedQueryResult('discogs', 'X-1')).toBeNull()
   })
 })
 
@@ -226,27 +214,39 @@ describe('disk persistence', () => {
     expect(getCachedQueryResult('discogs', 'X-1')?.name).toBe('Persisted Album')
   })
 
-  it('persists product details and restores them', () => {
+  it('persists both site-scoped and channel-scoped product details and restores them', () => {
     initCachePersistence(dir)
     cacheProductData('cdjapan', 'https://www.cdjapan.co.jp/product/9', { format: 'CD' })
+    cacheProductData('smartSearch', 'https://example.com/product/9', { price: 9 })
     flushCacheToDisk()
 
     clearAllCaches()
     initCachePersistence(dir)
     expect(getCachedProductData<{ format: string }>('cdjapan', 'https://www.cdjapan.co.jp/product/9')).toEqual({ format: 'CD' })
+    expect(getCachedProductData<{ price: number }>('smartSearch', 'https://example.com/product/9')).toEqual({ price: 9 })
   })
 
-  it('persists LLM enrichment details and restores them', () => {
-    const details: CDDetails = { label: 'L', format: 'CD', country: 'Japan', released: '2024', genre: 'Jazz' }
-    initCachePersistence(dir)
-    cacheEnrichment('X-1', details)
+  it('ignores the deleted LLM enrichment disk segment and drops it on the next write', () => {
+    const file = join(dir, 'search-cache.json')
+    writeFileSync(file, JSON.stringify({
+      queryResults: {
+        [`v${QUERY_CACHE_VERSION}:discogs:default:X-1`]: {
+          value: found('discogs', 'Legacy Segment'), fetchedAt: Date.now()
+        }
+      },
+      productDetails: {},
+      enrichments: {
+        'enrichment:X-1': {
+          value: { label: 'L', format: 'CD', country: 'Japan', released: '2024', genre: 'Jazz' },
+          fetchedAt: Date.now()
+        }
+      }
+    }))
+
+    expect(() => initCachePersistence(dir)).not.toThrow()
+    expect(getCachedQueryResult('discogs', 'X-1')?.name).toBe('Legacy Segment')
     flushCacheToDisk()
-
-    clearAllCaches()
-    expect(getCachedEnrichment('X-1')).toBeNull()
-
-    initCachePersistence(dir)
-    expect(getCachedEnrichment('X-1')).toEqual(details)
+    expect(JSON.parse(readFileSync(file, 'utf-8'))).not.toHaveProperty('enrichments')
   })
 
   it('skips expired entries when loading from disk', () => {
@@ -266,16 +266,19 @@ describe('disk persistence', () => {
   })
 
   it('ignores query results written by an older cache version', () => {
+    expect(QUERY_CACHE_VERSION).toBe(8)
     const file = join(dir, 'search-cache.json')
     writeFileSync(file, JSON.stringify({
       queryResults: {
-        'discogs:X-1': { value: found('discogs', 'Legacy'), fetchedAt: Date.now() }
+        'discogs:X-1': { value: found('discogs', 'Legacy'), fetchedAt: Date.now() },
+        [`v${QUERY_CACHE_VERSION - 1}:discogs:X-2`]: { value: found('discogs', 'Previous Version'), fetchedAt: Date.now() }
       },
       productDetails: {}
     }))
 
     initCachePersistence(dir)
     expect(getCachedQueryResult('discogs', 'X-1')).toBeNull()
+    expect(getCachedQueryResult('discogs', 'X-2')).toBeNull()
   })
 
   it('clearSearchCache clears memory and deletes the disk file', () => {

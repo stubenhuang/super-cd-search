@@ -1,17 +1,15 @@
 import type { Page } from 'puppeteer'
 import { JA_ACCEPT_LANGUAGE } from '../browser/headers'
 import { abortableDelay } from '../browser/abort'
-import type { LlmSearchPlatform } from '../../shared/search-sources'
+import type { SmartSearchSite } from '../../shared/types'
 
 export interface LlmSearchSourceConfig {
-  platform: LlmSearchPlatform
+  site: SmartSearchSite
   tag: string
   baseUrl: string
   searchUrl: (catalogNumber: string, page?: number) => string
   headers: Record<string, string>
-  /** Keeps the existing cache namespace for the source that used 'full'. */
-  cacheContext?: string
-  /** Only product-detail URLs may become QueryResult.link. */
+  /** Only product-detail URLs may become a candidate link. */
   productLinkPattern: RegExp
   /** Settle step between domcontentloaded and page.content(). */
   wait?: (page: Page, signal?: AbortSignal) => Promise<void>
@@ -35,19 +33,18 @@ const cdjapanWait: LlmSearchSourceConfig['wait'] = async (page, signal) => {
 
 const enc = (value: string) => encodeURIComponent(value)
 
-export const LLM_SEARCH_SOURCE_CONFIGS: Record<LlmSearchPlatform, LlmSearchSourceConfig> = {
+export const LLM_SEARCH_SOURCE_CONFIGS: Record<SmartSearchSite, LlmSearchSourceConfig> = {
   kojima: {
-    platform: 'kojima',
+    site: 'kojima',
     tag: 'queries.kojima',
     baseUrl: 'https://kojimarokuon.com',
     searchUrl: catalog => `https://kojimarokuon.com/search/?q=${enc(catalog)}`,
     headers: { ...JA_ACCEPT_LANGUAGE },
-    cacheContext: 'full',
     productLinkPattern: /^https:\/\/kojimarokuon\.com\/products\/[^/?#]+/,
     wait: settle
   },
   cdjapan: {
-    platform: 'cdjapan',
+    site: 'cdjapan',
     tag: 'queries.cdjapan',
     baseUrl: 'https://www.cdjapan.co.jp',
     searchUrl: (catalog, page) => `https://www.cdjapan.co.jp/searchuni?q=${enc(catalog)}${page && page > 1 ? `&page=${page}` : ''}`,

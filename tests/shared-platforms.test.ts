@@ -25,14 +25,21 @@ describe('DEFAULT_SEARCH_PLATFORMS', () => {
 describe('PLATFORMS', () => {
   it('lists every source offered by the search-page picker', () => {
     expect(PLATFORMS).toEqual([
-      'discogs', 'ebay', 'kojima', 'cdjapan', 'xianyu', 'taobao'
+      'discogs', 'ebay', 'smartSearch', 'xianyu', 'taobao'
     ])
+  })
+
+  it('keeps the internal smart-search sites out of the platform list', () => {
+    expect(PLATFORMS).not.toContain('kojima')
+    expect(PLATFORMS).not.toContain('cdjapan')
+    expect(PLATFORM_LABELS.smartSearch).toBe('智能搜索')
   })
 })
 
 describe('platformLabel', () => {
   it('uses the human-readable label', () => {
     expect(platformLabel('discogs')).toBe(PLATFORM_LABELS.discogs)
+    expect(platformLabel('smartSearch')).toBe('智能搜索')
     expect(platformLabel('xianyu')).toBe('闲鱼')
     expect(platformLabel('taobao')).toBe('淘宝')
   })

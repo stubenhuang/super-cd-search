@@ -22,10 +22,12 @@ export interface ListingAccount {
 export type Platform =
   | 'discogs'
   | 'ebay'
-  | 'kojima'
-  | 'cdjapan'
+  | 'smartSearch'
   | 'xianyu'
   | 'taobao'
+
+/** Internal web sources behind the 智能搜索 channel; never a search Platform. */
+export type SmartSearchSite = 'kojima' | 'cdjapan'
 
 export interface CDDetails {
   label: string | null
@@ -52,7 +54,7 @@ export interface QueryResult {
   status: QueryStatus
   error?: string
   details?: CDDetails
-  /** Raw scraper items for the per-platform Feishu tables; absent on not_found/error. */
+  /** Raw scraper items for the detail panel / resultsJson; absent on not_found/error. */
   rawItems?: RawItem[]
 }
 
@@ -84,17 +86,16 @@ export interface ApifySettings {
   timeoutMs: number
 }
 
-export interface LLMSettings {
-  enabled: boolean
+/**
+ * 智能搜索配置: an OpenAI-compatible chat endpoint plus the web sources it may
+ * fetch. Stored under the legacy `llm` settings key so backups/IPC stay stable.
+ */
+export interface SmartSearchSettings {
   apiBaseUrl: string
   apiKey: string
   model: string
-  platformEnabled: {
-    discogs: boolean
-    ebay: boolean
-    kojima: boolean
-    cdjapan: boolean
-  }
+  /** Web sources to fetch; an empty list disables the channel (gating). */
+  sites: SmartSearchSite[]
 }
 
 /** A usable LAN address detected on this computer. */
@@ -162,16 +163,8 @@ export interface LanCatalogAddedEvent {
 
 /**
  * Stages of the desktop search state machine as mirrored to the phone.
- * `smart-running` / `smart-cancelled` / `smart-done` drive the phone's
- * automatic detail-generation dialog.
  */
-export type LanSearchPhase =
-  | 'idle'
-  | 'searching'
-  | 'smart-running'
-  | 'smart-cancelled'
-  | 'smart-done'
-  | 'done'
+export type LanSearchPhase = 'idle' | 'searching' | 'done'
 
 /** Per-platform status of one catalog number during a desktop search run. */
 export interface LanSearchCatalogProgress {
@@ -199,13 +192,6 @@ export interface LanSearchState {
   percent: number
   progress: LanSearchCatalogProgress[]
   error: string | null
-  /** Smart-generation stage counter (phase `smart-running`). */
-  stageIndex?: number
-  stageTotal?: number
-  /** Catalog number being processed by the smart-generation stage. */
-  stageCatalog?: string
-  /** Failed generation count shown in the smart-generation done dialog. */
-  flowFailed?: number
 }
 
 /** Result of a phone-side search control action (input sync / run trigger). */
@@ -221,15 +207,14 @@ export interface Settings {
   proxyEnabled?: boolean
   proxyHost?: string
   proxyPort?: number
-  llm?: LLMSettings
+  /** 智能搜索 (OpenAI-compatible endpoint + web sources). */
+  llm?: SmartSearchSettings
   /** Apify token / actor configuration for the image-search sources. */
   apify?: ApifySettings
   /** Feishu Bitable sink configuration for search-result archiving. */
   feishu?: FeishuSettings
   /** Platforms selected in the search-page source picker; every search queries exactly these. */
   searchPlatforms?: Platform[]
-  /** Run LLM detail generation automatically after a search completes. */
-  autoSmartGenerate?: boolean
   /** Currency used to display prices in the UI. */
   displayCurrency?: DisplayCurrency
   /** Enable the LAN-only HTTP server so a phone can connect via QR code. */
@@ -303,52 +288,6 @@ export interface BatchQueryProgress {
   platform: string
   status: 'loading' | 'complete' | 'error' | 'not_found' | 'found' | 'challenge'
   results?: QueryResult[]
-}
-
-/** Reasons a source can be skipped by the on-demand LLM detail enrichment. */
-export type DetailEnrichSkipReason =
-  | 'platform_disabled'
-  | 'not_found'
-  | 'no_product_link'
-  | 'fetch_failed'
-  | 'llm_failed'
-
-export type DetailEnrichProgressStatus =
-  | 'searching'
-  | 'fetching'
-  | 'analyzing'
-  | 'skipped'
-  | 'complete'
-  | 'error'
-  /** Emitted once when the running enrichment was aborted by the user. */
-  | 'cancelled'
-
-/** Live progress emitted while the detail modal enriches missing fields. */
-export interface DetailEnrichProgress {
-  catalogNumber: string
-  platform: Platform
-  status: DetailEnrichProgressStatus
-  reason?: DetailEnrichSkipReason
-}
-
-/** 'cancelled' means the run was aborted; partial details may still be present. */
-export type DetailEnrichmentStatus = 'complete' | 'partial' | 'not_configured' | 'error' | 'cancelled'
-
-export interface DetailEnrichmentResult {
-  status: DetailEnrichmentStatus
-  /** False when LLM settings are disabled/incomplete; renderer shows a hint. */
-  llmConfigured: boolean
-  /** True when previously generated LLM detail fields were reused from cache. */
-  usedCache: boolean
-  /** Final aggregated details (existing fields are never overwritten). */
-  details: CDDetails
-  /** Detail keys that are still missing after enrichment. */
-  missingFields: (keyof CDDetails)[]
-  /** Platforms whose product page was actually sent to the LLM. */
-  analyzedPlatforms: Platform[]
-  /** Platforms that were searched or had their product page fetched. */
-  attemptedPlatforms: Platform[]
-  skippedPlatforms: Array<{ platform: Platform; reason: DetailEnrichSkipReason }>
 }
 
 export interface BatchQueryResult {

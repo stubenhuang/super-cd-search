@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, useId, useMemo, useRef } from 'react'
-import type { BatchQueryProgressEvent, QueryResult, Platform, DisplayCurrency, CDDetails, BatchQueryResult, LanCatalogAddedEvent, LanSearchState, LanSearchPhase, DetailEnrichProgress, FeishuManualFields } from './electron-api'
+import type { BatchQueryProgressEvent, QueryResult, Platform, DisplayCurrency, BatchQueryResult, LanCatalogAddedEvent, LanSearchState, LanSearchPhase, FeishuManualFields } from './electron-api'
 import { SearchSourceSelect } from './SearchSourceSelect'
 import { SettingsPanel } from './Settings'
 import type { SectionKey } from './Settings'
@@ -10,11 +10,8 @@ import { putDraft, draftFormFor, draftKeyToClear, type ArchiveDraft } from './ar
 import { PlatformDetailPanel } from './PlatformDetailPanel'
 import { ResultsHead, SummaryRow } from './ResultsTable'
 import { ListingPage } from './ListingPage'
-import { FlowDialog, type AutoFlowState } from './FlowDialog'
 import { FeishuSyncIndicator } from './FeishuSyncIndicator'
 import { localErrorProgress, upsertSyncHistory, type SyncHistoryEntry } from './feishuSyncHistory'
-import { aggregateDetails, missingDetailKeys } from '../../shared/details'
-import { isLlmConfigured } from '../../shared/llm'
 import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
 import { platformLabel, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
 import { filterAllowedPlatforms, type GateSettings } from '../../shared/search-sources'
@@ -53,18 +50,6 @@ function applyBatchResults(existing: Map<string, QueryResult[]>, batches: BatchQ
   return merged
 }
 
-function hasCompleteDetails(results: QueryResult[], enrichedDetails?: CDDetails): boolean {
-  const merged = { ...aggregateDetails(results).details }
-  if (enrichedDetails) {
-    for (const key of Object.keys(merged) as (keyof CDDetails)[]) {
-      if (!merged[key] && enrichedDetails[key]) {
-        merged[key] = enrichedDetails[key]
-      }
-    }
-  }
-  return missingDetailKeys(merged).length === 0
-}
-
 interface ResultCardProps {
   catalogNumber: string
   results: QueryResult[]
@@ -72,10 +57,9 @@ interface ResultCardProps {
   archived: boolean
   displayCurrency: DisplayCurrency
   usdToCnyRate: number | null
-  enrichedDetails?: CDDetails | null
 }
 
-const ResultCard = React.memo(function ResultCard({ catalogNumber, results, onOpenArchive, archived, displayCurrency, usdToCnyRate, enrichedDetails }: ResultCardProps) {
+const ResultCard = React.memo(function ResultCard({ catalogNumber, results, onOpenArchive, archived, displayCurrency, usdToCnyRate }: ResultCardProps) {
   const { t } = useI18n()
   const detailId = useId()
 
@@ -85,7 +69,6 @@ const ResultCard = React.memo(function ResultCard({ catalogNumber, results, onOp
         <SummaryRow
           catalogNumber={catalogNumber}
           results={results}
-          enrichedDetails={enrichedDetails}
           displayCurrency={displayCurrency}
           usdToCnyRate={usdToCnyRate}
           onTitleClick={onOpenArchive}
@@ -155,7 +138,6 @@ function App() {
 
   const [isLoading, setIsLoading] = useState(false)
   const [results, setResults] = useState<Map<string, QueryResult[]>>(new Map())
-  const [enrichedDetails, setEnrichedDetails] = useState<Map<string, CDDetails>>(new Map())
   const [catalogOrder, setCatalogOrder] = useState<string[]>([])
   const [progressStatus, setProgressStatus] = useState<Map<string, string>>(new Map())
   const [completedCatalogs, setCompletedCatalogs] = useState<Set<string>>(new Set())
@@ -172,8 +154,6 @@ function App() {
   const [settingsSection, setSettingsSection] = useState<SectionKey>('api')
   const [showLanPanel, setShowLanPanel] = useState(false)
   const cancelledRef = useRef(false)
-  const smartCancelRef = useRef(false)
-  const smartCurrentCatalogRef = useRef<string | null>(null)
   const [isCancelling, setIsCancelling] = useState(false)
   const [searchPlatforms, setSearchPlatforms] = useState<Platform[]>(DEFAULT_SEARCH_PLATFORMS)
   /** Search-page default 库存位置: session-only, never persisted to settings. */
@@ -182,8 +162,7 @@ function App() {
   const [searchDefaultStockLocation, setSearchDefaultStockLocation] = useState('')
   /** 入库 dialog drafts (in memory only), keyed by catalog number. */
   const archiveDraftsRef = useRef<Map<string, ArchiveDraft>>(new Map())
-  const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
-  /** Current LLM/proxy switches; refreshed on mount and after saving settings. */
+  /** Current smart-search/proxy settings; refreshed on mount and after saving. */
   const [gateSettings, setGateSettings] = useState<GateSettings>({})
   const [showArchiveModal, setShowArchiveModal] = useState(false)
   const [selectedCatalog, setSelectedCatalog] = useState<string | null>(null)
@@ -192,7 +171,6 @@ function App() {
   const prevIsLoadingRef = useRef(false)
   const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>('USD')
   const [usdToCnyRate, setUsdToCnyRate] = useState<number | null>(null)
-  const [autoFlow, setAutoFlow] = useState<AutoFlowState>(null)
   // Auto-update state mirrored from the main process (banner only shows while
   // a newer build is being pulled in or is ready to install).
   const { state: updateState, install: installUpdate } = useUpdateState()
@@ -201,13 +179,11 @@ function App() {
   // search start so the progress panel stays stable during a run.
   const [activePlatforms, setActivePlatforms] = useState<Platform[]>(DEFAULT_SEARCH_PLATFORMS)
 
-  // Read the persisted source selection, auto-generate preference and the
-  // gate inputs (LLM/proxy switches and API credentials). Reused after the
-  // settings panel commits a save.
+  // Read the persisted source selection and the gate inputs (smart-search
+  // config, proxy and API credentials). Reused after the panel saves.
   const refreshGateSettings = useCallback(() => {
     void window.electronAPI.getSettings().then(settings => {
       setSearchPlatforms(settings.searchPlatforms ?? DEFAULT_SEARCH_PLATFORMS)
-      setAutoSmartGenerate(settings.autoSmartGenerate ?? false)
       setGateSettings({
         llm: settings.llm,
         proxyEnabled: settings.proxyEnabled,
@@ -240,90 +216,6 @@ function App() {
     const lines = input.split(/[\n,]+/).map(s => s.trim()).filter(s => s.length > 0)
     return lines.map(normalizeCatalogNumber)
   }, [])
-
-  /**
-   * Run LLM detail generation over the given targets. Progress / result
-   * dialogs stay visible on both desktop and phone; there is no confirmation
-   * step any more — the LLM settings switch is the opt-in.
-   */
-  const runSmartGeneration = useCallback(async (
-    targets: string[],
-    workingResults: Map<string, QueryResult[]>,
-    workingEnriched: Map<string, CDDetails>
-  ): Promise<void> => {
-    const completedCatalogs: string[] = []
-    let failed = 0
-    let cancelled = false
-
-    smartCancelRef.current = false
-
-    for (let index = 0; index < targets.length; index++) {
-      const catalogNumber = targets[index]
-      smartCurrentCatalogRef.current = catalogNumber
-      setAutoFlow({
-        kind: 'smart-running',
-        current: index + 1,
-        total: targets.length,
-        catalogNumber,
-        phase: null,
-        platform: null,
-        cancelling: false
-      })
-      window.electronAPI.log('info', 'app.smartGenerate', 'auto smart generation started', { catalogNumber })
-      try {
-        const enrichment = await window.electronAPI.enrichDetails(
-          catalogNumber,
-          workingResults.get(catalogNumber) || [],
-          workingEnriched.get(catalogNumber)
-        )
-        if (enrichment.status === 'cancelled') {
-          cancelled = true
-          break
-        }
-        workingEnriched.set(catalogNumber, enrichment.details)
-        setEnrichedDetails(new Map(workingEnriched))
-        completedCatalogs.push(catalogNumber)
-      } catch (err) {
-        failed++
-        window.electronAPI.log('warn', 'app.smartGenerate', 'auto smart generation failed', {
-          catalogNumber,
-          error: errorMessage(err)
-        })
-      }
-    }
-
-    smartCurrentCatalogRef.current = null
-
-    if (cancelled) {
-      setAutoFlow({ kind: 'smart-cancelled', completed: completedCatalogs.length, total: targets.length })
-      return
-    }
-    setAutoFlow({ kind: 'smart-done', failed })
-  }, [])
-
-  /**
-   * After a search settles, automatically enrich catalogs with incomplete
-   * detail fields when the LLM settings switch is on. Stays silent when the
-   * switch is off or the LLM is not configured.
-   */
-  const maybeRunSmartGenerate = useCallback(async (
-    targets: string[],
-    workingResults: Map<string, QueryResult[]>,
-    workingEnriched: Map<string, CDDetails>
-  ): Promise<void> => {
-    if (!autoSmartGenerate) return
-    const incompleteCatalogs = targets.filter(catalogNumber =>
-      !hasCompleteDetails(workingResults.get(catalogNumber) || [], workingEnriched.get(catalogNumber))
-    )
-    if (incompleteCatalogs.length === 0) return
-    try {
-      const llm = await window.electronAPI.getSetting('llm')
-      if (!isLlmConfigured(llm)) return
-    } catch {
-      return
-    }
-    await runSmartGeneration(incompleteCatalogs, workingResults, workingEnriched)
-  }, [autoSmartGenerate, runSmartGeneration])
 
   const handleInputChange = useCallback((nextInput: string) => {
     const nextCount = parseCatalogNumbers(nextInput).length
@@ -359,12 +251,10 @@ function App() {
 
     setError(null)
     void window.electronAPI.setLanSearchAvailability(false).catch(() => {})
-    setAutoFlow(null)
     setIsLoading(true)
     setProgressStatus(new Map())
     setCompletedCatalogs(new Set())
     setResults(new Map())
-    setEnrichedDetails(new Map())
     setCatalogOrder(catalogNumbers)
     setArchivedCatalogs(new Set())
     setIsCancelling(false)
@@ -378,12 +268,7 @@ function App() {
     try {
       const batchResults = await window.electronAPI.executeBatchQuery(catalogNumbers, platforms)
       window.electronAPI.log('debug', 'app.search', 'search finished', { resultCount: batchResults.length })
-      const completedResults = applyBatchResults(new Map(), batchResults)
       setResults(prev => applyBatchResults(prev, batchResults))
-      // Optional LLM enrichment runs without blocking the search state.
-      if (!cancelledRef.current) {
-        void maybeRunSmartGenerate(catalogNumbers, completedResults, new Map()).catch(() => {})
-      }
     } catch (err) {
       if (!cancelledRef.current) {
         window.electronAPI.log('warn', 'app.search', 'search failed', { error: errorMessage(err) })
@@ -393,7 +278,7 @@ function App() {
       setIsLoading(false)
       setIsCancelling(false)
     }
-  }, [input, maybeRunSmartGenerate, parseCatalogNumbers, effectivePlatforms, defaultStockLocationInput, t])
+  }, [input, parseCatalogNumbers, effectivePlatforms, defaultStockLocationInput, t])
 
   const handleCancel = useCallback(async () => {
     window.electronAPI.log('debug', 'app.search', 'cancel requested')
@@ -409,16 +294,15 @@ function App() {
   }, [])
 
   // Report whether the desktop search controls are idle to the LAN server.
-  // Phone barcode submissions are rejected while any search or smart
-  // generation work is in progress (checked again in the main process right
-  // before writing).
+  // Phone barcode submissions are rejected while a search is in progress
+  // (checked again in the main process right before writing).
   useEffect(() => {
-    const available = !isLoading && !isCancelling && autoFlow?.kind !== 'smart-running'
+    const available = !isLoading && !isCancelling
     void window.electronAPI.setLanSearchAvailability(available).catch(() => {})
     return () => {
       void window.electronAPI.setLanSearchAvailability(false).catch(() => {})
     }
-  }, [isLoading, isCancelling, autoFlow])
+  }, [isLoading, isCancelling])
 
   // Numbers added from the phone are appended to the search box (deduplicated).
   useEffect(() => {
@@ -530,10 +414,7 @@ function App() {
   // the phone can mirror the search box and follow a remotely triggered run.
   const lanSearchState = useMemo<LanSearchState>(() => {
     let phase: LanSearchPhase = 'idle'
-    if (autoFlow?.kind === 'smart-running') phase = 'smart-running'
-    else if (autoFlow?.kind === 'smart-cancelled') phase = 'smart-cancelled'
-    else if (autoFlow?.kind === 'smart-done') phase = 'smart-done'
-    else if (isLoading || isCancelling) phase = 'searching'
+    if (isLoading || isCancelling) phase = 'searching'
     else if (results.size > 0) phase = 'done'
 
     const progress = progressCatalogs.map(catalogNumber => ({
@@ -547,21 +428,17 @@ function App() {
     return {
       phase,
       input,
-      busy: isLoading || isCancelling || autoFlow?.kind === 'smart-running',
+      busy: isLoading || isCancelling,
       catalogs: progressCatalogs,
       platforms: progressPlatforms,
       total: totalCount,
       completed: completedCount,
       percent: progressPercent,
       progress,
-      error,
-      stageIndex: autoFlow?.kind === 'smart-running' ? autoFlow.current : undefined,
-      stageTotal: autoFlow?.kind === 'smart-running' ? autoFlow.total : undefined,
-      stageCatalog: autoFlow?.kind === 'smart-running' ? autoFlow.catalogNumber : undefined,
-      flowFailed: autoFlow?.kind === 'smart-done' ? autoFlow.failed : undefined
+      error
     }
   }, [
-    autoFlow, isLoading, isCancelling, input, results.size,
+    isLoading, isCancelling, input, results.size,
     progressCatalogs, progressPlatforms, progressByCatalog, totalCount,
     completedCount, progressPercent, error
   ])
@@ -574,40 +451,6 @@ function App() {
     }, 150)
     return () => clearTimeout(timer)
   }, [lanSearchState])
-
-  const handleSmartCancel = useCallback(() => {
-    if (autoFlow?.kind !== 'smart-running') return
-    smartCancelRef.current = true
-    setAutoFlow({ ...autoFlow, cancelling: true })
-    void window.electronAPI.cancelEnrichDetails()
-  }, [autoFlow])
-
-  const handleFlowClose = useCallback(() => {
-    if (autoFlow?.kind !== 'smart-done' && autoFlow?.kind !== 'smart-cancelled') return
-    setAutoFlow(null)
-  }, [autoFlow])
-
-  // Phone-side close button on the smart-generation result dialog. The
-  // handler re-checks the dialog kind, so a stale action is a safe no-op.
-  useEffect(() => {
-    return window.electronAPI.receive('lan:flow-close', () => {
-      handleFlowClose()
-    })
-  }, [handleFlowClose])
-
-  // Live phase feed for the smart generation dialog. The main process
-  // broadcasts progress per catalog number; we only surface events that match
-  // the number currently being enriched so parallel runs never cross-talk.
-  useEffect(() => {
-    return window.electronAPI.receive('detail:enrich-progress', (...args: unknown[]) => {
-      const progress = args[0] as DetailEnrichProgress | undefined
-      if (!progress || progress.catalogNumber !== smartCurrentCatalogRef.current) return
-      setAutoFlow(prev => {
-        if (prev?.kind !== 'smart-running' || prev.catalogNumber !== progress.catalogNumber) return prev
-        return { ...prev, phase: progress.status, platform: progress.platform }
-      })
-    })
-  }, [])
 
   // Background 入库 feed: the main process returns an ack immediately and
   // pushes phase/terminal frames here. Each frame is folded into a capped,
@@ -659,11 +502,9 @@ function App() {
   /** Manual 入库: fire-and-forget. The ack resolves immediately; the real
    * outcome is delivered on the `feishu:progress` channel. */
   const handleArchive = useCallback(async (catalogNumber: string, manual: FeishuManualFields): Promise<FeishuSyncAck | void> => {
-    const enriched = enrichedDetails.get(catalogNumber)
     const row = {
       catalogNumber,
       results: results.get(catalogNumber) ?? [],
-      ...(enriched ? { enrichedDetails: enriched } : {}),
       manual
     }
     try {
@@ -673,7 +514,7 @@ function App() {
     } catch (err) {
       reportLocalSyncError(err)
     }
-  }, [results, enrichedDetails, reportLocalSyncError])
+  }, [results, reportLocalSyncError])
 
   /** Retry a failed task. The old row stays as history; the retry arrives as a
    * fresh task id over the progress channel. */
@@ -921,7 +762,6 @@ function App() {
                       archived={archivedCatalogs.has(catalogNumber)}
                       displayCurrency={displayCurrency}
                       usdToCnyRate={usdToCnyRate}
-                      enrichedDetails={enrichedDetails.get(catalogNumber)}
                     />
                   )
                 })}
@@ -935,18 +775,12 @@ function App() {
       <UpdateBanner state={updateState} onInstall={() => void installUpdate()} />
       <LanPanel isOpen={showLanPanel} onClose={() => setShowLanPanel(false)} />
       <SettingsPanel isOpen={showSettings} onClose={() => { setShowSettings(false); refreshGateSettings() }} onSettingsCommitted={refreshGateSettings} section={settingsSection} />
-      <FlowDialog
-        flow={autoFlow}
-        onSmartCancel={handleSmartCancel}
-        onClose={handleFlowClose}
-      />
       {showArchiveModal && selectedCatalog && (
         <ArchiveModal
           isOpen={showArchiveModal}
           onClose={() => setShowArchiveModal(false)}
           catalogNumber={selectedCatalog}
           results={results.get(selectedCatalog) || []}
-          enrichedDetails={enrichedDetails.get(selectedCatalog)}
           defaultStockLocation={searchDefaultStockLocation}
           initialDraft={draftFormFor(archiveDraftsRef.current, selectedCatalog)}
           onDraftChange={handleDraftChange}

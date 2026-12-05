@@ -2,7 +2,6 @@ import type { CDDetails, QueryResult, RawItemValue } from '../../shared/types'
 import {
   DETAIL_KEYS,
   aggregateDetails,
-  fillMissingDetails,
   formatCDDetailText,
   isValidDetailValue
 } from '../../shared/details'
@@ -141,10 +140,9 @@ export function buildFeishuFields(
   }
   putField(fields, 'coverUrl', manual ? manual.coverUrl ?? undefined : primary?.coverUrl ?? undefined)
 
-  // Same merge as the dialog: scraped details first, LLM details only fill the
-  // fields that are still empty. A confirmed edit replaces the whole set.
+  // Same merge as the dialog: scraped details are aggregated from the merged
+  // result set. A confirmed edit replaces the whole set.
   const merged: CDDetails = { ...aggregateDetails(effective).details }
-  fillMissingDetails(merged, row.enrichedDetails)
   if (manual?.details) {
     for (const key of DETAIL_KEYS) merged[key] = manual.details[key]
   }

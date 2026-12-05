@@ -1,8 +1,8 @@
 /**
- * Verify that the five LLM-backed search sources still fetch usable pages.
+ * Verify that the two 智能搜索 web sources still fetch usable pages.
  *
  * Uses the same URL/header configuration table as the app (bundled from TS via
- * esbuild) and the same headless-Chrome/stealth setup as browserPool, so a PASS
+ * esbuild) and the same headless-Chrome/stealth setup as browserPool (with its own one-off browser, not the per-site pool groups), so a PASS
  * means the app's URL can actually reach the retailer with the given catalogs.
  *
  * Usage:

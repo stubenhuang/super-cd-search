@@ -29,7 +29,7 @@ describe('getPlatformTabs', () => {
   it('keeps only platforms that carry raw items', () => {
     const tabs = getPlatformTabs([
       result('discogs', [{ title: 'A' }]),
-      result('kojima'),
+      result('smartSearch'),
       result('ebay', [{ title: 'B' }])
     ])
     expect(tabs).toEqual(['discogs', 'ebay'])
@@ -48,9 +48,9 @@ describe('getPlatformTabs', () => {
     expect(getPlatformTabs([
       result('discogs', []),
       result('ebay'),
-      { ...result('kojima'), status: 'error' },
-      result('cdjapan', [{ name: 'H' }])
-    ])).toEqual(['cdjapan'])
+      { ...result('smartSearch'), status: 'error' },
+      result('taobao', [{ name: 'H' }])
+    ])).toEqual(['taobao'])
   })
 
   it('deduplicates repeated platforms', () => {
@@ -74,6 +74,12 @@ describe('visibleColumns', () => {
   it('equals the curated Feishu detail columns for the platform', () => {
     expect(visibleColumns('discogs')).toEqual(PLATFORM_TABLE_FIELDS.discogs)
     expect(visibleColumns('taobao')).toEqual(['title', 'priceCNY', 'url', 'coverUrl'])
+  })
+
+  it('shows the 智能搜索 union columns with site/confidence identity', () => {
+    expect(visibleColumns('smartSearch')).toEqual(PLATFORM_TABLE_FIELDS.smartSearch)
+    expect(visibleColumns('smartSearch')).toContain('site')
+    expect(visibleColumns('smartSearch')).toContain('confidence')
   })
 
   it('excludes the per-record metadata columns', () => {

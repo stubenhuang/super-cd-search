@@ -2,16 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { LLMClient } from '../src/main/llm/client'
 
 const baseSettings = {
-  enabled: true,
   apiBaseUrl: 'https://llm.example.com/v1',
   apiKey: 'secret-key',
   model: 'test-model',
-  platformEnabled: {
-    discogs: true,
-    ebay: true,
-    kojima: true,
-    cdjapan: true
-  }
+  sites: ['kojima', 'cdjapan']
 }
 
 let fetchMock: ReturnType<typeof vi.fn>

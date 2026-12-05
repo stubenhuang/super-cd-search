@@ -12,9 +12,7 @@ vi.mock('../src/main/orchestrator', () => ({
 
 import {
   applyLanServer,
-  closeLanServer,
   getLanSearchState,
-  handleLanFlowAction,
   handleLanSearchInput,
   handleLanSearchRun,
   setLanSearchAvailability,
@@ -48,6 +46,24 @@ describe('setLanSearchState / getLanSearchState', () => {
       input: 'TOCP-1',
       total: 1
     })
+  })
+
+  it('round-trips a finished snapshot without smart-generation stage fields', () => {
+    const state = mockSearchState({
+      phase: 'done',
+      input: 'TOCP-1',
+      catalogs: ['TOCP-1'],
+      platforms: ['smartSearch', 'discogs'],
+      total: 2,
+      completed: 2,
+      percent: 100
+    })
+    setLanSearchState(state)
+    expect(getLanSearchState()).toEqual(state)
+    expect(Object.keys(getLanSearchState()).sort()).toEqual([
+      'busy', 'catalogs', 'completed', 'error', 'input', 'percent', 'phase',
+      'platforms', 'progress', 'total'
+    ])
   })
 })
 
@@ -135,6 +151,7 @@ describe('handleLanSearchRun', () => {
     setLanSearchCatalogCount(1)
 
     expect(await handleLanSearchRun()).toEqual({ status: 'ok' })
+    expect(send).toHaveBeenCalledTimes(1)
     expect(send).toHaveBeenCalledWith('lan:search-requested')
   })
 
@@ -149,28 +166,5 @@ describe('handleLanSearchRun', () => {
     setTimeout(() => setLanSearchCatalogCount(1), 50)
     expect(await pending).toEqual({ status: 'ok' })
     expect(send).toHaveBeenCalledWith('lan:search-requested')
-  })
-})
-
-describe('handleLanFlowAction', () => {
-  it('rejects while the desktop is busy', async () => {
-    await applyLanServer()
-    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow() as never])
-
-    expect(handleLanFlowAction()).toMatchObject({
-      status: 'unavailable',
-      message: expect.stringContaining('搜索')
-    })
-  })
-
-  it('broadcasts the close channel to every desktop window', async () => {
-    await applyLanServer()
-    const send = vi.fn()
-    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow(send) as never])
-    setLanSearchAvailability(true)
-
-    expect(handleLanFlowAction()).toEqual({ status: 'ok' })
-    expect(send).toHaveBeenCalledTimes(1)
-    expect(send).toHaveBeenCalledWith('lan:flow-close')
   })
 })

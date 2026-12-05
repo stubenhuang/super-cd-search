@@ -1,16 +1,8 @@
-import type { Platform, CDDetails } from '../../shared/types'
+import type { SmartSearchSite, CDDetails } from '../../shared/types'
+import { SMART_SEARCH_SITE_LABELS } from '../../shared/smart-search'
 import { DETAIL_KEYS, isValidDetailValue } from '../../shared/details'
 import type { CompressedContent } from '../parser/readability'
 import type { SearchPageContent } from '../parser/search-html'
-
-const PLATFORM_NAMES: Record<Platform, string> = {
-  discogs: 'Discogs',
-  ebay: 'eBay',
-  kojima: 'Kojima Rokuon',
-  cdjapan: 'CDJapan',
-  xianyu: 'Xianyu',
-  taobao: 'Taobao'
-}
 
 const DETAIL_FIELD_NAMES: Record<keyof CDDetails, string> = {
   label: 'label (record label)',
@@ -21,9 +13,9 @@ const DETAIL_FIELD_NAMES: Record<keyof CDDetails, string> = {
 }
 
 /**
- * Build the prompt used by the on-demand "smart generate" flow. Unlike the old
- * whole-page parser, the LLM is only asked for the fields that are currently
- * missing and is explicitly told not to touch existing values.
+ * Build the prompt used by the 智能搜索 detail-fetch step. The LLM is only
+ * asked for the fields that are currently missing and is explicitly told not
+ * to touch existing values.
  *
  * The webpage content passed in already includes the page's JSON-LD
  * structured data (see compressHtml), which Japanese retailers embed as the
@@ -34,7 +26,7 @@ const DETAIL_FIELD_NAMES: Record<keyof CDDetails, string> = {
  * regardless of source platform.
  */
 export function buildDetailFillPrompt(
-  platform: Platform,
+  site: SmartSearchSite,
   catalogNumber: string,
   content: CompressedContent,
   missingFields: (keyof CDDetails)[],
@@ -52,14 +44,14 @@ export function buildDetailFillPrompt(
 
   return `You are a CD/vinyl metadata extractor specialized in Japanese music retail pages.
 
-Platform: ${PLATFORM_NAMES[platform]}
+Site: ${SMART_SEARCH_SITE_LABELS[site]}
 Catalog Number: ${catalogNumber}
 Page URL: ${content.pageUrl}
 
 Webpage Content:
 ${content.text}
 
-Known details (already collected from other sources — do NOT change or return these):
+Known details (already collected for this candidate — do NOT change or return these):
 ${knownLines || '(none)'}
 
 Missing fields to find on this page:
@@ -88,13 +80,14 @@ Rules:
 }
 
 /**
- * Build the prompt for the LLM-backed search sources: the model picks the one
- * result card matching the catalog number and returns a fixed JSON shape. URL
- * fields must be copied verbatim from the numbered URL sections so the caller
- * can validate them against the actual page instead of trusting the model.
+ * Build the prompt for one 智能搜索 web source: the model picks the single
+ * highest-confidence result card matching the catalog number and returns a
+ * fixed JSON shape. URL fields must be copied verbatim from the numbered URL
+ * sections so the caller can validate them against the actual page instead of
+ * trusting the model.
  */
 export function buildSearchResultPrompt(
-  platform: Platform,
+  site: SmartSearchSite,
   catalogNumber: string,
   content: SearchPageContent
 ): string {
@@ -102,17 +95,18 @@ export function buildSearchResultPrompt(
 
   return `You are a CD/vinyl metadata extractor specialized in Japanese music retail search pages.
 
-Platform: ${PLATFORM_NAMES[platform]}
+Site: ${SMART_SEARCH_SITE_LABELS[site]}
 Catalog Number: ${catalogNumber}
 Page URL: ${content.pageUrl}
 
 Webpage Content (cleaned HTML, followed by numbered URL lists and structured data):
 ${content.text}
 
-Select ONLY the first product card whose catalog number / product code matches the catalog number above. Return a JSON object in exactly this shape:
+Select ONLY the ONE product card whose catalog number / product code matches the catalog number above with the highest confidence. If several cards match, pick the most certain one. Return a single JSON object in exactly this shape:
 
 {
   "found": true,
+  "confidence": 0.0,
   "name": "album title or null",
   "artist": "artist name, shop name, or null",
   "priceMin": 3000,
@@ -133,7 +127,7 @@ ${detailSchema}
 }
 
 Rules:
-1. If no card clearly matches the catalog number, return {"found": false} with every other field null.
+1. "confidence" is a number between 0 and 1: how certain the chosen card matches the catalog number (1.0 = exact catalog-number match, below 0.7 = uncertain, 0 = no match). If no card clearly matches, return {"found": false, "confidence": 0} with every other field null.
 2. "coverUrl" must be copied verbatim from the numbered [IMAGE URLS] section; "link" must be copied verbatim from [LINK URLS]. Never invent, rewrite or resolve a URL yourself.
 3. "link" must point to a single product detail page. It must NEVER be the search page, a category page, a recommendation widget or a tracking/redirect URL. Set it to null when no product detail link is present.
 4. Prices stay in the page's original currency: put the numeric amount in priceMin/priceMax, the ISO code (JPY, USD, EUR, GBP, CNY) in priceCurrency and the visible label in priceText. Do NOT convert currencies. If only one price exists, use it for both.

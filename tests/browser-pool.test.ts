@@ -283,3 +283,91 @@ describe('browserPool', () => {
     expect(allowed.respond).not.toHaveBeenCalled()
   })
 })
+
+describe('browserPool grouped slots', () => {
+  it('gives each smart-search site two slots and never crosses groups', async () => {
+    mockLaunch.mockImplementation(async () => createFakeBrowser())
+
+    const kojima1 = await browserPool.acquire(undefined, 'kojima')
+    const kojima2 = await browserPool.acquire(undefined, 'kojima')
+    const cdjapan1 = await browserPool.acquire(undefined, 'cdjapan')
+    const cdjapan2 = await browserPool.acquire(undefined, 'cdjapan')
+    expect(mockLaunch).toHaveBeenCalledTimes(4)
+
+    // Both sites are now at their quota, so both third acquires queue.
+    let cdjapanServed = false
+    const kojimaThird = browserPool.acquire(undefined, 'kojima')
+    const cdjapanThird = browserPool.acquire(undefined, 'cdjapan').then(instance => {
+      cdjapanServed = true
+      return instance
+    })
+    await vi.waitFor(() => expect(mockLaunch).toHaveBeenCalledTimes(4))
+
+    await browserPool.release(kojima1.browser, kojima1.page)
+    expect((await kojimaThird).browser).toBe(kojima1.browser)
+    await Promise.resolve()
+    expect(cdjapanServed).toBe(false)
+
+    await browserPool.release(cdjapan1.browser, cdjapan1.page)
+    expect((await cdjapanThird).browser).toBe(cdjapan1.browser)
+    expect(cdjapanServed).toBe(true)
+
+    await browserPool.release(kojima2.browser, kojima2.page)
+    await browserPool.release(cdjapan2.browser, cdjapan2.page)
+  })
+
+  it('keeps the default group at three slots', async () => {
+    mockLaunch.mockImplementation(async () => createFakeBrowser())
+    const instances = [
+      await browserPool.acquire(),
+      await browserPool.acquire(),
+      await browserPool.acquire()
+    ]
+    const queued = browserPool.acquire()
+    await vi.waitFor(() => expect(mockLaunch).toHaveBeenCalledTimes(3))
+    await browserPool.release(instances[0].browser, instances[0].page)
+    expect((await queued).browser).toBe(instances[0].browser)
+    for (const instance of instances) await browserPool.release(instance.browser, instance.page)
+  })
+
+  it('closeAll closes every group and rejects its queued waiters', async () => {
+    mockLaunch.mockImplementation(async () => createFakeBrowser())
+    const kojima = [
+      await browserPool.acquire(undefined, 'kojima'),
+      await browserPool.acquire(undefined, 'kojima')
+    ]
+    const cdjapan = await browserPool.acquire(undefined, 'cdjapan')
+    const waiter = browserPool.acquire(undefined, 'kojima').catch(err => err as Error)
+
+    await browserPool.closeAll()
+
+    expect((await waiter).message).toBe('Browser pool closed')
+    for (const instance of [...kojima, cdjapan]) {
+      expect(instance.browser.close).toHaveBeenCalled()
+    }
+    // A fresh acquire after closeAll launches into a new group.
+    await browserPool.acquire(undefined, 'cdjapan').then(instance =>
+      browserPool.release(instance.browser, instance.page)
+    )
+    expect(mockLaunch).toHaveBeenCalledTimes(4)
+  })
+
+  it('aborting a queued waiter only affects its own group', async () => {
+    mockLaunch.mockImplementation(async () => createFakeBrowser())
+    const kojima = [
+      await browserPool.acquire(undefined, 'kojima'),
+      await browserPool.acquire(undefined, 'kojima')
+    ]
+    const controller = new AbortController()
+    const waiter = browserPool.acquire(controller.signal, 'kojima').catch(err => err as Error)
+    controller.abort()
+    expect((await waiter).name).toBe('AbortError')
+
+    // The other group is untouched and still has its full quota.
+    const cdjapan = await browserPool.acquire(undefined, 'cdjapan')
+    expect(mockLaunch).toHaveBeenCalledTimes(3)
+    await browserPool.release(kojima[0].browser, kojima[0].page)
+    await browserPool.release(kojima[1].browser, kojima[1].page)
+    await browserPool.release(cdjapan.browser, cdjapan.page)
+  })
+})

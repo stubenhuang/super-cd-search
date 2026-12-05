@@ -11,6 +11,8 @@ import {
 import { DEFAULT_SEARCH_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../src/shared/platforms'
 import { DEFAULT_APIFY_SETTINGS } from '../src/shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../src/shared/feishu'
+import { DEFAULT_SMART_SEARCH_SETTINGS } from '../src/shared/smart-search'
+import type { SmartSearchSite } from '../src/shared/types'
 
 beforeEach(() => {
   // Derived from the real key list so a newly added setting cannot leak
@@ -28,11 +30,10 @@ describe('settings', () => {
       proxyEnabled: undefined,
       proxyHost: undefined,
       proxyPort: undefined,
-      llm: undefined,
+      llm: DEFAULT_SMART_SEARCH_SETTINGS,
       apify: DEFAULT_APIFY_SETTINGS,
       feishu: DEFAULT_FEISHU_SETTINGS,
       searchPlatforms: DEFAULT_SEARCH_PLATFORMS,
-      autoSmartGenerate: false,
       displayCurrency: 'USD',
       lanEnabled: undefined,
       lanHost: undefined,
@@ -43,17 +44,15 @@ describe('settings', () => {
       listingAccounts: []
     })
     expect(getSetting('discogsToken')).toBeUndefined()
+    expect(PUBLIC_SETTING_KEYS.has('autoSmartGenerate' as never)).toBe(false)
   })
 
-  it('round-trips the selected search platforms and auto-generate switch', () => {
-    setSetting('searchPlatforms', ['discogs', 'tower'])
-    setSetting('autoSmartGenerate', true)
+  it('round-trips the selected search platforms', () => {
+    setSetting('searchPlatforms', ['discogs', 'tower' as never])
 
     expect(getSetting('searchPlatforms')).toEqual(['discogs', 'tower'])
-    expect(getSetting('autoSmartGenerate')).toBe(true)
     // getSettings() drops platform ids no longer in PLATFORMS.
     expect(getSettings().searchPlatforms).toEqual(['discogs'])
-    expect(getSettings().autoSmartGenerate).toBe(true)
   })
 
   it('round-trips scalar settings', () => {
@@ -90,7 +89,7 @@ describe('settings', () => {
   })
 
   it('round-trips the barcode provider order', () => {
-    setSetting('barcodeProviders', ['tower', 'discogs', 'yahoo'])
+    setSetting('barcodeProviders', ['tower', 'discogs', 'yahoo'] as never)
 
     expect(getSetting('barcodeProviders')).toEqual(['tower', 'discogs', 'yahoo'])
     expect(getSettings().barcodeProviders).toEqual(['discogs'])
@@ -101,8 +100,29 @@ describe('settings', () => {
     expect(getSettings().barcodeProviders).toEqual(DEFAULT_BARCODE_PROVIDERS)
   })
 
-  it('round-trips nested object settings', () => {
-    const llm = {
+  it('round-trips smart-search settings and normalizes the site list', () => {
+    const smart = {
+      apiBaseUrl: 'https://api.example.com/v1',
+      apiKey: 'k',
+      model: 'm',
+      sites: ['cdjapan', 'kojima', 'kojima', 'retired'] as unknown as SmartSearchSite[]
+    }
+
+    setSetting('llm', smart)
+
+    expect(getSetting('llm')).toEqual({
+      apiBaseUrl: 'https://api.example.com/v1',
+      apiKey: 'k',
+      model: 'm',
+      sites: ['kojima', 'cdjapan']
+    })
+    expect(getSettings().llm?.sites).toEqual(['kojima', 'cdjapan'])
+  })
+
+  it('normalizes the legacy llm shape on read', () => {
+    // Older settings files are never rewritten; getSetting/getSettings project
+    // the `enabled`/`platformEnabled` fields into today's `sites` list.
+    const legacy = {
       enabled: true,
       apiBaseUrl: 'https://api.example.com/v1',
       apiKey: 'k',
@@ -110,15 +130,20 @@ describe('settings', () => {
       platformEnabled: {
         discogs: true,
         ebay: false,
-        kojima: true,
+        kojima: false,
         cdjapan: true
       }
     }
 
-    setSetting('llm', llm)
+    setSetting('llm', legacy as never)
 
-    expect(getSetting('llm')).toEqual(llm)
-    expect(getSettings().llm?.platformEnabled.ebay).toBe(false)
+    expect(getSetting('llm')).toEqual({
+      apiBaseUrl: 'https://api.example.com/v1',
+      apiKey: 'k',
+      model: 'm',
+      sites: ['cdjapan']
+    })
+    expect(getSettings().llm).toEqual(getSetting('llm'))
   })
 
   it('round-trips Apify settings and merges defaults for partial values', () => {

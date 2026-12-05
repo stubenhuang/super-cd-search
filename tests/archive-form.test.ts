@@ -50,6 +50,22 @@ describe('collectImageCandidates', () => {
     ])
   })
 
+  it('collects the 智能搜索 coverUrl raw-item column and rejects relative URLs', () => {
+    const results = [result({
+      platform: 'smartSearch', status: 'found', name: 'Smart Album',
+      coverUrl: 'https://img/smart.jpg',
+      rawItems: [
+        { coverUrl: 'https://img/smart.jpg' },
+        { coverUrl: 'https://img/extra.jpg' },
+        { coverUrl: '/relative.jpg' }
+      ]
+    })]
+    expect(collectImageCandidates(results)).toEqual([
+      'https://img/smart.jpg',
+      'https://img/extra.jpg'
+    ])
+  })
+
   it('returns an empty list when nothing usable was scraped', () => {
     expect(collectImageCandidates([result(), result({ platform: 'ebay' })])).toEqual([])
   })
@@ -61,8 +77,15 @@ describe('suggestPrices', () => {
       result({ platform: 'xianyu', rawItems: [{ priceCNY: 120 }, { priceCNY: '88.5' }] }),
       result({ platform: 'taobao', rawItems: [{ priceCNY: 200 }] }),
       result({ platform: 'discogs', priceMin: 12, priceMax: 30 }),
+      result({ platform: 'smartSearch', priceMin: 9, priceMax: 18 }),
       result({ platform: 'ebay', priceMin: 8.5, priceMax: null })
     ])).toEqual({ priceCNY: 88.5, priceUSD: 8.5 })
+  })
+
+  it('treats 智能搜索 as an international (USD-normalized) source', () => {
+    expect(suggestPrices([result({ platform: 'smartSearch', priceMin: 25, priceMax: 40 })])).toEqual({
+      priceCNY: null, priceUSD: 25
+    })
   })
 
   it('leaves a field empty when its source has no price', () => {
@@ -95,7 +118,7 @@ describe('buildInitialForm', () => {
   }
 
   it('prefers stored Feishu values and flattens a legacy multi-line location', () => {
-    const form = buildInitialForm(results, null, snapshot)
+    const form = buildInitialForm(results, snapshot)
     expect(form.name).toBe('Stored Album')
     expect(form.artist).toBe('Artist')
     expect(form.details.label).toBe('Stored Label')
@@ -109,19 +132,19 @@ describe('buildInitialForm', () => {
   })
 
   it('lets the search default override the stored location and marks it dirty', () => {
-    const form = buildInitialForm(results, null, snapshot, '  B-9  ')
+    const form = buildInitialForm(results, snapshot, '  B-9  ')
     expect(form.stockLocation).toBe('B-9')
     expect(form.stockLocationDirty).toBe(true)
   })
 
   it('keeps an untouched stored location clean when no default was entered', () => {
-    const form = buildInitialForm(results, null, snapshot, '   ')
+    const form = buildInitialForm(results, snapshot, '   ')
     expect(form.stockLocation).toBe('A-1 B-2')
     expect(form.stockLocationDirty).toBe(false)
   })
 
   it('degrades to search-derived values on a failed/absent read', () => {
-    const form = buildInitialForm(results, null, { exists: false })
+    const form = buildInitialForm(results, { exists: false })
     expect(form.name).toBe('Album')
     expect(form.priceUSD).toBe('15')
     expect(form.condition).toBe('')
@@ -132,7 +155,7 @@ describe('buildInitialForm', () => {
 })
 
 describe('form validation and payload', () => {
-  const base = buildInitialForm([], null, { exists: false })
+  const base = buildInitialForm([], { exists: false })
 
   it('allows empty and non-negative prices, rejects junk', () => {
     expect(validateArchiveForm(base)).toBe(true)
@@ -186,7 +209,7 @@ describe('form validation and payload', () => {
 
 describe('formatArchiveCopyText', () => {
   it('uses the same format as 上架页复制详情 / 飞书 detail 列', () => {
-    const base = buildInitialForm([], null, { exists: false })
+    const base = buildInitialForm([], { exists: false })
     const form = {
       ...base,
       name: 'Album',
@@ -216,7 +239,7 @@ describe('formatArchiveCopyText', () => {
   })
 
   it('writes dashes for missing 品相 / 库存位置 and supports custom labels', () => {
-    const base = buildInitialForm([], null, { exists: false })
+    const base = buildInitialForm([], { exists: false })
     const text = formatArchiveCopyText('X-1', {
       ...base,
       condition: '  ',

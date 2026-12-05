@@ -146,33 +146,6 @@ export const MOBILE_PAGE_HTML = `<!doctype html>
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-
-  /* ---- post-search flow dialogs (deep dig / smart generation) ---- */
-  .flow-dialog {
-    position: fixed; inset: 0; z-index: 40;
-    display: grid; place-items: center; padding: 20px;
-    background: rgba(0,0,0,.45);
-    -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
-  }
-  .flow-dialog[hidden] { display: none; }
-  .flow-dialog-card {
-    width: 100%; max-width: 380px; padding: 18px 16px;
-    background: #fefefe; border: 1px solid rgba(44,37,32,.12); border-radius: 16px;
-    box-shadow: 0 16px 48px rgba(0,0,0,.24);
-  }
-  @media (prefers-color-scheme: dark) {
-    .flow-dialog-card { background: #312a22; border-color: rgba(245,238,227,.12); }
-  }
-  .flow-dialog-title { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
-  .flow-dialog-body { font-size: 13px; line-height: 1.7; opacity: .88; overflow-wrap: anywhere; }
-  .flow-dialog-hint { margin: 6px 0 0; font-size: 12px; opacity: .7; }
-  .flow-dialog-actions { display: flex; gap: 8px; margin-top: 14px; }
-  .flow-dialog-actions button {
-    flex: 1; padding: 11px 10px; border-radius: 10px; font-size: 14px;
-  }
-  .flow-btn-primary {
-    background: #b8860b; color: #2c2520; border: 1px solid transparent;
-  }
 </style>
 </head>
 <body>
@@ -204,13 +177,6 @@ export const MOBILE_PAGE_HTML = `<!doctype html>
     </div>
   </section>
 </main>
-<div id="flow-dialog" class="flow-dialog" hidden>
-  <div class="flow-dialog-card" role="dialog" aria-modal="true" aria-labelledby="flow-dialog-title">
-    <div id="flow-dialog-title" class="flow-dialog-title"></div>
-    <div id="flow-dialog-body" class="flow-dialog-body"></div>
-    <div id="flow-dialog-actions" class="flow-dialog-actions"></div>
-  </div>
-</div>
 <div id="toast" class="toast"></div>
 <script src="/zxing.js"></script>
 <script src="/mobile.js"></script>
@@ -221,6 +187,15 @@ export const MOBILE_APP_JS = `(function () {
   'use strict';
 
   function byId(id) { return document.getElementById(id); }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   var scanBtn = byId('scan-btn');
   var fileInput = byId('file-input');
@@ -237,15 +212,9 @@ export const MOBILE_APP_JS = `(function () {
   var searchProgressSummary = byId('search-progress-summary');
   var searchCatalogs = byId('search-catalogs');
 
-  var flowDialog = byId('flow-dialog');
-  var flowDialogTitle = byId('flow-dialog-title');
-  var flowDialogBody = byId('flow-dialog-body');
-  var flowDialogActions = byId('flow-dialog-actions');
-  var flowBusy = false;
-
   var QUERY_PLATFORM_LABELS = {
-    discogs: 'Discogs', ebay: 'eBay', kojima: 'Kojima',
-    cdjapan: 'CDJapan', xianyu: 'Xianyu', taobao: 'Taobao'
+    discogs: 'Discogs', ebay: 'eBay', smartSearch: '智能搜索',
+    xianyu: 'Xianyu', taobao: 'Taobao'
   };
   var STATUS_ICONS = { loading: '⏳', complete: '✓', not_found: '−', challenge: '⚠', error: '✗', pending: '○' };
 
@@ -263,85 +232,6 @@ export const MOBILE_APP_JS = `(function () {
     searchStatus.hidden = true;
     searchStatus.className = 'status';
     searchStatus.innerHTML = '';
-  }
-
-  /* ---------- post-search smart-generation dialogs ---------- */
-
-  function showFlowDialog(title, bodyHtml, actionsHtml) {
-    flowDialogTitle.textContent = title;
-    flowDialogBody.innerHTML = bodyHtml;
-    flowDialogActions.innerHTML = actionsHtml;
-    flowDialog.hidden = false;
-  }
-
-  function hideFlowDialog() {
-    flowDialog.hidden = true;
-    flowDialogTitle.textContent = '';
-    flowDialogBody.innerHTML = '';
-    flowDialogActions.innerHTML = '';
-  }
-
-  function postFlowAction(action) {
-    if (flowBusy) return;
-    flowBusy = true;
-    var buttons = flowDialogActions.querySelectorAll('button');
-    buttons.forEach(function (button) { button.disabled = true; });
-    fetch('/api/search/flow/' + action, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}'
-    }).then(function (response) {
-      return response.json().catch(function () { return null; }).then(function (data) {
-        if (response.status === 409 && data) data.status = 'unavailable';
-        if (!response.ok || !data || data.status !== 'ok') {
-          throw new Error((data && data.message) || '操作失败，请重试');
-        }
-        pollSearchState();
-      });
-    }).catch(function (err) {
-      toast(err.message || '无法连接电脑，请检查手机与电脑是否在同一局域网');
-    }).finally(function () {
-      flowBusy = false;
-    });
-  }
-
-  flowDialogActions.addEventListener('click', function (event) {
-    var button = event.target.closest('button[data-flow]');
-    if (!button) return;
-    postFlowAction(button.getAttribute('data-flow'));
-  });
-
-  function renderFlowDialog(state) {
-    var phase = state.phase;
-    if (phase === 'smart-running') {
-      var stageIndex = Number(state.stageIndex) || 0;
-      var stageTotal = Number(state.stageTotal) || 0;
-      var stageCatalog = state.stageCatalog || '';
-      showFlowDialog(
-        '智能生成',
-        '<span class="spinner"></span>正在智能生成（' + stageIndex + '/' + stageTotal + '）：' + escapeHtml(stageCatalog) + '…',
-        ''
-      );
-    } else if (phase === 'smart-cancelled') {
-      showFlowDialog(
-        '智能生成',
-        '<p>智能生成已取消</p>',
-        '<button type="button" class="flow-btn-primary" data-flow="close">关闭</button>'
-      );
-    } else if (phase === 'smart-done') {
-      var failed = Number(state.flowFailed) || 0;
-      var failedHint = failed > 0
-        ? '<p class="flow-dialog-hint">' + failed + ' 个编号生成失败</p>'
-        : '';
-      showFlowDialog(
-        '智能生成',
-        '<p>✓ 智能生成完成</p>' + failedHint,
-        '<button type="button" class="flow-btn-primary" data-flow="close">关闭</button>'
-      );
-    } else {
-      hideFlowDialog();
-    }
   }
 
   function postSearchInput(text) {
@@ -462,9 +352,6 @@ export const MOBILE_APP_JS = `(function () {
       searchCatalogs.innerHTML = catalogsHtml;
     }
 
-    // Post-search smart-generation dialogs render as an overlay.
-    renderFlowDialog(state);
-
     if (state.error) {
       showSearch('error', escapeHtml(state.error));
     } else if (phase === 'done' && !busy) {
@@ -473,7 +360,7 @@ export const MOBILE_APP_JS = `(function () {
       // The progress panel above is the status display for running searches.
       hideSearchStatus();
     }
-    // Dialog phases and idle keep whatever status is already shown.
+    // Idle keeps whatever status is already shown.
   }
 
   // Poll the desktop search state machine while the page is visible.

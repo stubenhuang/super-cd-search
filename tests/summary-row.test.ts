@@ -69,15 +69,15 @@ describe('summary row core columns', () => {
 
 describe('pickPrimaryResult', () => {
   it('prefers a found result carrying an album name', () => {
-    const foundNoName = result({ platform: 'cdjapan', status: 'found' })
+    const foundNoName = result({ platform: 'smartSearch', status: 'found' })
     const named = result({ platform: 'ebay', status: 'found', name: 'Animals' })
     expect(pickPrimaryResult([foundNoName, named])).toBe(named)
   })
 
   it('falls back to the first found result, then to results[0]', () => {
-    const err = result({ platform: 'kojima', status: 'error' })
-    const foundNoName = result({ platform: 'cdjapan', status: 'found' })
-    const notFound = result({ platform: 'kojima' })
+    const err = result({ platform: 'smartSearch', status: 'error' })
+    const foundNoName = result({ platform: 'ebay', status: 'found' })
+    const notFound = result({ platform: 'taobao' })
     expect(pickPrimaryResult([err, foundNoName])).toBe(foundNoName)
     expect(pickPrimaryResult([err, notFound])).toBe(err)
   })
@@ -97,7 +97,7 @@ describe('buildSummaryCells', () => {
       coverUrl: 'https://example.com/cover.jpg',
       error: 'bad gateway'
     })
-    const cells = buildSummaryCells([result({ platform: 'cdjapan' }), primary])
+    const cells = buildSummaryCells([result({ platform: 'smartSearch' }), primary])
     expect(cells.name).toBe('Animals')
     expect(cells.artist).toBe('Pink Floyd')
     expect(cells.coverUrl).toBe('https://example.com/cover.jpg')
@@ -105,11 +105,14 @@ describe('buildSummaryCells', () => {
     expect(cells.error).toBe('bad gateway')
   })
 
-  it('aggregates details and lets LLM enrichment fill only missing fields', () => {
-    const scraped = result({ platform: 'discogs', details: details({ label: 'Scraped' }) })
-    const enriched = details({ label: 'LLM', format: 'CD' })
-    const cells = buildSummaryCells([scraped], enriched)
+  it('aggregates details across channels, filling only missing fields (matches buildFeishuFields)', () => {
+    const scraped = result({ platform: 'discogs', details: details({ label: 'Scraped', released: '1977' }) })
+    const smart = result({ platform: 'smartSearch', details: details({ label: 'Smart Label', format: 'CD' }) })
+    const cells = buildSummaryCells([scraped, smart])
+    // Equal field counts keep input order, so the first channel wins on label;
+    // the 智能搜索 channel only contributes fields still empty.
     expect(cells.details.label).toBe('Scraped')
+    expect(cells.details.released).toBe('1977')
     expect(cells.details.format).toBe('CD')
   })
 
@@ -137,14 +140,16 @@ describe('buildPriceAllEntries', () => {
   it('orders entries by canonical PLATFORMS, not completion order', () => {
     const entries = buildPriceAllEntries([
       result({ platform: 'taobao', status: 'found', priceMin: 5, priceMax: 5 }),
+      result({ platform: 'smartSearch', status: 'found', priceMin: 7, priceMax: 7 }),
       result({ platform: 'discogs', status: 'found', priceMin: 10, priceMax: 10 })
     ])
-    expect(entries.map(e => e.platform)).toEqual(['discogs', 'taobao'])
-    expect(entries.map(e => e.platform)).toEqual(PLATFORMS.filter(p => p === 'discogs' || p === 'taobao'))
+    expect(entries.map(e => e.platform)).toEqual(['discogs', 'smartSearch', 'taobao'])
+    expect(entries.map(e => e.platform)).toEqual(PLATFORMS.filter(p => ['discogs', 'smartSearch', 'taobao'].includes(p)))
+    expect(entries.find(e => e.platform === 'smartSearch')?.label).toBe('智能搜索')
   })
 
   it('keeps a key for every platform present, including not_found with null prices', () => {
-    const entries = buildPriceAllEntries([result({ platform: 'kojima' })])
+    const entries = buildPriceAllEntries([result({ platform: 'smartSearch' })])
     expect(entries).toHaveLength(1)
     expect(entries[0].priceMin).toBeNull()
     expect(entries[0].priceMax).toBeNull()
@@ -162,11 +167,11 @@ describe('buildPriceAllEntries', () => {
     const entries = buildPriceAllEntries([
       result({ platform: 'discogs', link: '/release/123' }),
       result({ platform: 'ebay', link: 'https://example.com/item' }),
-      result({ platform: 'kojima', link: 'javascript:alert(1)' })
+      result({ platform: 'smartSearch', link: 'javascript:alert(1)' })
     ])
     expect(entries.find(e => e.platform === 'discogs')?.link).toBeNull()
     expect(entries.find(e => e.platform === 'ebay')?.link).toBe('https://example.com/item')
-    expect(entries.find(e => e.platform === 'kojima')?.link).toBeNull()
+    expect(entries.find(e => e.platform === 'smartSearch')?.link).toBeNull()
   })
 
   it('flags lowest and highest prices, but not highest for a single priced source', () => {
@@ -189,13 +194,13 @@ describe('computePriceBounds', () => {
     const bounds = computePriceBounds([
       result({ platform: 'discogs', status: 'found', priceMin: 10, priceMax: 12 }),
       result({ platform: 'ebay', status: 'found', priceMin: 8, priceMax: 20 }),
-      result({ platform: 'kojima', priceMin: 1, priceMax: 1 })
+      result({ platform: 'smartSearch', priceMin: 1, priceMax: 1 })
     ])
     expect(bounds).toEqual({ lowestPrice: 8, highestPrice: 20 })
   })
 
   it('returns nulls when no found result has a price', () => {
-    expect(computePriceBounds([result({ platform: 'cdjapan' })])).toEqual({ lowestPrice: null, highestPrice: null })
+    expect(computePriceBounds([result({ platform: 'smartSearch' })])).toEqual({ lowestPrice: null, highestPrice: null })
   })
 })
 
@@ -229,7 +234,7 @@ describe('buildResultsSummary', () => {
     expect(buildResultsSummary([
       result({ platform: 'discogs', status: 'found' }),
       result({ platform: 'ebay' }),
-      result({ platform: 'cdjapan', status: 'error' })
+      result({ platform: 'smartSearch', status: 'error' })
     ])).toEqual({ total: 3, found: 1 })
   })
 })

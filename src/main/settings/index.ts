@@ -4,14 +4,15 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { hostname, userInfo } from 'os'
 import electronStore from 'electron-store'
-import type { Settings, LLMSettings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
+import type { Settings, SmartSearchSettings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
 import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, BARCODE_PROVIDERS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
+import { DEFAULT_SMART_SEARCH_SETTINGS, resolveSmartSearchSettings } from '../../shared/smart-search'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { normalizeListingAccounts } from '../../shared/listing'
 import { logger } from '../logger'
 
-export type { Settings, LLMSettings }
+export type { Settings, SmartSearchSettings }
 
 const schema = {
   discogsToken: { type: 'string' as const, default: '' },
@@ -21,7 +22,6 @@ const schema = {
   proxyHost: { type: 'string' as const, default: '' },
   proxyPort: { type: 'number' as const, default: 1080 },
   searchPlatforms: { type: 'array' as const, default: DEFAULT_SEARCH_PLATFORMS },
-  autoSmartGenerate: { type: 'boolean' as const, default: false },
   displayCurrency: { type: 'string' as const, default: 'USD' },
   lanEnabled: { type: 'boolean' as const, default: false },
   lanHost: { type: 'string' as const, default: '' },
@@ -35,23 +35,14 @@ const schema = {
   autoUpdateEnabled: { type: 'boolean' as const, default: true },
   /** Seller accounts for the 上架 page; no credentials are stored here. */
   listingAccounts: { type: 'array' as const, default: [] },
+  /** Stored under the legacy `llm` key; read-time normalization handles old shapes. */
   llm: {
     type: 'object' as const,
     properties: {
-      enabled: { type: 'boolean' as const, default: false },
-      apiBaseUrl: { type: 'string' as const, default: 'https://api.openai.com/v1' },
+      apiBaseUrl: { type: 'string' as const, default: DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl },
       apiKey: { type: 'string' as const, default: '' },
-      model: { type: 'string' as const, default: 'gpt-4o-mini' },
-      platformEnabled: {
-        type: 'object' as const,
-        properties: {
-          discogs: { type: 'boolean' as const, default: true },
-          ebay: { type: 'boolean' as const, default: true },
-          kojima: { type: 'boolean' as const, default: true },
-          cdjapan: { type: 'boolean' as const, default: true }
-        },
-        default: {}
-      }
+      model: { type: 'string' as const, default: DEFAULT_SMART_SEARCH_SETTINGS.model },
+      sites: { type: 'array' as const, default: [] }
     },
     default: {}
   },
@@ -261,14 +252,13 @@ export function getSettings(): Settings {
     proxyEnabled: store.get('proxyEnabled') as boolean || undefined,
     proxyHost: store.get('proxyHost') as string || undefined,
     proxyPort: store.get('proxyPort') as number || undefined,
-    llm: store.get('llm') as LLMSettings | undefined,
+    llm: resolveSmartSearchSettings(store.get('llm')),
     apify: resolveApifySettings(store.get('apify') as ApifySettings | undefined),
     feishu: { ...DEFAULT_FEISHU_SETTINGS, ...(store.get('feishu') as FeishuSettings | undefined) },
     // Drop platform ids from older versions that no longer exist (e.g. the
     // removed marketplace channels) so a stale settings file never leaks an
     // unknown platform into a search run.
     searchPlatforms: ((store.get('searchPlatforms') as Platform[]) || DEFAULT_SEARCH_PLATFORMS).filter(p => PLATFORMS.includes(p)),
-    autoSmartGenerate: (store.get('autoSmartGenerate') as boolean) || false,
     displayCurrency: (store.get('displayCurrency') as DisplayCurrency) || 'USD',
     lanEnabled: store.get('lanEnabled') as boolean || undefined,
     lanHost: store.get('lanHost') as string || undefined,
@@ -287,6 +277,9 @@ export function getSettings(): Settings {
 }
 
 export function getSetting<K extends keyof Settings>(key: K): Settings[K] | undefined {
+  // The 智能搜索 config lives under the legacy `llm` key: every reader gets the
+  // same normalized shape (including older `enabled`/`platformEnabled` files).
+  if (key === 'llm') return resolveSmartSearchSettings(store.get('llm')) as Settings[K]
   return store.get(key) as Settings[K] | undefined
 }
 
@@ -307,7 +300,7 @@ export function updateSettings(values: Partial<Settings>): void {
 export const PUBLIC_SETTING_KEYS = new Set<keyof Settings>([
   'discogsToken', 'ebayClientId', 'ebayClientSecret',
   'proxyEnabled', 'proxyHost', 'proxyPort', 'llm', 'apify', 'feishu',
-  'searchPlatforms', 'autoSmartGenerate', 'displayCurrency',
+  'searchPlatforms', 'displayCurrency',
   'lanEnabled', 'lanHost', 'lanPort',
   'barcodeProviders', 'lastExportDirectory', 'autoUpdateEnabled', 'listingAccounts'
 ])

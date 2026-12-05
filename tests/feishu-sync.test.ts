@@ -219,7 +219,7 @@ describe('syncToFeishu', () => {
   it('reads back the archive and merges it into resultsJson by platform', async () => {
     setSetting('feishu', CONFIG)
     const archived: QueryResult = {
-      platform: 'cdjapan', name: 'Archived', artist: 'A', priceMin: 30, priceMax: 40,
+      platform: 'smartSearch', name: 'Archived', artist: 'A', priceMin: 30, priceMax: 40,
       coverUrl: 'https://img/cdjapan.jpg', link: 'https://cdjapan/a', status: 'found'
     }
     mockFindArchivedResults.mockResolvedValue(new Map([['X-1', JSON.stringify([archived])]]))
@@ -232,7 +232,13 @@ describe('syncToFeishu', () => {
     )
     const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, string>>
     const parsed = JSON.parse(created[0].resultsJson) as QueryResult[]
-    expect(parsed.map(r => r.platform)).toEqual(['discogs', 'cdjapan'])
+    expect(parsed.map(r => r.platform)).toEqual(['discogs', 'smartSearch'])
+    // priceAll, name and detail must describe the same merged channel set.
+    expect(JSON.parse(created[0].priceAll)).toEqual({
+      discogs: { priceMin: 10, priceMax: 20 },
+      smartSearch: { priceMin: 30, priceMax: 40 }
+    })
+    expect(created[0].name).toBe('Fresh')
   })
 
   it('retries a transient archive read failure once', async () => {

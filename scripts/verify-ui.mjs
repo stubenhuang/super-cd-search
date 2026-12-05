@@ -27,6 +27,8 @@
  *   artifacts/ui/shot-8c-image-resolution.png   入库弹窗候选图分辨率与放大镜
  *   artifacts/ui/shot-8c-cover-preview.png     入库弹窗封面大图预览
  *   artifacts/ui/shot-7-platform-detail.png    expanded per-platform detail panel
+ *                                               (智能搜索 tab: site/confidence
+ *                                               union columns, one row per site)
  *   artifacts/ui/shot-10-listing-workspace.png  上架工作区（mock 归档数据）
  *   artifacts/ui/console.log         main-process + renderer console output
  *
@@ -108,9 +110,13 @@ function seedQueryCache() {
   // Both official-API sources cache under the 'api' context now.
   const key = `v${version}:discogs:api:${SEEDED_CATALOG}`
   // A second, network-free platform proves the aligned summary stays ONE row
-  // even with more than one platform. No rawItems => the existing per-platform
-  // detail panel assertions keep seeing only Discogs.
+  // even with more than one platform. Its absence of rawItems keeps the
+  // per-platform detail panel assertions on Discogs / 智能搜索 only.
   const ebayKey = `v${version}:ebay:api:${SEEDED_CATALOG}`
+  // The 智能搜索 channel is ONE QueryResult aggregating the selected sites.
+  // Its cache context is the site signature (see querySmartSearch), so this
+  // key must stay in sync with the `llm.sites` used by the smoke settings.
+  const smartKey = `v${version}:smartSearch:kojima+cdjapan:${SEEDED_CATALOG}`
   writeFileSync(
     CACHE_FILE,
     JSON.stringify({
@@ -167,6 +173,59 @@ function seedQueryCache() {
             status: 'found'
           },
           fetchedAt: Date.now()
+        },
+        [smartKey]: {
+          value: {
+            platform: 'smartSearch',
+            name: 'Animals (2018 Remix)',
+            artist: 'Pink Floyd',
+            priceMin: 168.00,
+            priceMax: 168.00,
+            // No cover / link: the archive dialog image assertions stay at two
+            // candidates and no detail-table cell becomes an external link.
+            coverUrl: null,
+            link: '',
+            status: 'found',
+            // One evidence row per fetched web site, using the union columns
+            // from PLATFORM_TABLE_FIELDS.smartSearch (site / confidence ...).
+            rawItems: [
+              {
+                site: 'Kojima Rokuon',
+                confidence: 0.93,
+                name: 'Animals (2018 Remix)',
+                artist: 'Pink Floyd',
+                coverUrl: null,
+                link: null,
+                price: 168.00,
+                priceText: '￥24,200',
+                priceCurrency: 'JPY',
+                releaseDate: '2018',
+                format: 'CD, Album',
+                released: '2018',
+                label: 'Sony',
+                country: 'Japan',
+                storeName: 'Kojima Rokuon'
+              },
+              {
+                site: 'CDJapan',
+                confidence: 0.81,
+                name: 'Animals (2018 Remix)',
+                artist: 'Pink Floyd',
+                coverUrl: null,
+                link: null,
+                price: 170.00,
+                priceText: '￥24,500',
+                priceCurrency: 'JPY',
+                releaseDate: '2018',
+                format: 'CD',
+                released: '2018',
+                label: 'Sony',
+                country: 'Japan',
+                storeName: 'CDJapan'
+              }
+            ]
+          },
+          fetchedAt: Date.now()
         }
       },
       productDetails: {},
@@ -174,7 +233,7 @@ function seedQueryCache() {
     }),
     'utf8'
   )
-  console.log(`${TAG} seeded query cache entries ${key}, ${ebayKey}`)
+  console.log(`${TAG} seeded query cache entries ${key}, ${ebayKey}, ${smartKey}`)
 }
 
 seedQueryCache()
@@ -648,14 +707,27 @@ try {
   check('关于分区保留自动检查更新开关',
     (await window.locator('.st-section-content .st-toggle-title', { hasText: '自动检查更新' }).count()) === 1)
 
-  // 6b-5. LLM 配置 owns the opt-in switch for automatic detail generation.
-  const llmNav = window.locator('.settings-nav-item', { hasText: 'LLM 配置' })
-  await llmNav.click()
+  // 6b-5. 智能搜索配置 has no opt-in / auto-generate switch: just the three
+  //       OpenAI-compatible API inputs and the two fetchable web sites.
+  const smartNav = window.locator('.settings-nav-item', { hasText: '智能搜索配置' })
+  check('设置导航出现「智能搜索配置」分区', (await smartNav.count()) === 1)
+  await smartNav.click()
   await window.waitForTimeout(200)
-  check('LLM 配置提供「搜索后自动智能生成」开关',
-    (await window.locator('[data-field="llm-auto-generate"]').count()) === 1)
-  check('自动智能生成开关默认关闭',
-    !(await window.locator('[data-field="llm-auto-generate"]').isChecked()))
+  const smartApiFields = ['smart-search-api-base-url', 'smart-search-api-key', 'smart-search-model']
+  const smartSiteFields = ['smart-search-kojima', 'smart-search-cdjapan']
+  const smartApiCounts = await Promise.all(smartApiFields.map(field => window.locator(`[data-field="${field}"]`).count()))
+  const smartSiteCounts = await Promise.all(smartSiteFields.map(field => window.locator(`[data-field="${field}"]`).count()))
+  const smartSectionText = await window.locator('.st-section-content').innerText()
+  check('智能搜索配置勾选项与接口字段',
+    smartApiCounts.every(count => count === 1) && smartSiteCounts.every(count => count === 1) &&
+      smartSectionText.includes('拉取网页') &&
+      smartSectionText.includes('Kojima Rokuon') && smartSectionText.includes('CDJapan'),
+    JSON.stringify({ smartApiCounts, smartSiteCounts, smartSectionText: smartSectionText.slice(0, 120) }))
+  check('智能搜索配置没有启用 / 自动生成开关',
+    (await window.locator('[data-field="llm-auto-generate"]').count()) === 0 &&
+      (await window.locator('.st-section-content .st-toggle-row').count()) === 0 &&
+      (await window.locator('.st-section-disabled').count()) === 0 &&
+      !smartSectionText.includes('智能生成'))
 
   await checkOverlayClickKeepsDialog(window, '设置', '.settings-overlay', '.settings-panel')
   await settingsSave.click()
@@ -671,29 +743,34 @@ try {
   const sourceTrigger = window.locator('.search-source-trigger')
   check('搜索页出现「搜索源」多选下拉', (await sourceTrigger.count()) === 1)
   const triggerText = (await sourceTrigger.innerText()).trim()
-  check('未配置 API 凭据时默认两项均不可用，触发按钮显示未选择搜索源',
+  check('未配置 API 凭据与智能搜索时触发按钮显示未选择搜索源',
     triggerText.includes('未选择搜索源'), triggerText)
   await sourceTrigger.click()
   await window.waitForTimeout(200)
   const sourceLabels = await window.locator('.search-source-option-name').allInnerTexts()
-  check('搜索源下拉列出 6 个平台并包含闲鱼与淘宝',
-    sourceLabels.length === 6 && sourceLabels.includes('闲鱼') && sourceLabels.includes('淘宝'),
+  check('搜索源下拉列出 5 个渠道（含智能搜索 / 闲鱼 / 淘宝，无 Kojima / CDJapan 渠道）',
+    sourceLabels.length === 5 &&
+      sourceLabels.includes('智能搜索') && sourceLabels.includes('闲鱼') && sourceLabels.includes('淘宝') &&
+      !sourceLabels.some(label => label.includes('Kojima') || label.includes('CDJapan')),
     JSON.stringify(sourceLabels))
   check('付费搜索源带「按次计费」标记',
     (await window.locator('.search-source-paid').count()) === 2)
   check('默认勾选 Discogs 与 eBay',
     (await window.locator('.search-source-option input[type="checkbox"]:checked').count()) === 2)
-  // The two LLM-backed Japanese sources require both an LLM and a proxy, and
-  // Discogs/eBay require their API credentials. With none configured, all four
-  // stay in the list (still checked) but cannot be selected.
-  check('未开启 LLM / 代理且未配置 API 凭据时 4 个搜索源置灰',
-    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 4)
-  check('4 个置灰的搜索源都带门槛标记',
-    (await window.locator('.search-source-gated').count()) === 4)
-  check('其中 2 个日本站带「需 LLM+代理」标记',
-    (await window.locator('.search-source-gated', { hasText: '需 LLM+代理' }).count()) === 2)
+  // Default profile: Discogs/eBay lack credentials (2) and 智能搜索 has no
+  // API config (smart_no_api). All three stay in the list but cannot be selected.
+  check('默认配置下 3 个搜索源置灰',
+    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 3)
+  check('3 个置灰的搜索源都带门槛标记',
+    (await window.locator('.search-source-gated').count()) === 3)
+  check('其中 1 个智能搜索带「需配置+代理」标记',
+    (await window.locator('.search-source-gated', { hasText: '需配置+代理' }).count()) === 1)
   check('其中 2 个 API 源带「需 API 凭据」标记',
     (await window.locator('.search-source-gated', { hasText: '需 API 凭据' }).count()) === 2)
+  const smartGateTitle = await window.locator('.search-source-option', { hasText: '智能搜索' })
+    .locator('.search-source-gated').getAttribute('title')
+  check('置灰原因指向「设置 → 智能搜索配置」',
+    (smartGateTitle ?? '').includes('设置 → 智能搜索配置'), smartGateTitle ?? '')
   // The picker sits low in the left panel: the last option must not be clipped.
   const lastOptionBox = await window.locator('.search-source-option', { hasText: '淘宝' }).boundingBox()
   const toolsBox = await window.locator('.search-source-tools').boundingBox()
@@ -708,37 +785,90 @@ try {
   await sourceTrigger.click()
   await window.waitForTimeout(200)
 
-  // 6c-2. Fill placeholder API credentials in the ISOLATED profile only. The
-  //       renderer reads gate settings on mount, so a reload is required (a
-  //       plain updateSettings does not broadcast). Both defaults stay checked
-  //       and become selectable again; the two Japanese sites stay gated.
-  await window.evaluate(() => window.electronAPI.updateSettings({
+  // 6c-2. Fill placeholder config in the ISOLATED profile only (the userData
+  //       self-check above already passed). The renderer snapshots gate settings
+  //       on mount, so every state change needs a reload. The 智能搜索 config
+  //       uses the new `llm` shape: 3 API inputs + selected sites.
+  const smartApiConfig = {
+    apiBaseUrl: 'http://127.0.0.1:9/v1',
+    apiKey: 'smoke-only',
+    model: 'smoke-only'
+  }
+  const reloadWithSettings = async values => {
+    await window.evaluate(payload => window.electronAPI.updateSettings(payload), values)
+    await window.reload()
+    await window.waitForSelector('.search-source-trigger', { timeout: 15000 })
+    await window.waitForTimeout(500)
+  }
+  const smartGateReason = async () => {
+    // getAttribute() waits (and eventually throws) when no badge exists, so
+    // probe with count() first: the fully configured state has no gate at all.
+    const badge = window.locator('.search-source-option', { hasText: '智能搜索' })
+      .locator('.search-source-gated')
+    return (await badge.count()) === 1 ? await badge.getAttribute('title') : null
+  }
+
+  await reloadWithSettings({
     discogsToken: 'smoke-only',
     ebayClientId: 'smoke-only',
     ebayClientSecret: 'smoke-only'
-  }))
-  await window.reload()
-  await window.waitForSelector('.search-source-trigger', { timeout: 15000 })
-  await window.waitForTimeout(500)
+  })
   const restoredTriggerText = (await window.locator('.search-source-trigger').innerText()).trim()
   check('配置 API 凭据后默认两项自动恢复可用',
     restoredTriggerText.includes('已选 2 个搜索源'), restoredTriggerText)
   await window.locator('.search-source-trigger').click()
   await window.waitForTimeout(200)
-  check('仅剩 2 个日本站搜索源置灰',
-    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 2)
-  check('仅剩 2 个「需 LLM+代理」标记',
-    (await window.locator('.search-source-gated', { hasText: '需 LLM+代理' }).count()) === 2)
+  check('仅剩智能搜索 1 个渠道置灰',
+    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 1)
+  check('仅剩 1 个「需配置+代理」标记',
+    (await window.locator('.search-source-gated', { hasText: '需配置+代理' }).count()) === 1)
   check('配置凭据后不再有「需 API 凭据」标记',
     (await window.locator('.search-source-gated', { hasText: '需 API 凭据' }).count()) === 0)
+  check('接口未填齐时智能搜索置灰原因为填齐接口三项',
+    ((await smartGateReason()) ?? '').includes('填齐 API Base URL'), (await smartGateReason()) ?? '')
   await window.locator('.search-source-trigger').click()
   await window.waitForTimeout(200)
 
-  // 7. Two platforms are searched, both served from the seeded cache, so the
+  // 6c-3. Walk the three gates of the 智能搜索 channel: API config, at least
+  //       one selected web site, and an enabled proxy. The badge stays
+  //       「需配置+代理」 for all three, so assert the per-reason `title`.
+  await reloadWithSettings({ llm: { ...smartApiConfig, sites: [] } })
+  await window.locator('.search-source-trigger').click()
+  await window.waitForTimeout(200)
+  check('接口配齐但未勾选网页时智能搜索置灰（原因：至少勾选一个拉取网页）',
+    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 1 &&
+      (await window.locator('.search-source-gated', { hasText: '需配置+代理' }).count()) === 1 &&
+      ((await smartGateReason()) ?? '').includes('勾选至少一个拉取网页'),
+    (await smartGateReason()) ?? '')
+  await window.locator('.search-source-trigger').click()
+  await window.waitForTimeout(200)
+
+  await reloadWithSettings({ llm: { ...smartApiConfig, sites: ['kojima', 'cdjapan'] } })
+  await window.locator('.search-source-trigger').click()
+  await window.waitForTimeout(200)
+  check('勾选网页但未配代理时智能搜索置灰（原因：代理）',
+    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 1 &&
+      ((await smartGateReason()) ?? '').includes('设置 → 代理'),
+    (await smartGateReason()) ?? '')
+  await window.locator('.search-source-trigger').click()
+  await window.waitForTimeout(200)
+
+  // A loopback placeholder proxy is enough for the gate; seeded cache entries
+  // keep every search below completely offline.
+  await reloadWithSettings({ proxyEnabled: true, proxyHost: '127.0.0.1', proxyPort: 1080 })
+  await window.locator('.search-source-trigger').click()
+  await window.waitForTimeout(200)
+  check('配齐接口+勾选网页+代理 → 0 个搜索源置灰',
+    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 0 &&
+      (await window.locator('.search-source-gated').count()) === 0 &&
+      (await smartGateReason()) === null)
+  await window.locator('.search-source-trigger').click()
+  await window.waitForTimeout(200)
+
+  // 7. Three channels are searched, all served from the seeded cache, so the
   //    aligned summary row renders with >1 platform and no network traffic.
-  await window.evaluate(async () => {
-    await window.electronAPI.updateSettings({ searchPlatforms: ['discogs', 'ebay'] })
-  })
+  //    Reload so App re-reads the persisted source selection too.
+  await reloadWithSettings({ searchPlatforms: ['discogs', 'ebay', 'smartSearch'] })
 
   // 8-pre. Stub cover bytes + sizes so the 入库 dialog can show each
   //        candidate's resolution and a zoomable preview offline.
@@ -809,10 +939,14 @@ try {
 
   const pillTexts = await window.locator('.summary-row .summary-price-pill').allInnerTexts()
   const pillText = pillTexts.join(' ')
-  check('各平台价格胶囊 2 个且含价格',
+  // MAX_PRICE_PILLS is 2: Discogs + eBay stay visible and 智能搜索 is folded
+  // into the "+1 平台" chip while still feeding the detail panel / price badges.
+  const foldedText = await window.locator('.summary-row .summary-more-platforms.is-default').first().innerText()
+  check('各平台价格胶囊 2 个可见且含价格，第 3 个渠道折叠',
     pillTexts.length === 2 && pillText.includes('Discogs') && pillText.includes('eBay') &&
-      /159/.test(pillText) && /175/.test(pillText) && !pillText.includes('{'),
-    pillText.slice(0, 120))
+      /159/.test(pillText) && /175/.test(pillText) && !pillText.includes('{') &&
+      foldedText.includes('+1'),
+    `${pillText.slice(0, 120)} | ${foldedText}`)
   check('价格胶囊单行不换行（flex-wrap:nowrap）',
     (await window.locator('.summary-row .summary-price-pills').evaluate(el => getComputedStyle(el).flexWrap)) === 'nowrap')
   check('最低/最高价徽标存在',
@@ -897,7 +1031,7 @@ try {
       !narrow.badgeVisible && narrow.extraPillsHidden && narrow.firstPillVisible,
     JSON.stringify(narrow))
   check('900px 窄窗：显示 +N 平台 紧凑 chip',
-    narrow.chipVisible && narrow.chipText.includes('+1') && !narrow.chipText.includes('{'), narrow.chipText)
+    narrow.chipVisible && narrow.chipText.includes('+2') && !narrow.chipText.includes('{'), narrow.chipText)
   check('900px 窄窗：结果区仍为单列纵向堆叠', narrow.areaDisplay === 'flex', narrow.areaDisplay)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-8-summary-narrow.png') })
   checkScreenshot('900px 窄窗单行汇总表', join(ARTIFACTS, 'shot-8-summary-narrow.png'))
@@ -917,7 +1051,8 @@ try {
     (await window.locator('.result-detail-toggle').count()) === 0 &&
       (await window.locator('.platform-detail-panel').count()) === 1)
   const tabTexts = await window.locator('.platform-detail-tab').allInnerTexts()
-  check('出现 Discogs 平台标签', tabTexts.includes('Discogs'), JSON.stringify(tabTexts))
+  check('出现 Discogs 与「智能搜索」平台标签',
+    tabTexts.includes('Discogs') && tabTexts.includes('智能搜索'), JSON.stringify(tabTexts))
   const tableText = await window.locator('.platform-detail-table').innerText()
   check('明细表格含缓存原始行与列名',
     tableText.includes('Animals (2018 Remix)') && tableText.includes('title'), tableText.slice(0, 80))
@@ -936,6 +1071,17 @@ try {
   check('明细表格可横向滚动查看全部列',
     scrollState.scrollWidth > scrollState.clientWidth && scrollState.after > 0,
     JSON.stringify(scrollState))
+  // 智能搜索 is one QueryResult whose rawItems are the per-site union rows.
+  await window.locator('.platform-detail-tab', { hasText: '智能搜索' }).click()
+  const smartColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
+  const smartTableText = await window.locator('.platform-detail-table').innerText()
+  check('智能搜索明细按并集列展示两个网页的 site / confidence 行',
+    smartColumns.includes('site') && smartColumns.includes('confidence') &&
+      smartColumns.includes('name') && smartColumns.includes('price') &&
+      (await window.locator('.platform-detail-table tbody tr').count()) === 2 &&
+      smartTableText.includes('Kojima Rokuon') && smartTableText.includes('CDJapan') &&
+      smartTableText.includes('0.93') && smartTableText.includes('0.81'),
+    JSON.stringify(smartColumns))
   await window.waitForTimeout(500)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-7-platform-detail.png') })
   checkScreenshot('平台详情展开面板', join(ARTIFACTS, 'shot-7-platform-detail.png'))
@@ -1537,43 +1683,21 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-11-listing-virtual.png') })
   checkScreenshot('大列表虚拟滚动', join(ARTIFACTS, 'shot-11-listing-virtual.png'))
 
-  // 10. FlowDialog is reachable only through a real search. Seed an offline LLM
-  //     config into the throwaway profile and stub detail:enrich, so no API key
-  //     or network is involved. Reloading makes App re-read autoSmartGenerate
-  //     (it snapshots that setting once on mount) and lands back on 搜索.
-  const flowStubbed = await app.evaluate(({ ipcMain }) => {
-    if (!ipcMain || typeof ipcMain.handle !== 'function') return false
-    ipcMain.removeHandler('detail:enrich')
-    // 'cancelled' ends the run immediately but still renders the result dialog
-    // (smart-cancelled), so no pending IPC is left behind on app.close().
-    ipcMain.handle('detail:enrich', () => ({ status: 'cancelled', details: {} }))
-    return true
-  })
-  check('主进程注入离线智能生成结果（无需 LLM / 网络）', flowStubbed)
-  await window.evaluate(() => window.electronAPI.updateSettings({
-    autoSmartGenerate: true,
-    llm: {
-      enabled: true,
-      apiBaseUrl: 'http://127.0.0.1:9/v1',
-      apiKey: 'smoke-only',
-      model: 'smoke-only',
-      platformEnabled: {
-        discogs: true, ebay: true, kojima: true, cdjapan: true
-      }
-    }
-  }))
-  await window.reload()
+  // 10. The old 智能生成 stage and its FlowDialog (desktop + mobile, plus the
+  //     detail:enrich IPC) are gone. A real search — with the new-shaped
+  //     smart-search config active and all three channels still served from
+  //     the seeded cache — must finish without any flow modal appearing.
+  //     Reload lands back on 搜索 and re-reads getSettings() once on mount.
+  await reloadWithSettings({ llm: { ...smartApiConfig, sites: ['kojima', 'cdjapan'] } })
   await window.waitForSelector('.left-panel .catalog-input', { timeout: 15000 })
-  // App reads getSettings() once on mount; let that IPC resolve before searching.
-  await window.waitForTimeout(500)
   await window.locator('.left-panel .catalog-input').fill(SEEDED_CATALOG)
   await window.locator('.search-button').click()
-  await window.waitForSelector('.flow-modal', { timeout: 15000 })
-  check('智能生成弹窗由真实搜索链路触发',
-    (await window.locator('.flow-modal').count()) === 1)
-  await checkOverlayClickKeepsDialog(window, '智能生成', '.flow-modal-overlay', '.flow-modal')
-  await window.keyboard.press('Escape')
-  check('Esc 可关闭智能生成弹窗', (await window.locator('.flow-modal').count()) === 0)
+  await window.waitForSelector('.result-card', { timeout: 30000 })
+  // Give any would-be post-search dialog time to mount before asserting.
+  await window.waitForTimeout(700)
+  check('搜索后不再出现智能生成弹窗',
+    (await window.locator('.flow-modal').count()) === 0 &&
+      (await window.locator('.flow-modal-overlay').count()) === 0)
 
   // 11. No renderer-side errors across every step above.
   check('渲染进程无 console.error', consoleErrors.length === 0, consoleErrors.join(' | '))

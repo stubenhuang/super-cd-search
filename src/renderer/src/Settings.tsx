@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { Settings, BarcodeProvider, SettingsTransferResult } from './electron-api'
-import type { ApifySettings, FeishuSettings } from '../../shared/types'
+import type { ApifySettings, FeishuSettings, SmartSearchSite } from '../../shared/types'
 import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
+import { DEFAULT_SMART_SEARCH_SETTINGS, SMART_SEARCH_SITE_LABELS, SMART_SEARCH_SITES } from '../../shared/smart-search'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { useI18n } from './i18n'
@@ -30,15 +31,10 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
   const [proxyHost, setProxyHost] = useState('')
   const [proxyPort, setProxyPort] = useState(1080)
   const [barcodeProviders, setBarcodeProviders] = useState<BarcodeProvider[]>(DEFAULT_BARCODE_PROVIDERS)
-  const [llmEnabled, setLlmEnabled] = useState(false)
-  const [llmApiBaseUrl, setLlmApiBaseUrl] = useState('https://api.openai.com/v1')
+  const [llmApiBaseUrl, setLlmApiBaseUrl] = useState(DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl)
   const [llmApiKey, setLlmApiKey] = useState('')
-  const [llmModel, setLlmModel] = useState('gpt-4o-mini')
-  const [llmPlatformDiscogs, setLlmPlatformDiscogs] = useState(true)
-  const [llmPlatformEbay, setLlmPlatformEbay] = useState(true)
-  const [llmPlatformKojima, setLlmPlatformKojima] = useState(true)
-  const [llmPlatformCdjapan, setLlmPlatformCdjapan] = useState(true)
-  const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
+  const [llmModel, setLlmModel] = useState(DEFAULT_SMART_SEARCH_SETTINGS.model)
+  const [smartSites, setSmartSites] = useState<SmartSearchSite[]>([])
   const [apify, setApify] = useState<ApifySettings>(DEFAULT_APIFY_SETTINGS)
   const [feishu, setFeishu] = useState<FeishuSettings>(DEFAULT_FEISHU_SETTINGS)
   const [feishuTesting, setFeishuTesting] = useState(false)
@@ -92,16 +88,11 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     setProxyHost(settings.proxyHost || '')
     setProxyPort(settings.proxyPort || 1080)
     setBarcodeProviders(settings.barcodeProviders ?? DEFAULT_BARCODE_PROVIDERS)
-    const llm = settings.llm
-    setLlmEnabled(llm?.enabled || false)
-    setLlmApiBaseUrl(llm?.apiBaseUrl || 'https://api.openai.com/v1')
-    setLlmApiKey(llm?.apiKey || '')
-    setLlmModel(llm?.model || 'gpt-4o-mini')
-    setLlmPlatformDiscogs(llm?.platformEnabled?.discogs ?? true)
-    setLlmPlatformEbay(llm?.platformEnabled?.ebay ?? true)
-    setLlmPlatformKojima(llm?.platformEnabled?.kojima ?? true)
-    setLlmPlatformCdjapan(llm?.platformEnabled?.cdjapan ?? true)
-    setAutoSmartGenerate(settings.autoSmartGenerate ?? false)
+    const smart = settings.llm
+    setLlmApiBaseUrl(smart?.apiBaseUrl || DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl)
+    setLlmApiKey(smart?.apiKey || '')
+    setLlmModel(smart?.model || DEFAULT_SMART_SEARCH_SETTINGS.model)
+    setSmartSites(smart?.sites ?? [])
     setApify({ ...DEFAULT_APIFY_SETTINGS, ...settings.apify })
     setFeishu({ ...DEFAULT_FEISHU_SETTINGS, ...settings.feishu })
     setAutoUpdateEnabled(settings.autoUpdateEnabled !== false)
@@ -160,6 +151,13 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     }
   }
 
+  /** Keep the site selection in canonical order so the cache signature is stable. */
+  const toggleSmartSite = useCallback((site: SmartSearchSite) => {
+    setSmartSites(prev => prev.includes(site)
+      ? prev.filter(s => s !== site)
+      : SMART_SEARCH_SITES.filter(s => prev.includes(s) || s === site))
+  }, [])
+
   const handleSave = async () => {
     setSaving(true)
     try {
@@ -171,23 +169,16 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
         proxyHost,
         proxyPort,
         barcodeProviders,
-        autoSmartGenerate,
         apify,
         feishu,
         llm: {
-          enabled: llmEnabled,
           apiBaseUrl: llmApiBaseUrl,
           apiKey: llmApiKey,
           model: llmModel,
-          platformEnabled: {
-            discogs: llmPlatformDiscogs,
-            ebay: llmPlatformEbay,
-            kojima: llmPlatformKojima,
-            cdjapan: llmPlatformCdjapan
-          }
+          sites: smartSites
         }
       })
-      window.electronAPI.log('debug', 'settings', 'settings saved', { llmEnabled, llmModel, llmApiBaseUrl })
+      window.electronAPI.log('debug', 'settings', 'settings saved', { llmModel, llmApiBaseUrl, smartSiteCount: smartSites.length })
       onSettingsCommitted?.()
       // Saving is the commit action: close the panel right away (a success
       // toast would vanish with it anyway). Failures keep the panel open with
@@ -685,110 +676,70 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
             <div className="st-section-desc">
               {t('llm.desc')}
             </div>
-            <div className="st-toggle-row">
-              <div className="st-toggle-info">
-                <span className="st-toggle-title">{t('llm.enable')}</span>
-                <span className="st-toggle-desc">{t('llm.enableDesc')}</span>
-              </div>
-              <label className="st-switch">
-                <input
-                  type="checkbox"
-                  checked={llmEnabled}
-                  onChange={e => setLlmEnabled(e.target.checked)}
-                />
-                <span className="st-slider"></span>
+            <div className="st-field">
+              <label className="st-label">
+                <span className="st-label-icon">◈</span> {t('llm.apiBaseUrl')}
               </label>
+              <input
+                type="text"
+                className="st-input"
+                data-field="smart-search-api-base-url"
+                value={llmApiBaseUrl}
+                onChange={e => setLlmApiBaseUrl(e.target.value)}
+                placeholder={DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl}
+              />
+              <div className="st-field-hint">{t('llm.apiBaseUrlHint')}</div>
             </div>
-            <div className="st-toggle-row">
-              <div className="st-toggle-info">
-                <span className="st-toggle-title">{t('llm.autoGenerate')}</span>
-                <span className="st-toggle-desc">{t('llm.autoGenerateDesc')}</span>
-              </div>
-              <label className="st-switch">
-                <input
-                  type="checkbox"
-                  data-field="llm-auto-generate"
-                  checked={autoSmartGenerate}
-                  disabled={!llmEnabled}
-                  onChange={e => setAutoSmartGenerate(e.target.checked)}
-                />
-                <span className="st-slider"></span>
+            <div className="st-field">
+              <label className="st-label">
+                <span className="st-label-icon">◈</span> {t('llm.apiKey')}
               </label>
+              <input
+                type="password"
+                className="st-input"
+                data-field="smart-search-api-key"
+                value={llmApiKey}
+                onChange={e => setLlmApiKey(e.target.value)}
+                placeholder="sk-..."
+              />
             </div>
-            <div className={llmEnabled ? '' : 'st-section-disabled'}>
-              <div className="st-field">
-                <label className="st-label">
-                  <span className="st-label-icon">◈</span> {t('llm.apiBaseUrl')}
-                </label>
-                <input
-                  type="text"
-                  className="st-input"
-                  value={llmApiBaseUrl}
-                  onChange={e => setLlmApiBaseUrl(e.target.value)}
-                  placeholder="https://api.openai.com/v1"
-                  disabled={!llmEnabled}
-                />
-                <div className="st-field-hint">{t('llm.apiBaseUrlHint')}</div>
-              </div>
-              <div className="st-field">
-                <label className="st-label">
-                  <span className="st-label-icon">◈</span> {t('llm.apiKey')}
-                </label>
-                <input
-                  type="password"
-                  className="st-input"
-                  value={llmApiKey}
-                  onChange={e => setLlmApiKey(e.target.value)}
-                  placeholder="sk-..."
-                  disabled={!llmEnabled}
-                />
-              </div>
-              <div className="st-field">
-                <label className="st-label">
-                  <span className="st-label-icon">◈</span> {t('llm.model')}
-                </label>
-                <input
-                  type="text"
-                  className="st-input"
-                  value={llmModel}
-                  onChange={e => setLlmModel(e.target.value)}
-                  placeholder="gpt-4o-mini"
-                  disabled={!llmEnabled}
-                />
-              </div>
-              <div className="st-deco-divider">
-                <div className="st-deco-line"></div>
-                <div className="st-deco-diamond"></div>
-                <div className="st-deco-line"></div>
-              </div>
-              <label className="st-label" style={{ marginBottom: '12px' }}>
-                <span className="st-label-icon">◈</span> {t('llm.platformSelection')}
+            <div className="st-field">
+              <label className="st-label">
+                <span className="st-label-icon">◈</span> {t('llm.model')}
               </label>
-              <div className="st-section-desc" style={{ marginBottom: '12px' }}>
-                {t('llm.smartSourcesHint')}
-              </div>
-              <div className="st-platform-grid">
-                <label className={`st-check-item ${llmPlatformKojima ? 'checked' : ''}`}>
+              <input
+                type="text"
+                className="st-input"
+                data-field="smart-search-model"
+                value={llmModel}
+                onChange={e => setLlmModel(e.target.value)}
+                placeholder={DEFAULT_SMART_SEARCH_SETTINGS.model}
+              />
+            </div>
+            <div className="st-deco-divider">
+              <div className="st-deco-line"></div>
+              <div className="st-deco-diamond"></div>
+              <div className="st-deco-line"></div>
+            </div>
+            <label className="st-label" style={{ marginBottom: '12px' }}>
+              <span className="st-label-icon">◈</span> {t('llm.platformSelection')}
+            </label>
+            <div className="st-section-desc" style={{ marginBottom: '12px' }}>
+              {t('llm.smartSourcesHint')}
+            </div>
+            <div className="st-platform-grid">
+              {SMART_SEARCH_SITES.map(site => (
+                <label key={site} className={`st-check-item ${smartSites.includes(site) ? 'checked' : ''}`}>
                   <input
                     type="checkbox"
-                    checked={llmPlatformKojima}
-                    onChange={e => setLlmPlatformKojima(e.target.checked)}
-                    disabled={!llmEnabled}
+                    data-field={`smart-search-${site}`}
+                    checked={smartSites.includes(site)}
+                    onChange={() => toggleSmartSite(site)}
                   />
                   <span className="st-check-box"></span>
-                  <span className="st-check-name">Kojima</span>
+                  <span className="st-check-name">{SMART_SEARCH_SITE_LABELS[site]}</span>
                 </label>
-                <label className={`st-check-item ${llmPlatformCdjapan ? 'checked' : ''}`}>
-                  <input
-                    type="checkbox"
-                    checked={llmPlatformCdjapan}
-                    onChange={e => setLlmPlatformCdjapan(e.target.checked)}
-                    disabled={!llmEnabled}
-                  />
-                  <span className="st-check-box"></span>
-                  <span className="st-check-name">CDJapan</span>
-                </label>
-              </div>
+              ))}
             </div>
           </div>
         )

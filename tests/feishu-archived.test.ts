@@ -101,15 +101,17 @@ describe('parseArchivedResults', () => {
       { platform: 'discogs', status: 'weird' },
       null,
       'garbage',
-      result('cdjapan')
+      result('smartSearch')
     ])
     const parsed = parseArchivedResults(raw)
-    expect(parsed.map(r => r.platform)).toEqual(['cdjapan'])
+    expect(parsed.map(r => r.platform)).toEqual(['smartSearch'])
   })
 
-  it('drops archived results for retired channels', () => {
-    const raw = JSON.stringify([result('hmv'), result('yahoo'), result('tower'), result('discogs')])
-    expect(parseArchivedResults(raw).map(r => r.platform)).toEqual(['discogs'])
+  it('drops archived results for retired channels and internal smart-search sites', () => {
+    const retired = ['hmv', 'yahoo', 'tower', 'kojima', 'cdjapan']
+      .map(platform => ({ platform, status: 'found' }))
+    const raw = JSON.stringify([...retired, result('discogs'), result('smartSearch')])
+    expect(parseArchivedResults(raw).map(r => r.platform)).toEqual(['discogs', 'smartSearch'])
   })
 
   it('coerces bad field types instead of passing them to the renderer', () => {
@@ -134,9 +136,9 @@ describe('mergeResults', () => {
   it('preserves archived platforms absent from the current batch in canonical order', () => {
     const merged = mergeResults(
       [result('discogs'), result('ebay')],
-      [result('cdjapan'), result('discogs', 'found', { name: 'Old' })]
+      [result('smartSearch'), result('discogs', 'found', { name: 'Old' })]
     )
-    expect(merged.map(r => r.platform)).toEqual(['discogs', 'ebay', 'cdjapan'])
+    expect(merged.map(r => r.platform)).toEqual(['discogs', 'ebay', 'smartSearch'])
     expect(merged[0].name).toBe('Name-discogs')
   })
 
@@ -158,8 +160,8 @@ describe('mergeResults', () => {
   })
 
   it('returns canonical order when only archived results exist', () => {
-    const merged = mergeResults([], [result('kojima'), result('discogs')])
-    expect(merged.map(r => r.platform)).toEqual(['discogs', 'kojima'])
+    const merged = mergeResults([], [result('taobao'), result('smartSearch'), result('discogs')])
+    expect(merged.map(r => r.platform)).toEqual(['discogs', 'smartSearch', 'taobao'])
   })
 })
 
@@ -202,7 +204,7 @@ describe('loadArchivedFoundResults', () => {
       ['X-1', JSON.stringify([
         result('discogs', 'found'),
         result('ebay', 'not_found'),
-        result('cdjapan', 'error', { error: 'timeout' })
+        result('smartSearch', 'error', { error: 'timeout' })
       ])],
       ['X-2', 'corrupt json']
     ]))

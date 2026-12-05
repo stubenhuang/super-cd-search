@@ -7,8 +7,7 @@ import type { BarcodeProvider, Platform } from './types'
 export const PLATFORMS: Platform[] = [
   'discogs',
   'ebay',
-  'kojima',
-  'cdjapan',
+  'smartSearch',
   'xianyu',
   'taobao'
 ]
@@ -23,8 +22,7 @@ export const IMAGE_PLATFORMS: Platform[] = ['xianyu']
 export const PLATFORM_LABELS: Record<Platform, string> = {
   discogs: 'Discogs',
   ebay: 'eBay',
-  kojima: 'Kojima Rokuon',
-  cdjapan: 'CDJapan',
+  smartSearch: '智能搜索',
   xianyu: '闲鱼',
   taobao: '淘宝'
 }

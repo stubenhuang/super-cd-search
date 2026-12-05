@@ -1,7 +1,7 @@
 import { memo, useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import type { ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
-import type { CDDetails, FeishuManualFields, FeishuSyncAck, QueryResult } from './electron-api'
+import type { FeishuManualFields, FeishuSyncAck, QueryResult } from './electron-api'
 import { DETAIL_KEYS, type DetailKey } from '../../shared/details'
 import type { ConditionHistoryEntry } from '../../shared/conditionHistory'
 
@@ -135,7 +135,6 @@ interface ArchiveModalProps {
   onClose: () => void
   catalogNumber: string
   results: QueryResult[]
-  enrichedDetails?: CDDetails | null
   /** Stock location snapshotted when the current search was started. */
   defaultStockLocation?: string
   /** Session draft restored when the dialog is closed via 取消 / Esc / ×. */
@@ -158,7 +157,6 @@ export function ArchiveModal({
   onClose,
   catalogNumber,
   results,
-  enrichedDetails,
   defaultStockLocation = '',
   initialDraft = null,
   onDraftChange,
@@ -166,7 +164,7 @@ export function ArchiveModal({
 }: ArchiveModalProps) {
   const { t } = useI18n()
   const [form, setForm] = useState<ArchiveFormValues>(() =>
-    initialDraft ?? buildInitialForm(results, enrichedDetails, null, defaultStockLocation)
+    initialDraft ?? buildInitialForm(results, null, defaultStockLocation)
   )
   const [loading, setLoading] = useState(!initialDraft)
   const [submitting, setSubmitting] = useState(false)
@@ -208,7 +206,7 @@ export function ArchiveModal({
     let cancelled = false
     const draft = initialDraft ?? null
     editedRef.current = false
-    setForm(draft ?? buildInitialForm(results, enrichedDetails, null, defaultStockLocation))
+    setForm(draft ?? buildInitialForm(results, null, defaultStockLocation))
     setLoading(!draft)
     setSubmitting(false)
     submittingRef.current = false
@@ -229,7 +227,7 @@ export function ArchiveModal({
     void window.electronAPI.getFeishuRecord(catalogNumber)
       .then(snapshot => {
         if (!cancelled && !editedRef.current) {
-          setForm(buildInitialForm(results, enrichedDetails, snapshot, defaultStockLocation))
+          setForm(buildInitialForm(results, snapshot, defaultStockLocation))
         }
       })
       .catch(() => {})
@@ -237,7 +235,7 @@ export function ArchiveModal({
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-    // results/enrichedDetails are deliberately snapshotted when the dialog opens.
+    // results are deliberately snapshotted when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, catalogNumber])
 

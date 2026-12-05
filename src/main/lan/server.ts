@@ -15,15 +15,13 @@ export type LanBarcodeSelectionHandler = (
 /**
  * Phone-facing remote-search API backed by the desktop search state machine.
  * `setInput` replaces the desktop search box text; `run` starts the desktop
- * search pipeline with whatever the desktop box currently holds; `flow`
- * closes the smart-generation result dialog.
+ * search pipeline with whatever the desktop box currently holds.
  */
 export interface LanSearchHandlers {
   /** Latest search state machine snapshot pushed by the desktop renderer. */
   getState: () => LanSearchState
   setInput: (text: string) => LanSearchStatusResponse | Promise<LanSearchStatusResponse>
   run: () => LanSearchStatusResponse | Promise<LanSearchStatusResponse>
-  flow: () => LanSearchStatusResponse | Promise<LanSearchStatusResponse>
 }
 
 export interface LanServerBindOptions {
@@ -285,18 +283,6 @@ export function createLanRequestHandler(
           }
 
           const response = await searchHandlers.run()
-          const status = response.status === 'unavailable' ? 409 : response.status === 'error' ? 400 : 200
-          sendJson(res, status, response)
-          return
-        }
-
-        if (url.pathname === '/api/search/flow/close' && req.method === 'POST') {
-          if (!searchHandlers) {
-            sendJson(res, 404, { status: 'error', message: 'Remote search is disabled' })
-            return
-          }
-
-          const response = await searchHandlers.flow()
           const status = response.status === 'unavailable' ? 409 : response.status === 'error' ? 400 : 200
           sendJson(res, status, response)
           return

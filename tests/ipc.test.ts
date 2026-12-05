@@ -23,12 +23,6 @@ const { mockGetUsdToDisplayRate } = vi.hoisted(() => ({
   mockGetUsdToDisplayRate: vi.fn()
 }))
 
-const { mockEnrichDetails, mockCancelEnrichment, mockIsEnrichmentRunning } = vi.hoisted(() => ({
-  mockEnrichDetails: vi.fn(),
-  mockCancelEnrichment: vi.fn(),
-  mockIsEnrichmentRunning: vi.fn()
-}))
-
 const { mockExportSettingsBackup, mockImportSettingsBackup } = vi.hoisted(() => ({
   mockExportSettingsBackup: vi.fn(),
   mockImportSettingsBackup: vi.fn()
@@ -103,12 +97,6 @@ vi.mock('../src/main/currency', () => ({
   getUsdToDisplayRate: mockGetUsdToDisplayRate
 }))
 
-vi.mock('../src/main/llm/enrich', () => ({
-  enrichDetails: mockEnrichDetails,
-  cancelEnrichment: mockCancelEnrichment,
-  isEnrichmentRunning: mockIsEnrichmentRunning
-}))
-
 vi.mock('../src/main/lan', () => ({
   applyLanServer: mockApplyLanServer,
   getLanServerStatus: mockGetLanStatus,
@@ -134,7 +122,6 @@ import { registerOrchestratorIpc } from '../src/main/ipc/orchestrator'
 import { registerImageIpc } from '../src/main/ipc/image'
 import { registerCoverResolutionIpc } from '../src/main/ipc/cover-resolution'
 import { registerCurrencyIpc } from '../src/main/ipc/currency'
-import { registerEnrichmentIpc } from '../src/main/ipc/enrich'
 import { registerLoggingIpc } from '../src/main/ipc/log'
 import { registerLanIpc } from '../src/main/ipc/lan'
 import { registerFeishuIpc } from '../src/main/ipc/feishu'
@@ -164,14 +151,15 @@ describe('registerSettingsIpc', () => {
     await handler('setSetting')(null, 'discogsToken', 'abc')
     expect(mockSetSetting).toHaveBeenCalledWith('discogsToken', 'abc')
 
-    await handler('updateSettings')(null, { discogsToken: 'new', autoSmartGenerate: true })
-    expect(mockUpdateSettings).toHaveBeenCalledWith({ discogsToken: 'new', autoSmartGenerate: true })
+    await handler('updateSettings')(null, { discogsToken: 'new', displayCurrency: 'CNY' })
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ discogsToken: 'new', displayCurrency: 'CNY' })
 
     await handler('deleteSetting')(null, 'discogsToken')
     expect(mockDeleteSetting).toHaveBeenCalledWith('discogsToken')
 
     expect(() => handler('getSetting')(null, 'lanToken')).toThrow('Invalid settings key')
     expect(() => handler('updateSettings')(null, { lanToken: 'secret' })).toThrow('Invalid settings key')
+    expect(() => handler('updateSettings')(null, { autoSmartGenerate: true })).toThrow('Invalid settings key')
   })
 
   it('registers the settings backup handlers', async () => {
@@ -317,27 +305,19 @@ describe('registerCurrencyIpc', () => {
   })
 })
 
-describe('registerEnrichmentIpc', () => {
-  it('registers the detail:enrich handler', async () => {
-    const enriched = {
-      status: 'partial',
-      llmConfigured: true,
-      usedCache: false,
-      details: { label: 'L', format: 'CD', country: null, released: null, genre: null },
-      missingFields: ['country', 'released', 'genre'],
-      analyzedPlatforms: ['kojima'],
-      attemptedPlatforms: ['kojima'],
-      skippedPlatforms: []
-    }
-    mockEnrichDetails.mockResolvedValue(enriched)
+describe('retired channels', () => {
+  it('no longer registers the detail-enrichment handlers', () => {
+    registerSettingsIpc()
+    registerOrchestratorIpc()
+    registerImageIpc()
+    registerCoverResolutionIpc()
+    registerCurrencyIpc()
+    registerLoggingIpc()
+    registerLanIpc()
+    registerFeishuIpc()
 
-    registerEnrichmentIpc()
-
-    expect(await handler('detail:enrich')(null, 'X-1', [], undefined)).toEqual(enriched)
-    expect(mockEnrichDetails).toHaveBeenCalledWith('X-1', [], undefined)
-
-    await handler('detail:enrich-cancel')()
-    expect(mockCancelEnrichment).toHaveBeenCalled()
+    expect(handler('detail:enrich')).toBeUndefined()
+    expect(handler('detail:enrich-cancel')).toBeUndefined()
   })
 })
 

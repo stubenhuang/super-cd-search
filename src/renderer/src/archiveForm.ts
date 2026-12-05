@@ -2,7 +2,6 @@ import type { CDDetails, QueryResult } from '../../shared/types'
 import {
   DETAIL_KEYS,
   aggregateDetails,
-  fillMissingDetails,
   formatCDDetailText,
   type DetailKey,
   type DetailTextLabels
@@ -19,10 +18,9 @@ import { base64FromDataUrl, type LocalImageDraft } from './localImage'
 const PLATFORM_PRIORITY: Record<string, number> = {
   discogs: 0,
   hmv: 1,
-  kojima: 2,
+  smartSearch: 2,
   yahoo: 3,
   ebay: 4,
-  cdjapan: 5,
   tower: 6
 }
 
@@ -137,13 +135,11 @@ export function normalizeStockLocation(text: string): string {
  */
 export function buildInitialForm(
   results: readonly QueryResult[],
-  enrichedDetails: CDDetails | null | undefined,
   snapshot: FeishuRecordSnapshot | null,
   defaultStockLocation: string = ''
 ): ArchiveFormValues {
   const primary = pickPrimaryResult(results)
   const merged: CDDetails = { ...aggregateDetails(results).details }
-  fillMissingDetails(merged, enrichedDetails)
   const stored = snapshot?.exists ? snapshot.fields : undefined
   const prices = suggestPrices(results)
 

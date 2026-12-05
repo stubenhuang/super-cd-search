@@ -6,6 +6,7 @@ import type { Settings, SettingsBackupEnvelope, SettingsTransferResult } from '.
 import { logger } from '../logger'
 import { getSetting, getSettings, setSetting, updateSettings, PUBLIC_SETTING_KEYS } from './index'
 import { decryptSettings, encryptSettings, SettingsBackupError, validateBackupPassword } from './transfer'
+import { migrateImportedSettings } from './migrate'
 
 const BACKUP_EXTENSION = 'scdset'
 const BACKUP_FILTER = { name: 'Super CD Search 设置备份', extensions: [BACKUP_EXTENSION] }
@@ -91,10 +92,11 @@ export async function importSettingsBackup(password: string): Promise<SettingsTr
     return { status: 'error', errorCode: code, message: err instanceof Error ? err.message : code }
   }
 
+  const migrated = migrateImportedSettings(decoded as unknown as Record<string, unknown>)
   const imported: Partial<Settings> = {}
-  for (const key of Object.keys(decoded)) {
+  for (const key of Object.keys(migrated)) {
     if (PUBLIC_SETTING_KEYS.has(key as keyof Settings)) {
-      ;(imported as Record<string, unknown>)[key] = (decoded as Record<string, unknown>)[key]
+      ;(imported as Record<string, unknown>)[key] = migrated[key]
     }
   }
 

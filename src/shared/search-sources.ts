@@ -1,19 +1,11 @@
 import { PLATFORMS } from './platforms'
-import { isLlmConfigured } from './llm'
+import { isSmartSearchApiConfigured, isSmartSearchSitesConfigured } from './smart-search'
 import type { Platform, Settings } from './types'
-
-/**
- * Search sources whose results are extracted by an LLM from the rendered
- * search-page HTML. They need both a configured LLM and a working proxy, so
- * the picker and the orchestrator gate them with the same helpers below.
- */
-export const LLM_SEARCH_PLATFORMS = ['kojima', 'cdjapan'] as const
-export type LlmSearchPlatform = typeof LLM_SEARCH_PLATFORMS[number]
 
 /**
  * Search sources that only talk to an official API. They need their own
  * credentials, so the picker and the orchestrator gate them with the same
- * helpers below as the LLM-backed sources.
+ * helpers below as the smart-search channel.
  */
 export const CREDENTIAL_SEARCH_PLATFORMS = ['discogs', 'ebay'] as const
 export type CredentialSearchPlatform = typeof CREDENTIAL_SEARCH_PLATFORMS[number]
@@ -26,13 +18,9 @@ export type GateSettings = Pick<Settings,
 export type SearchSourceUnavailableReason =
   | 'discogs_no_token'
   | 'ebay_no_credentials'
-  | 'llm_disabled'
-  | 'llm_platform_disabled'
+  | 'smart_no_api'
+  | 'smart_no_sites'
   | 'proxy_disabled'
-
-export function isLlmSearchPlatform(platform: Platform): platform is LlmSearchPlatform {
-  return (LLM_SEARCH_PLATFORMS as readonly string[]).includes(platform)
-}
 
 export function isCredentialSearchPlatform(platform: Platform): platform is CredentialSearchPlatform {
   return (CREDENTIAL_SEARCH_PLATFORMS as readonly string[]).includes(platform)
@@ -53,11 +41,6 @@ export function isProxyConfigured(settings: GateSettings): boolean {
   return !!(settings.proxyEnabled && settings.proxyHost && settings.proxyPort)
 }
 
-/** LLM wiring plus the per-platform switch, using enrich.ts's `!== false` semantics. */
-export function isLlmPlatformEnabled(settings: GateSettings, platform: LlmSearchPlatform): boolean {
-  return isLlmConfigured(settings.llm) && settings.llm?.platformEnabled?.[platform] !== false
-}
-
 /** Why a gated source cannot be selected/queried; null when it is available. */
 export function searchSourceUnavailableReason(
   platform: Platform,
@@ -65,9 +48,9 @@ export function searchSourceUnavailableReason(
 ): SearchSourceUnavailableReason | null {
   if (platform === 'discogs' && !isDiscogsConfigured(settings)) return 'discogs_no_token'
   if (platform === 'ebay' && !isEbayConfigured(settings)) return 'ebay_no_credentials'
-  if (!isLlmSearchPlatform(platform)) return null
-  if (!isLlmConfigured(settings.llm)) return 'llm_disabled'
-  if (settings.llm?.platformEnabled?.[platform] === false) return 'llm_platform_disabled'
+  if (platform !== 'smartSearch') return null
+  if (!isSmartSearchApiConfigured(settings.llm)) return 'smart_no_api'
+  if (!isSmartSearchSitesConfigured(settings.llm)) return 'smart_no_sites'
   if (!isProxyConfigured(settings)) return 'proxy_disabled'
   return null
 }

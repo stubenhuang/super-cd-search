@@ -1,6 +1,6 @@
 import type { CDDetails, DisplayCurrency, Platform, QueryResult, QueryStatus } from '../../shared/types'
 import { FEISHU_FIELDS, type FeishuFieldName } from '../../shared/feishu'
-import { aggregateDetails, fillMissingDetails } from '../../shared/details'
+import { aggregateDetails } from '../../shared/details'
 import { PLATFORMS, platformLabel } from '../../shared/platforms'
 import type { TranslationKey } from './i18n'
 import { isSafeLink } from './platformDetail'
@@ -171,15 +171,11 @@ export interface SummaryCells {
 /**
  * All values for one summary card. Mirrors buildFeishuFields: the five
  * human-readable columns come from pickPrimaryResult, the detail columns from
- * aggregateDetails + LLM fill-only enrichment (no sorting, no overwrite).
+ * aggregateDetails (no sorting, no overwrite).
  */
-export function buildSummaryCells(
-  results: readonly QueryResult[],
-  enrichedDetails?: CDDetails | null
-): SummaryCells {
+export function buildSummaryCells(results: readonly QueryResult[]): SummaryCells {
   const primary = pickPrimaryResult(results)
   const details: CDDetails = { ...aggregateDetails(results).details }
-  fillMissingDetails(details, enrichedDetails)
   const summary = buildResultsSummary(results)
 
   return {

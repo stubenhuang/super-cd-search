@@ -16,8 +16,8 @@ const PAID_PLATFORMS: Platform[] = ['xianyu', 'taobao']
 const GATE_REASON_KEYS: Record<SearchSourceUnavailableReason, TranslationKey> = {
   discogs_no_token: 'searchSources.reason.discogsToken',
   ebay_no_credentials: 'searchSources.reason.ebayCredentials',
-  llm_disabled: 'searchSources.reason.llm',
-  llm_platform_disabled: 'searchSources.reason.platform',
+  smart_no_api: 'searchSources.reason.smartConfig',
+  smart_no_sites: 'searchSources.reason.smartSite',
   proxy_disabled: 'searchSources.reason.proxy'
 }
 
@@ -25,8 +25,8 @@ const GATE_REASON_KEYS: Record<SearchSourceUnavailableReason, TranslationKey> = 
 const GATE_BADGE_KEYS: Record<SearchSourceUnavailableReason, TranslationKey> = {
   discogs_no_token: 'searchSources.badge.credentials',
   ebay_no_credentials: 'searchSources.badge.credentials',
-  llm_disabled: 'searchSources.gated',
-  llm_platform_disabled: 'searchSources.gated',
+  smart_no_api: 'searchSources.gated',
+  smart_no_sites: 'searchSources.gated',
   proxy_disabled: 'searchSources.gated'
 }
 

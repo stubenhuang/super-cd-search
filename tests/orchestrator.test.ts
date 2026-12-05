@@ -5,18 +5,17 @@ import { MAX_SEARCH_INPUT_CATALOGS } from '../src/shared/search'
 
 /** Explicit platform list so these tests don't depend on the default picker selection. */
 const ALL_TEXT_PLATFORMS: Platform[] = [
-  'discogs', 'ebay', 'kojima', 'cdjapan'
+  'discogs', 'ebay', 'smartSearch'
 ]
 
 const {
-  mockQueryDiscogs, mockQueryEbay, mockQueryKojima, mockQueryCdjapan,
+  mockQueryDiscogs, mockQueryEbay, mockQuerySmartSearch,
   mockQueryXianyu, mockQueryTaobao,
   mockDownloadImage, mockLoadArchivedFoundResults, mockGetSetting
 } = vi.hoisted(() => ({
   mockQueryDiscogs: vi.fn(),
   mockQueryEbay: vi.fn(),
-  mockQueryKojima: vi.fn(),
-  mockQueryCdjapan: vi.fn(),
+  mockQuerySmartSearch: vi.fn(),
   mockQueryXianyu: vi.fn(),
   mockQueryTaobao: vi.fn(),
   mockDownloadImage: vi.fn(),
@@ -26,8 +25,7 @@ const {
 
 vi.mock('../src/main/queries/discogs', () => ({ queryDiscogs: mockQueryDiscogs }))
 vi.mock('../src/main/queries/ebay', () => ({ queryEbay: mockQueryEbay }))
-vi.mock('../src/main/queries/kojima', () => ({ queryKojima: mockQueryKojima }))
-vi.mock('../src/main/queries/cdjapan', () => ({ queryCdjapan: mockQueryCdjapan }))
+vi.mock('../src/main/queries/smart-search', () => ({ querySmartSearch: mockQuerySmartSearch }))
 vi.mock('../src/main/queries/xianyu', () => ({ queryXianyu: mockQueryXianyu }))
 vi.mock('../src/main/queries/taobao', () => ({ queryTaobao: mockQueryTaobao }))
 vi.mock('../src/main/image', () => ({ downloadImage: mockDownloadImage }))
@@ -39,14 +37,13 @@ vi.mock('../src/main/settings', () => ({
   updateSettings: vi.fn()
 }))
 
-/** Settings that let every gated source through (LLM/proxy and API credentials). */
+/** Settings that let every gated source through (smart search/proxy and API credentials). */
 const openGate: Record<string, unknown> = {
   llm: {
-    enabled: true,
     apiBaseUrl: 'https://api.example.com/v1',
     apiKey: 'key',
     model: 'model',
-    platformEnabled: { kojima: true, cdjapan: true }
+    sites: ['kojima', 'cdjapan']
   },
   proxyEnabled: true,
   proxyHost: '127.0.0.1',
@@ -94,8 +91,7 @@ beforeEach(() => {
 
   mockQueryDiscogs.mockResolvedValue(found('discogs'))
   mockQueryEbay.mockResolvedValue(found('ebay'))
-  mockQueryKojima.mockResolvedValue(found('kojima'))
-  mockQueryCdjapan.mockResolvedValue(found('cdjapan'))
+  mockQuerySmartSearch.mockResolvedValue(found('smartSearch'))
   mockQueryXianyu.mockResolvedValue(found('xianyu'))
   mockQueryTaobao.mockResolvedValue(found('taobao'))
   mockDownloadImage.mockResolvedValue({ base64: 'BASE64', mimeType: 'image/jpeg' })
@@ -112,11 +108,10 @@ describe('executeBatchQuery', () => {
     const results = await executeBatchQuery(['uccg90530', 'UICD-6234'], ALL_TEXT_PLATFORMS)
 
     expect(results.map(r => r.catalogNumber)).toEqual(['UCCG-90530', 'UICD-6234'])
-    expect(results[0].results).toHaveLength(4)
+    expect(results[0].results).toHaveLength(3)
     expect(mockQueryDiscogs).toHaveBeenCalledWith('UCCG-90530', expect.anything())
     expect(mockQueryEbay).toHaveBeenCalledWith('UCCG-90530', expect.anything())
-    expect(mockQueryKojima).toHaveBeenCalledWith('UCCG-90530', expect.anything())
-    expect(mockQueryCdjapan).toHaveBeenCalledWith('UCCG-90530', expect.anything())
+    expect(mockQuerySmartSearch).toHaveBeenCalledWith('UCCG-90530', expect.anything())
 
     // Progress events are emitted per platform
     const events = sendMock.mock.calls.map(([channel, data]) => ({ channel, event: data.event }))
@@ -129,8 +124,7 @@ describe('executeBatchQuery', () => {
   it('only queries the platforms passed in', async () => {
     const results = await executeBatchQuery(['X-1'], ['discogs', 'ebay'])
     expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
-    expect(mockQueryKojima).not.toHaveBeenCalled()
-    expect(mockQueryCdjapan).not.toHaveBeenCalled()
+    expect(mockQuerySmartSearch).not.toHaveBeenCalled()
   })
 
   it('throws when no platforms are selected', async () => {
@@ -145,13 +139,12 @@ describe('executeBatchQuery', () => {
       return found('discogs')
     })
     mockQueryEbay.mockImplementation(async () => { called.push('ebay'); return found('ebay') })
-    mockQueryKojima.mockImplementation(async () => { called.push('kojima'); return found('kojima') })
-    mockQueryCdjapan.mockImplementation(async () => { called.push('cdjapan'); return found('cdjapan') })
+    mockQuerySmartSearch.mockImplementation(async () => { called.push('smartSearch'); return found('smartSearch') })
 
     const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
 
     // Fast platforms must not wait for the slow one.
-    expect(called).toEqual(['ebay', 'kojima', 'cdjapan', 'discogs'])
+    expect(called).toEqual(['ebay', 'smartSearch', 'discogs'])
     expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS)
   })
 
@@ -198,7 +191,7 @@ describe('executeBatchQuery', () => {
     const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
     const ebayResult = results[0].results.find(r => r.platform === 'ebay')
     expect(ebayResult).toMatchObject({ status: 'error', error: 'eBay is down' })
-    expect(results[0].results).toHaveLength(4)
+    expect(results[0].results).toHaveLength(3)
   })
 
   it('aborts in-flight queries and emits a batch-cancelled event', async () => {
@@ -405,19 +398,19 @@ describe('executeBatchQuery', () => {
     })
   })
 
-  describe('LLM/proxy gate for the two Japanese sources', () => {
-    const gatedQueries = [mockQueryKojima, mockQueryCdjapan]
+  describe('smart-search API / sites / proxy gate', () => {
+    const gatedQueries = [mockQuerySmartSearch]
     const progressPlatforms = () => sendMock.mock.calls
       .map(([, payload]) => payload as Record<string, unknown>)
       .filter(p => p.event === 'query:result')
       .map(p => String(p.platform))
 
-    it('keeps all channels when the LLM and proxy are configured', async () => {
+    it('keeps all channels when smart search and the proxy are configured', async () => {
       const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
       expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS)
     })
 
-    it('drops both when the LLM is not configured', async () => {
+    it('drops the channel when the smart-search API is not configured', async () => {
       mockGetSetting.mockImplementation((key: string) => key === 'llm' ? undefined : openGate[key])
 
       const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
@@ -427,7 +420,37 @@ describe('executeBatchQuery', () => {
       expect(progressPlatforms()).toEqual(['discogs', 'ebay'])
     })
 
-    it('drops both when the proxy is off', async () => {
+    it('drops the channel when the API key is blank', async () => {
+      const llm = { ...(openGate.llm as Record<string, unknown>), apiKey: '  ' }
+      mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : openGate[key])
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
+      expect(mockQuerySmartSearch).not.toHaveBeenCalled()
+    })
+
+    it('drops the channel when no site is selected', async () => {
+      const llm = { ...(openGate.llm as Record<string, unknown>), sites: [] }
+      mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : openGate[key])
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
+      expect(mockQuerySmartSearch).not.toHaveBeenCalled()
+    })
+
+    it('keeps the channel when at least one site is selected', async () => {
+      const llm = { ...(openGate.llm as Record<string, unknown>), sites: ['cdjapan', 'unknown-site'] }
+      mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : openGate[key])
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS)
+      expect(mockQuerySmartSearch).toHaveBeenCalledTimes(1)
+    })
+
+    it('drops the channel when the proxy is off', async () => {
       mockGetSetting.mockImplementation((key: string) => key === 'proxyEnabled' ? false : openGate[key])
 
       const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
@@ -436,38 +459,21 @@ describe('executeBatchQuery', () => {
       gatedQueries.forEach(query => expect(query).not.toHaveBeenCalled())
     })
 
-    it('drops only the platform disabled in llm.platformEnabled', async () => {
-      const llm = {
-        ...(openGate.llm as Record<string, unknown>),
-        platformEnabled: {
-          ...(openGate.llm as { platformEnabled: Record<string, boolean> }).platformEnabled,
-          cdjapan: false
-        }
-      }
-      mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : openGate[key])
-
-      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
-
-      expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS.filter(p => p !== 'cdjapan'))
-      expect(mockQueryCdjapan).not.toHaveBeenCalled()
-      expect(mockQueryKojima).toHaveBeenCalledTimes(1)
-    })
-
     it('throws when every selected channel is gated', async () => {
       mockGetSetting.mockImplementation(() => undefined)
-      await expect(executeBatchQuery(['X-1'], ['kojima'])).rejects.toThrow('No platforms selected')
+      await expect(executeBatchQuery(['X-1'], ['smartSearch'])).rejects.toThrow('No platforms selected')
     })
 
     it('does not reuse archived results for dropped channels', async () => {
       mockGetSetting.mockImplementation((key: string) => key === 'proxyEnabled' ? false : openGate[key])
       mockLoadArchivedFoundResults.mockResolvedValue(new Map([
-        ['X-1', new Map([['kojima', found('kojima')]])]
+        ['X-1', new Map([['smartSearch', found('smartSearch')]])]
       ]))
 
       const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
 
       expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
-      expect(progressPlatforms()).not.toContain('kojima')
+      expect(progressPlatforms()).not.toContain('smartSearch')
     })
   })
 

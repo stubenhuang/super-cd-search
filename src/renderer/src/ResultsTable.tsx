@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react'
 import type { MouseEvent } from 'react'
-import type { CDDetails, DisplayCurrency, QueryResult } from '../../shared/types'
+import type { DisplayCurrency, QueryResult } from '../../shared/types'
 import { errorMessage } from '../../shared/utils'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
@@ -14,7 +14,6 @@ import {
 interface SummaryRowProps {
   catalogNumber: string
   results: QueryResult[]
-  enrichedDetails?: CDDetails | null
   displayCurrency: DisplayCurrency
   usdToCnyRate: number | null
   onTitleClick: (catalogNumber: string) => void
@@ -74,9 +73,9 @@ export function ResultsHead() {
  * fields and `error` live in the 入库 dialog; the per-platform panel is owned by
  * ResultCard. Column classes must match ResultsHead exactly (alignment).
  */
-export function SummaryRow({ catalogNumber, results, enrichedDetails, displayCurrency, usdToCnyRate, onTitleClick }: SummaryRowProps) {
+export function SummaryRow({ catalogNumber, results, displayCurrency, usdToCnyRate, onTitleClick }: SummaryRowProps) {
   const { t } = useI18n()
-  const cells = useMemo(() => buildSummaryCells(results, enrichedDetails), [results, enrichedDetails])
+  const cells = useMemo(() => buildSummaryCells(results), [results])
   const lowestPrice = useMemo(() => computePriceBounds(results).lowestPrice, [results])
   const displayName = cells.name || catalogNumber
 

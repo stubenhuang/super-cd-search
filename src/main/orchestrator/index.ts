@@ -1,7 +1,6 @@
 import { queryDiscogs } from '../queries/discogs'
 import { queryEbay } from '../queries/ebay'
-import { queryKojima } from '../queries/kojima'
-import { queryCdjapan } from '../queries/cdjapan'
+import { querySmartSearch } from '../queries/smart-search'
 import { queryXianyu } from '../queries/xianyu'
 import { queryTaobao } from '../queries/taobao'
 import { notFound } from '../queries/types'
@@ -15,14 +14,14 @@ import { downloadImage } from '../image'
 import { broadcastToWindows } from '../window-broadcast'
 import { loadArchivedFoundResults } from '../feishu/archived'
 import { getSetting } from '../settings'
-import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform, LLMSettings } from '../../shared/types'
+import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
 
 const MAX_CONCURRENT_CATALOGS = 3
 
 /** Read the gate inputs the same way the browser pool / throttle / image do. */
 function readGateSettings(): GateSettings {
   return {
-    llm: getSetting('llm') as LLMSettings | undefined,
+    llm: getSetting('llm'),
     proxyEnabled: getSetting('proxyEnabled'),
     proxyHost: getSetting('proxyHost'),
     proxyPort: getSetting('proxyPort'),
@@ -166,8 +165,7 @@ async function queryAllPlatforms(
   const registry: Array<{ name: Platform; query: () => Promise<QueryResult> }> = [
     { name: 'discogs', query: () => queryDiscogs(catalogNumber, signal) },
     { name: 'ebay', query: () => queryEbay(catalogNumber, signal) },
-    { name: 'kojima', query: () => queryKojima(catalogNumber, signal) },
-    { name: 'cdjapan', query: () => queryCdjapan(catalogNumber, signal) }
+    { name: 'smartSearch', query: () => querySmartSearch(catalogNumber, signal) }
   ]
 
   const enabledText = registry.filter(p => enabledPlatforms.includes(p.name))
@@ -175,8 +173,9 @@ async function queryAllPlatforms(
   // Taobao needs the album/artist from phase one, so it also runs in phase two.
   const enabledTaobao = enabledPlatforms.includes('taobao')
 
-  // Phase one: run every text platform concurrently; the browser pool and
-  // per-domain throttles act as natural concurrency limits.
+  // Phase one: run every text platform concurrently. The smart-search channel
+  // internally uses one independent two-slot Chrome group per web site, while
+  // the official-API channels are bounded by the per-domain throttles.
   const settled = await Promise.allSettled(
     enabledText.map(({ name, query }) =>
       runPlatformQuery(catalogNumber, signal, name, queryOrArchived(catalogNumber, name, archived, query))

@@ -10,6 +10,8 @@ export interface FetchPageHtmlOptions {
   /** Optional settle step between domcontentloaded and reading the DOM. */
   wait?: (page: Page, signal?: AbortSignal) => Promise<void>
   navigationTimeoutMs?: number
+  /** Independent browser-slot group (e.g. the smart-search web site id). */
+  poolKey?: string
 }
 
 export interface FetchedPageHtml {
@@ -20,13 +22,14 @@ export interface FetchedPageHtml {
 /**
  * Render one page and hand back its serialized DOM for the LLM extractor.
  *
- * Mirrors enrich.ts's private fetchProductHtml, but takes the caller's signal
- * into acquire() so a cancellation frees the shared Chrome slot promptly.
+ * Takes the caller's signal and pool key into acquire() so a cancellation
+ * frees the right Chrome slot promptly and one web site never competes with
+ * another for browser instances.
  */
 export async function fetchPageHtml(options: FetchPageHtmlOptions): Promise<FetchedPageHtml> {
-  const { url, headers, signal, wait, navigationTimeoutMs } = options
+  const { url, headers, signal, wait, navigationTimeoutMs, poolKey } = options
   throwIfAborted(signal)
-  const { browser, page } = await browserPool.acquire(signal)
+  const { browser, page } = await browserPool.acquire(signal, poolKey)
 
   try {
     await page.setExtraHTTPHeaders(headers ?? {})

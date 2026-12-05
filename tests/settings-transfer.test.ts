@@ -16,27 +16,17 @@ const settings: Settings = {
   proxyHost: '127.0.0.1',
   proxyPort: 8080,
   llm: {
-    enabled: true,
     apiBaseUrl: 'https://api.example.com/v1',
     apiKey: 'llm-secret-key',
     model: 'model',
-    platformEnabled: {
-      discogs: true,
-      ebay: false,
-      kojima: true,
-      hmv: true,
-      yahoo: true,
-      cdjapan: true,
-      tower: true
-    }
+    sites: ['kojima', 'cdjapan']
   },
-  searchPlatforms: ['discogs', 'tower'],
-  autoSmartGenerate: true,
+  searchPlatforms: ['discogs', 'smartSearch'],
   displayCurrency: 'CNY',
   lanEnabled: true,
   lanHost: '192.168.1.5',
   lanPort: 9000,
-  barcodeProviders: ['tower', 'discogs'],
+  barcodeProviders: ['tower', 'discogs'] as never,
   lastExportDirectory: '/tmp/exports'
 }
 
@@ -49,6 +39,18 @@ describe('settings backup transfer', () => {
     expect(envelope.formatVersion).toBe(BACKUP_FORMAT_VERSION)
 
     expect(decryptSettings(envelope, password)).toEqual(settings)
+  })
+
+  it('round-trips an older backup untouched for migrateImportedSettings to fold', () => {
+    const legacy = {
+      ...settings,
+      llm: { enabled: true, apiBaseUrl: 'https://api.example.com/v1', apiKey: 'llm-secret-key', model: 'model' },
+      searchPlatforms: ['kojima', 'cdjapan', 'discogs']
+    }
+    const envelope = encryptSettings(legacy as unknown as Settings, password)
+
+    // The envelope format stays version 1; decryption does not validate shapes.
+    expect(decryptSettings(envelope, password)).toEqual(legacy)
   })
 
   it('rejects a password shorter than the minimum length', () => {
@@ -79,7 +81,7 @@ describe('settings backup transfer', () => {
     expect(() => decryptSettings(null as unknown as SettingsBackupEnvelope, password)).toThrow('corrupt_file')
 
     const envelope = encryptSettings(settings, password)
-    expect(() => decryptSettings({ ...envelope, app: 'other-app' } as SettingsBackupEnvelope, password)).toThrow('corrupt_file')
+    expect(() => decryptSettings({ ...envelope, app: 'other-app' } as unknown as SettingsBackupEnvelope, password)).toThrow('corrupt_file')
   })
 
   it('rejects a newer format version as unsupported', () => {

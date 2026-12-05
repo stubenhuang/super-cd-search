@@ -5,7 +5,6 @@ import { registerOrchestratorIpc } from './ipc/orchestrator'
 import { registerImageIpc } from './ipc/image'
 import { registerCoverResolutionIpc } from './ipc/cover-resolution'
 import { registerCurrencyIpc } from './ipc/currency'
-import { registerEnrichmentIpc } from './ipc/enrich'
 import { registerLoggingIpc } from './ipc/log'
 import { registerFeishuIpc } from './ipc/feishu'
 import { registerClipboardIpc } from './ipc/clipboard'
@@ -111,7 +110,6 @@ app.whenReady().then(async () => {
   registerSettingsIpc()
   registerListingIpc()
   registerOrchestratorIpc()
-  registerEnrichmentIpc()
   registerLoggingIpc()
   registerImageIpc()
   registerCoverResolutionIpc()

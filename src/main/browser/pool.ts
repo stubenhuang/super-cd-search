@@ -5,7 +5,23 @@ import { generateFingerprint, type Fingerprint } from './fingerprint'
 import { getSetting } from '../settings'
 import { logger } from '../logger'
 
-const MAX_CONCURRENT = 3
+const DEFAULT_GROUP = 'default'
+const DEFAULT_QUOTA = 3
+/**
+ * Independent Chrome slots per 智能搜索 web site. Only the smart-search
+ * pipeline uses the browser pool; the official-API / Apify channels are plain
+ * HTTP and never occupy a slot. Keeping one group per site means a busy site
+ * can never make the other site wait for a browser.
+ */
+const GROUP_QUOTAS: Record<string, number> = {
+  [DEFAULT_GROUP]: DEFAULT_QUOTA,
+  kojima: 2,
+  cdjapan: 2
+}
+
+function quotaFor(key: string): number {
+  return GROUP_QUOTAS[key] ?? DEFAULT_QUOTA
+}
 
 // Resource types that are never needed for scraping: the cover URL is read
 // from the DOM attribute, so the actual bytes can be skipped.
@@ -39,36 +55,62 @@ interface PoolWaiter {
   reject: (error: Error) => void
   signal?: AbortSignal
   onAbort?: () => void
+  /** Group this waiter belongs to; never hand it another group's instance. */
+  key: string
+}
+
+interface PoolGroup {
+  key: string
+  instances: BrowserInstance[]
+  /** Browser launches already in progress but not yet present in `instances`. */
+  creatingCount: number
+  waitQueue: PoolWaiter[]
 }
 
 class BrowserPool {
-  private instances: BrowserInstance[] = []
-  /** Browser launches already in progress but not yet present in `instances`. */
-  private creatingCount = 0
+  /** One independent slot group per pool key. */
+  private groups = new Map<string, PoolGroup>()
+  /** Global: `closeAll()` invalidates launches from every group at once. */
   private generation = 0
-  private waitQueue: PoolWaiter[] = []
 
-  async acquire(signal?: AbortSignal): Promise<AcquiredInstance> {
+  private getGroup(key: string): PoolGroup {
+    let group = this.groups.get(key)
+    if (!group) {
+      group = { key, instances: [], creatingCount: 0, waitQueue: [] }
+      this.groups.set(key, group)
+    }
+    return group
+  }
+
+  async acquire(signal?: AbortSignal, key: string = DEFAULT_GROUP): Promise<AcquiredInstance> {
     if (signal?.aborted) throw this.abortError()
-    const available = this.instances.find(i => !i.inUse)
+    const group = this.getGroup(key)
+    const available = group.instances.find(i => !i.inUse)
 
     if (available) {
-      logger.debug('browser.pool', 'reusing available instance', { activeInstances: this.instances.length, queueLength: this.waitQueue.length })
+      logger.debug('browser.pool', 'reusing available instance', { key, activeInstances: group.instances.length, queueLength: group.waitQueue.length })
       available.inUse = true
-      const page = available.page ?? await this.createPage(available)
-      available.page = page
-      return { browser: available.browser, page, fingerprint: available.fingerprint }
+      try {
+        const page = available.page ?? await this.createPage(available)
+        available.page = page
+        return { browser: available.browser, page, fingerprint: available.fingerprint }
+      } catch (err) {
+        // With only two slots per site, a leaked `inUse` would starve the group.
+        available.inUse = false
+        throw err
+      }
     }
 
     // Reserve the slot before awaiting Chrome startup. Without the reservation,
     // several concurrent callers can all observe `instances.length === 0` and
-    // launch well beyond MAX_CONCURRENT.
-    if (this.instances.length + this.creatingCount < MAX_CONCURRENT) {
-      this.creatingCount++
+    // launch well beyond the group's quota.
+    if (group.instances.length + group.creatingCount < quotaFor(key)) {
+      group.creatingCount++
       logger.debug('browser.pool', 'creating new browser instance', {
-        activeInstances: this.instances.length,
-        creatingInstances: this.creatingCount,
-        maxConcurrent: MAX_CONCURRENT
+        key,
+        activeInstances: group.instances.length,
+        creatingInstances: group.creatingCount,
+        maxConcurrent: quotaFor(key)
       })
       const generation = this.generation
       try {
@@ -79,30 +121,33 @@ class BrowserPool {
           if (signal?.aborted) throw this.abortError()
           instance.page = page
           instance.inUse = true
-          this.instances.push(instance)
+          // A concurrent closeAll clears the map; re-create the group only when
+          // it is still live (the generation check above already guards launches).
+          this.getGroup(key).instances.push(instance)
           return { browser: instance.browser, page, fingerprint: instance.fingerprint }
         } catch (err) {
           await instance.browser.close().catch(() => {})
           throw err
         }
       } finally {
-        this.creatingCount--
-        this.fillAvailableCapacity()
+        group.creatingCount--
+        this.fillAvailableCapacity(group)
       }
     }
 
-    logger.debug('browser.pool', 'all instances busy, queueing acquire', { activeInstances: this.instances.length, queueLength: this.waitQueue.length })
+    logger.debug('browser.pool', 'all instances busy, queueing acquire', { key, activeInstances: group.instances.length, queueLength: group.waitQueue.length })
     return new Promise((resolve, reject) => {
-      const waiter: PoolWaiter = { resolve, reject, signal }
+      const waiter: PoolWaiter = { resolve, reject, signal, key }
       if (signal) {
         waiter.onAbort = () => {
-          const index = this.waitQueue.indexOf(waiter)
-          if (index >= 0) this.waitQueue.splice(index, 1)
+          const queue = this.groups.get(key)?.waitQueue
+          const index = queue?.indexOf(waiter) ?? -1
+          if (queue && index >= 0) queue.splice(index, 1)
           reject(this.abortError())
         }
         signal.addEventListener('abort', waiter.onAbort, { once: true })
       }
-      this.waitQueue.push(waiter)
+      group.waitQueue.push(waiter)
     })
   }
 
@@ -112,53 +157,65 @@ class BrowserPool {
     // navigations (extra HTTP headers) needs resetting.
     await this.resetPage(page)
 
-    const instance = this.instances.find(i => i.browser === browser)
-    if (!instance) {
-      logger.debug('browser.pool', 'release for unknown instance', { activeInstances: this.instances.length })
+    let key: string | undefined
+    let instance: BrowserInstance | undefined
+    for (const [groupKey, group] of this.groups) {
+      const found = group.instances.find(i => i.browser === browser)
+      if (found) {
+        key = groupKey
+        instance = found
+        break
+      }
+    }
+    if (!instance || !key) {
+      logger.debug('browser.pool', 'release for unknown instance', { groupCount: this.groups.size })
       return
     }
 
+    const group = this.groups.get(key)!
     instance.inUse = false
 
-    if (this.waitQueue.length > 0) {
-      const waiter = this.takeNextWaiter()
+    if (group.waitQueue.length > 0) {
+      const waiter = this.takeNextWaiter(group)
       if (waiter) {
-        logger.debug('browser.pool', 'handing released instance to queued waiter', { queueLength: this.waitQueue.length })
+        logger.debug('browser.pool', 'handing released instance to queued waiter', { key, queueLength: group.waitQueue.length })
         instance.inUse = true
         waiter.resolve({ browser: instance.browser, page, fingerprint: instance.fingerprint })
       }
     } else {
-      logger.debug('browser.pool', 'instance released', { activeInstances: this.instances.length, queueLength: this.waitQueue.length })
+      logger.debug('browser.pool', 'instance released', { key, activeInstances: group.instances.length, queueLength: group.waitQueue.length })
     }
   }
 
   async closeAll(): Promise<void> {
-    logger.debug('browser.pool', 'closing all browser instances', { activeInstances: this.instances.length })
+    const groups = [...this.groups.values()]
+    const instances = groups.flatMap(group => group.instances)
+    const waiters = groups.flatMap(group => group.waitQueue)
+    logger.debug('browser.pool', 'closing all browser instances', { activeInstances: instances.length, groupCount: groups.length })
     this.generation++
-    await Promise.all(this.instances.map(i => i.browser.close()))
-    this.instances = []
-    this.waitQueue.forEach(w => {
+    await Promise.all(instances.map(i => i.browser.close()))
+    waiters.forEach(w => {
       this.removeAbortListener(w)
       w.reject(new Error('Browser pool closed'))
     })
-    this.waitQueue = []
+    this.groups.clear()
   }
 
-  /** Retry queued callers when a failed launch opens a creation slot. */
-  private fillAvailableCapacity(): void {
+  /** Retry queued callers of one group when a failed launch opens a slot. */
+  private fillAvailableCapacity(group: PoolGroup): void {
     while (
-      this.waitQueue.length > 0 &&
-      this.instances.length + this.creatingCount < MAX_CONCURRENT
+      group.waitQueue.length > 0 &&
+      group.instances.length + group.creatingCount < quotaFor(group.key)
     ) {
-      const waiter = this.takeNextWaiter()
+      const waiter = this.takeNextWaiter(group)
       if (!waiter) return
-      void this.acquire(waiter.signal).then(waiter.resolve, waiter.reject)
+      void this.acquire(waiter.signal, waiter.key).then(waiter.resolve, waiter.reject)
     }
   }
 
-  private takeNextWaiter(): PoolWaiter | undefined {
+  private takeNextWaiter(group: PoolGroup): PoolWaiter | undefined {
     let waiter: PoolWaiter | undefined
-    while ((waiter = this.waitQueue.shift())) {
+    while ((waiter = group.waitQueue.shift())) {
       this.removeAbortListener(waiter)
       if (!waiter.signal?.aborted) return waiter
       waiter.reject(this.abortError())

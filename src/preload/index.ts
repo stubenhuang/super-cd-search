@@ -5,9 +5,6 @@ import type {
   ThrottleStatus,
   Platform,
   DisplayCurrency,
-  DetailEnrichmentResult,
-  QueryResult,
-  CDDetails,
   LanCandidate,
   LanServerStatus,
   LanSearchState,
@@ -32,11 +29,9 @@ const validSendChannels = ['toMain', 'renderer:log'] as const
 const validReceiveChannels = [
   'fromMain',
   'query:progress',
-  'detail:enrich-progress',
   'lan:catalog-added',
   'lan:input-changed',
   'lan:search-requested',
-  'lan:flow-close',
   'updater:state',
   'listing:tabs',
   'listing:cover-progress',
@@ -90,14 +85,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('getUsdToDisplayRate', target),
   executeBatchQuery: (catalogNumbers: string[], platforms?: Platform[]): Promise<BatchQueryResult[]> =>
     ipcRenderer.invoke('executeBatchQuery', catalogNumbers, platforms),
-  enrichDetails: (
-    catalogNumber: string,
-    existingResults: QueryResult[],
-    knownDetails?: CDDetails | null
-  ): Promise<DetailEnrichmentResult> =>
-    ipcRenderer.invoke('detail:enrich', catalogNumber, existingResults, knownDetails),
-  cancelEnrichDetails: (): Promise<void> =>
-    ipcRenderer.invoke('detail:enrich-cancel'),
   cancelBatchQuery: (): Promise<void> =>
     ipcRenderer.invoke('cancelBatchQuery'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('openExternal', url),

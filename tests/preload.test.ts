@@ -45,18 +45,25 @@ describe('preload API', () => {
     const fn = vi.fn()
     api.receive('query:progress', fn)
     api.receive('fromMain', fn)
-    api.receive('detail:enrich-progress', fn)
     api.receive('listing:cover-progress', fn)
     api.receive('lan:catalog-added', fn)
     api.receive('lan:input-changed', fn)
     api.receive('lan:search-requested', fn)
+    api.receive('listing:archive-invalidated', fn)
+    api.receive('updater:state', fn)
+    api.receive('listing:tabs', fn)
+    api.receive('feishu:progress', fn)
+    // Removed with detail enrichment and the standard/deep mode flows.
+    api.receive('detail:enrich-progress', fn)
     api.receive('lan:flow-close', fn)
-    // Removed with the standard/deep mode and deep-dig flows.
     api.receive('lan:mode-changed', fn)
     api.receive('lan:flow-confirm', fn)
     api.receive('lan:flow-skip', fn)
     api.receive('danger', fn)
-    expect(ipcRenderer.on).toHaveBeenCalledTimes(8)
+    expect(ipcRenderer.on).toHaveBeenCalledTimes(10)
+    expect(ipcRenderer.on).toHaveBeenCalledWith('query:progress', expect.any(Function))
+    expect(vi.mocked(ipcRenderer.on).mock.calls.map(([channel]) => channel))
+      .not.toContain('detail:enrich-progress')
   })
 
   it('subscribes to archive invalidation frames and forwards the new signatures', async () => {
@@ -110,17 +117,15 @@ describe('preload API', () => {
     await api.getUsdToDisplayRate('CNY')
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('getUsdToDisplayRate', 'CNY')
 
-    await api.executeBatchQuery(['X-1'], ['discogs', 'ebay'])
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('executeBatchQuery', ['X-1'], ['discogs', 'ebay'])
+    await api.executeBatchQuery(['X-1'], ['discogs', 'ebay', 'smartSearch'])
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('executeBatchQuery', ['X-1'], ['discogs', 'ebay', 'smartSearch'])
 
-    await api.enrichDetails('X-1', [], null)
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('detail:enrich', 'X-1', [], null)
+    // Detail enrichment and its cancel channel are gone from the API surface.
+    expect(api.enrichDetails).toBeUndefined()
+    expect(api.cancelEnrichDetails).toBeUndefined()
 
     await api.cancelBatchQuery()
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('cancelBatchQuery')
-
-    await api.cancelEnrichDetails()
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('detail:enrich-cancel')
 
     await api.openExternal('https://example.com')
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('openExternal', 'https://example.com')

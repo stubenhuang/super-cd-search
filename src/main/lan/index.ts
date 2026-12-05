@@ -272,19 +272,6 @@ export async function handleLanSearchRun(): Promise<LanSearchStatusResponse> {
   return { status: 'ok' }
 }
 
-/**
- * Close the smart-generation result dialog from the phone. The renderer's
- * handler re-checks the dialog kind, so a stale action is a safe no-op.
- */
-export function handleLanFlowAction(): LanSearchStatusResponse {
-  if (!canAcceptLanSearchControl()) {
-    return { status: 'unavailable', message: '桌面端正在搜索，请稍后再试' }
-  }
-  broadcastToWindows('lan:flow-close')
-  logger.info('lan.search', 'smart generation dialog closed from phone')
-  return { status: 'ok' }
-}
-
 function configuredPort(): number {
   return getSetting('lanPort') ?? DEFAULT_LAN_PORT
 }
@@ -390,8 +377,7 @@ export async function applyLanServer(): Promise<LanServerStatus> {
       searchHandlers: {
         getState: getLanSearchState,
         setInput: handleLanSearchInput,
-        run: handleLanSearchRun,
-        flow: handleLanFlowAction
+        run: handleLanSearchRun
       }
     })
     lastStart = { host, port, token }

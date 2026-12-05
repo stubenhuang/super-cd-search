@@ -19,7 +19,7 @@ function progress(overrides: Partial<FeishuSyncProgress>): FeishuSyncProgress {
   }
 }
 
-const form = buildInitialForm([], null, { exists: false })
+const form = buildInitialForm([], null, '')
 
 describe('putDraft / draftFormFor', () => {
   it('stores one draft per catalog number and returns the saved form', () => {

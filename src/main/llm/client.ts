@@ -1,4 +1,4 @@
-import type { LLMSettings } from '../../shared/types'
+import type { SmartSearchSettings } from '../../shared/types'
 import type { ChatMessage, ChatOptions, LLMResponse } from './types'
 import { createAbortError, throwIfAborted } from '../browser/abort'
 import { logger } from '../logger'
@@ -46,9 +46,9 @@ function buildChatUrl(apiBaseUrl: string): string {
 }
 
 export class LLMClient {
-  private settings: LLMSettings
+  private settings: SmartSearchSettings
 
-  constructor(settings: LLMSettings) {
+  constructor(settings: SmartSearchSettings) {
     this.settings = settings
   }
 

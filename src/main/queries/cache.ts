@@ -1,21 +1,19 @@
 import { errorMessage } from '../../shared/utils'
 import { readFileSync, writeFileSync, mkdirSync, unlinkSync, renameSync } from 'fs'
 import { join } from 'path'
-import type { QueryResult, Platform, CDDetails } from '../../shared/types'
+import type { QueryResult, Platform, SmartSearchSite } from '../../shared/types'
 import { logger } from '../logger'
 
 /**
  * Shared in-memory caches for scraper resources.
  *
- * Three layers:
+ * Two layers:
  * 1. Query-result cache – a finished platform lookup for a catalog number is
  *    reused for a day, so re-running the same search never hits the network
  *    (or the browser pool) again.
- * 2. Product-detail cache – detail pages (Kojima) are keyed by their
- *    product URL so the same product referenced from different searches is
- *    scraped only once.
- * 3. LLM enrichment cache – smart-generated detail fields are keyed by catalog
- *    number so repeated enrichment never re-invokes the LLM.
+ * 2. Product-detail cache – detail extraction for a smart-search site is keyed
+ *    by site + product URL so the same product referenced from different
+ *    searches is fetched only once.
  */
 
 interface CacheEntry<V> {
@@ -97,26 +95,20 @@ export function createTtlCache<K, V>(ttlMs: number, maxSize = 500): TtlCache<K, 
 const CACHE_TTL = 24 * 60 * 60 * 1000 // 1 day
 const QUERY_CACHE_MAX = 1000
 const DETAIL_CACHE_MAX = 1000
-const ENRICHMENT_CACHE_MAX = 500
 
 /**
  * Bump this whenever a query's extracted shape changes in a way that makes
  * previously cached results incomplete. Old entries are ignored and get
  * dropped on the next disk write.
  */
-export const QUERY_CACHE_VERSION = 7
+export const QUERY_CACHE_VERSION = 8
 const QUERY_CACHE_KEY_PREFIX = `v${QUERY_CACHE_VERSION}:`
 
 const queryResultCache = createTtlCache<string, QueryResult>(CACHE_TTL, QUERY_CACHE_MAX)
 const productDetailCache = createTtlCache<string, unknown>(CACHE_TTL, DETAIL_CACHE_MAX)
-const enrichmentCache = createTtlCache<string, CDDetails>(CACHE_TTL, ENRICHMENT_CACHE_MAX)
 
 function queryCacheKey(platform: Platform, catalogNumber: string, context = 'default'): string {
   return `${QUERY_CACHE_KEY_PREFIX}${platform}:${context}:${catalogNumber.toUpperCase()}`
-}
-
-function enrichmentCacheKey(catalogNumber: string): string {
-  return `enrichment:${catalogNumber.toUpperCase()}`
 }
 
 /**
@@ -144,36 +136,18 @@ export function cacheQueryResult(catalogNumber: string, result: QueryResult, con
 }
 
 /**
- * Return cached product-page data keyed by product URL, or null.
- *
- * The five LLM-backed Japanese sources no longer fetch product pages, so this
- * layer is currently unused; its disk segment stays for cache-file compatibility.
+ * Return cached product-page data keyed by site and product URL, or null.
  */
-export function getCachedProductData<T>(platform: Platform, productUrl: string): T | null {
+export function getCachedProductData<T>(platform: Platform | SmartSearchSite, productUrl: string): T | null {
   const cached = (productDetailCache.get(`${platform}:${productUrl}`) as T | undefined) ?? null
   logger.debug('cache', cached ? 'product data cache hit' : 'product data cache miss', { platform, productUrl })
   return cached
 }
 
 /** Store product-page data (details/price) keyed by product URL. */
-export function cacheProductData(platform: Platform, productUrl: string, value: unknown): void {
+export function cacheProductData(platform: Platform | SmartSearchSite, productUrl: string, value: unknown): void {
   productDetailCache.set(`${platform}:${productUrl}`, value)
   logger.debug('cache', 'product data cached', { platform, productUrl })
-  schedulePersist()
-}
-
-/** Return cached LLM smart-generation details for a catalog number, or null. */
-export function getCachedEnrichment(catalogNumber: string): CDDetails | null {
-  const key = enrichmentCacheKey(catalogNumber)
-  const cached = enrichmentCache.get(key) ?? null
-  logger.debug('cache', cached ? 'LLM enrichment cache hit' : 'LLM enrichment cache miss', { catalogNumber: catalogNumber.toUpperCase(), key })
-  return cached
-}
-
-/** Store LLM smart-generation details keyed by catalog number. */
-export function cacheEnrichment(catalogNumber: string, details: CDDetails): void {
-  enrichmentCache.set(enrichmentCacheKey(catalogNumber), { ...details })
-  logger.debug('cache', 'LLM enrichment cached', { catalogNumber: catalogNumber.toUpperCase() })
   schedulePersist()
 }
 
@@ -181,7 +155,6 @@ export function cacheEnrichment(catalogNumber: string, details: CDDetails): void
 export function clearAllCaches(): void {
   queryResultCache.clear()
   productDetailCache.clear()
-  enrichmentCache.clear()
 }
 
 /**
@@ -191,7 +164,6 @@ export function clearAllCaches(): void {
 export function clearSearchCache(): void {
   queryResultCache.clear()
   productDetailCache.clear()
-  enrichmentCache.clear()
 
   // Drop any pending debounced write so it can't resurrect stale entries.
   if (persistTimer) {
@@ -224,7 +196,6 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null
 interface PersistedCacheEntry {
   queryResults: Record<string, { value: QueryResult; fetchedAt: number }>
   productDetails: Record<string, { value: unknown; fetchedAt: number }>
-  enrichments: Record<string, { value: CDDetails; fetchedAt: number }>
 }
 
 function cacheFilePath(): string | null {
@@ -261,7 +232,6 @@ function loadCacheFromDisk(): void {
     const data = JSON.parse(readFileSync(file, 'utf-8')) as PersistedCacheEntry
     let queryResultsLoaded = 0
     let productDetailsLoaded = 0
-    let enrichmentsLoaded = 0
     let staleSkipped = 0
     let legacySkipped = 0
     let corruptSkipped = 0
@@ -294,20 +264,7 @@ function loadCacheFromDisk(): void {
         staleSkipped++
       }
     }
-    for (const [key, entry] of Object.entries(data.enrichments ?? {})) {
-      if (!entry || !Number.isFinite(entry.fetchedAt) ||
-          !entry.value || typeof entry.value !== 'object' || Array.isArray(entry.value)) {
-        corruptSkipped++
-        continue
-      }
-      if (Date.now() - entry.fetchedAt <= CACHE_TTL) {
-        enrichmentCache.seed(key, entry.value, entry.fetchedAt)
-        enrichmentsLoaded++
-      } else {
-        staleSkipped++
-      }
-    }
-    logger.debug('cache', 'loaded cache from disk', { file, queryResultsLoaded, productDetailsLoaded, enrichmentsLoaded, staleSkipped, legacySkipped, corruptSkipped })
+    logger.debug('cache', 'loaded cache from disk', { file, queryResultsLoaded, productDetailsLoaded, staleSkipped, legacySkipped, corruptSkipped })
   } catch {
     logger.debug('cache', 'missing or corrupt cache file, starting empty', { file })
   }
@@ -341,8 +298,7 @@ function writeCacheToDisk(): void {
     mkdirSync(dir, { recursive: true })
     const data: PersistedCacheEntry = {
       queryResults: Object.fromEntries(queryResultCache.entries()),
-      productDetails: Object.fromEntries(productDetailCache.entries()),
-      enrichments: Object.fromEntries(enrichmentCache.entries())
+      productDetails: Object.fromEntries(productDetailCache.entries())
     }
     // Write to a sibling temp file then rename: a crash mid-write leaves the
     // previous complete file intact instead of a half-written JSON that would
@@ -353,7 +309,6 @@ function writeCacheToDisk(): void {
       file,
       queryResultCount: Object.keys(data.queryResults).length,
       productDetailCount: Object.keys(data.productDetails).length,
-      enrichmentCount: Object.keys(data.enrichments).length,
       durationMs: Date.now() - startedAt
     })
   } catch (err) {

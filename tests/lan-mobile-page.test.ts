@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { JSDOM } from 'jsdom'
 import { MOBILE_APP_JS } from '../src/main/lan/mobile'
 
@@ -21,11 +21,7 @@ const ELEMENT_IDS = [
   'search-progress',
   'search-progress-fill',
   'search-progress-summary',
-  'search-catalogs',
-  'flow-dialog',
-  'flow-dialog-title',
-  'flow-dialog-body',
-  'flow-dialog-actions'
+  'search-catalogs'
 ]
 
 function createFakeElement(id: string) {
@@ -38,6 +34,7 @@ function createFakeElement(id: string) {
     className: '',
     value: '',
     files: null,
+    style: {} as Record<string, string>,
     onclick: null,
     classList: {
       add: vi.fn(),
@@ -58,7 +55,16 @@ function createFakeElement(id: string) {
   }
 }
 
-function runMobileAppJs() {
+const contexts: Array<ReturnType<typeof runMobileAppJs>> = []
+
+afterEach(() => {
+  for (const context of contexts.splice(0)) {
+    context.intervals.forEach(handle => clearInterval(handle))
+    context.timers.forEach(handle => clearTimeout(handle))
+  }
+})
+
+function runMobileAppJs(state: Record<string, unknown> = { busy: false, phase: 'idle', catalogs: [] }) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://example.test/' })
   const elements = new Map<string, ReturnType<typeof createFakeElement>>()
 
@@ -67,20 +73,22 @@ function runMobileAppJs() {
   }
 
   const documentStub = {
-    getElementById: (id: string) => elements.get(id) ?? null,
+    getElementById: vi.fn((id: string) => elements.get(id) ?? null),
     addEventListener: vi.fn(),
     querySelector: vi.fn(() => null),
     querySelectorAll: vi.fn(() => []),
     createElement: vi.fn(() => createFakeElement('created')),
     body: createFakeElement('body'),
     documentElement: createFakeElement('html'),
-    hidden: false
+    activeElement: null as unknown,
+    hidden: false,
+    execCommand: vi.fn(() => true)
   }
 
   const fetchStub = vi.fn(async () => ({
     ok: true,
     status: 200,
-    json: async () => ({ status: 'ok', state: { busy: false, phase: 'idle', catalogs: [] } })
+    json: async () => ({ status: 'ok', state })
   }))
 
   const run = new Function(
@@ -125,7 +133,14 @@ function runMobileAppJs() {
     { decodeBarcodeFile: async () => '4943674029365' }
   )
 
-  return { documentStub, elements, fetchStub, intervals, timers }
+  const context = { documentStub, elements, fetchStub, intervals, timers }
+  contexts.push(context)
+  return context
+}
+
+/** The state poller renders through promise chains; let them settle. */
+async function flushRendering(): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 0))
 }
 
 describe('MOBILE_APP_JS', () => {
@@ -139,8 +154,12 @@ describe('MOBILE_APP_JS', () => {
     expect(context!.elements.get('file-input')!.addEventListener).toHaveBeenCalledWith('change', expect.any(Function))
     expect(context!.elements.get('search-run')!.addEventListener).toHaveBeenCalledWith('click', expect.any(Function))
     expect(context!.elements.get('search-input')!.addEventListener).toHaveBeenCalled()
-    // The smart-generation flow dialog actions are wired too.
-    expect(context!.elements.get('flow-dialog-actions')!.addEventListener).toHaveBeenCalledWith('click', expect.any(Function))
+    // The smart-generation flow dialog and its action channel are gone.
+    expect(context!.documentStub.getElementById).not.toHaveBeenCalledWith('flow-dialog')
+    expect(context!.documentStub.getElementById).not.toHaveBeenCalledWith('flow-dialog-actions')
+    expect(context!.documentStub.addEventListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+    expect(MOBILE_APP_JS).not.toContain('flow-dialog')
+    expect(MOBILE_APP_JS).not.toContain('/api/search/flow/')
   })
 
   it('starts the desktop-state poller and polls immediately once', () => {
@@ -163,5 +182,83 @@ describe('MOBILE_APP_JS', () => {
     context.documentStub.hidden = true
     tick()
     expect(context.fetchStub).toHaveBeenCalledTimes(1)
+  })
+
+  it('polls state again when the page becomes visible', () => {
+    const context = runMobileAppJs()
+    context.fetchStub.mockClear()
+
+    const onVisibilityChange = context.documentStub.addEventListener.mock.calls
+      .find(call => call[0] === 'visibilitychange')?.[1] as (() => void) | undefined
+    expect(onVisibilityChange).toEqual(expect.any(Function))
+    onVisibilityChange!()
+    expect(context.fetchStub).toHaveBeenCalledTimes(1)
+    expect(context.fetchStub.mock.calls[0]?.[0]).toBe('/api/search/state')
+
+    context.documentStub.hidden = true
+    onVisibilityChange!()
+    expect(context.fetchStub).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders the searching phase with smartSearch chips and no dialog', async () => {
+    const context = runMobileAppJs({
+      phase: 'searching',
+      busy: true,
+      input: 'TOCP-1',
+      catalogs: ['TOCP-1'],
+      platforms: ['smartSearch', 'discogs'],
+      total: 2,
+      completed: 1,
+      percent: 50,
+      progress: [{
+        catalogNumber: 'TOCP-1',
+        platforms: [{ platform: 'smartSearch', status: 'complete' }]
+      }],
+      error: null
+    })
+    await flushRendering()
+
+    const { elements } = context
+    expect(elements.get('search-input')!.disabled).toBe(true)
+    expect(elements.get('search-run')!.disabled).toBe(true)
+    expect(elements.get('search-input')!.value).toBe('TOCP-1')
+    expect(elements.get('search-progress')!.hidden).toBe(false)
+    expect(elements.get('search-progress-fill')!.style.width).toBe('50%')
+    expect(elements.get('search-progress-summary')!.textContent).toBe('已完成 1 / 2（50%）')
+    expect(elements.get('search-catalogs')!.innerHTML).toContain('TOCP-1')
+    expect(elements.get('search-catalogs')!.innerHTML).toContain('智能搜索')
+    expect(elements.get('search-catalogs')!.innerHTML).toContain('search-chip complete')
+    expect(elements.get('search-catalogs')!.innerHTML).toContain('Discogs')
+    expect(elements.get('search-catalogs')!.innerHTML).toContain('search-chip pending')
+    expect(elements.get('search-status')!.hidden).toBe(true)
+    // No dialog lookups and no flow API calls while rendering a phase.
+    expect(context.documentStub.getElementById).not.toHaveBeenCalledWith('flow-dialog')
+    expect(context.fetchStub.mock.calls.every(call => call[0] === '/api/search/state')).toBe(true)
+  })
+
+  it('shows the done phase inline without any flow action', async () => {
+    const context = runMobileAppJs({
+      phase: 'done',
+      busy: false,
+      input: 'VICP-2',
+      catalogs: [],
+      platforms: [],
+      total: 0,
+      completed: 0,
+      percent: 0,
+      progress: [],
+      error: null
+    })
+    await flushRendering()
+
+    const { elements } = context
+    expect(elements.get('search-status')!.hidden).toBe(false)
+    expect(elements.get('search-status')!.className).toBe('status success')
+    expect(elements.get('search-status')!.innerHTML).toContain('搜索完成')
+    expect(elements.get('search-progress')!.hidden).toBe(true)
+    expect(elements.get('search-input')!.disabled).toBe(false)
+    expect(elements.get('search-run')!.disabled).toBe(false)
+    expect(elements.get('search-input')!.value).toBe('VICP-2')
+    expect(context.fetchStub.mock.calls.every(call => call[0] === '/api/search/state')).toBe(true)
   })
 })
