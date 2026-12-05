@@ -1,143 +1,19 @@
-import { JA_ACCEPT_LANGUAGE } from '../browser/headers'
-import { detailsOrUndefined } from '../../shared/details'
-import { normalizeCoverUrl, normalizeUrl } from '../../shared/utils'
-import { errorMessage } from '../../shared/utils'
-import { browserPool } from '../browser'
-import { gotoWithAbort } from '../browser/abort'
-import type { QueryResult, CDDetails } from './types'
-import { notFound, parseJPYPrice, withRawItems } from './types'
 import { runPlatformQuery } from './runner'
-import { waitForResultOrNoResult } from './wait'
-import { logger } from '../logger'
-
-const TOWER_WEB_URL = 'https://tower.jp'
+import { runLlmSearchQuery } from './llm-search'
+import { LLM_SEARCH_SOURCE_CONFIGS } from './llm-search-sources'
+import type { QueryResult } from './types'
 
 /**
- * Tower Records Japan exposes an item search at /search/item/{catalogNumber}.
- * The result list is server-rendered; we read the first result card directly.
+ * tower search: the page HTML is cleaned and handed to the LLM extractor;
+ * no site-specific CSS selectors are used. Caching, aborts and error wrapping
+ * stay in runPlatformQuery.
  */
-async function queryTowerWeb(catalogNumber: string, signal?: AbortSignal): Promise<QueryResult> {
-  const { browser, page } = await browserPool.acquire(signal)
-
-  try {
-    await page.setExtraHTTPHeaders(JA_ACCEPT_LANGUAGE)
-
-    const searchUrl = `${TOWER_WEB_URL}/search/item/${encodeURIComponent(catalogNumber)}`
-    logger.debug('queries.tower', 'open search page', { catalogNumber, searchUrl })
-    await gotoWithAbort(page, searchUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }, signal)
-
-    // Wait briefly for the server-rendered result list to settle.
-    await waitForResultOrNoResult(page, {
-      resultSelector: '.TOL-item-search-result-PC-result-list-display-item, .TOL-search-result-PC-search-result-number',
-      timeoutMs: 4000
-    })
-
-    const extracted = await page.evaluate(() => {
-      const card = document.querySelector('.TOL-item-search-result-PC-result-list-display-item')
-      if (!card) return null
-
-      const titleLink = card.querySelector('.tr-item-block-info-item-name h3 a')
-      const name = titleLink?.textContent?.trim() || null
-      const artist = card.querySelector('.artist-link a')?.textContent?.trim()
-        || card.querySelector('.tr-item-block-info-artist-name p a')?.textContent?.trim()
-        || null
-      const cover = card.querySelector('.tr-item-block-img img')?.getAttribute('src') || null
-      const link = titleLink?.getAttribute('href')
-        || card.querySelector('a.tr-item-block')?.getAttribute('href')
-        || null
-      const priceText = card.querySelector('.tr-item-block-info-price .is-text-amount')?.textContent?.trim() || null
-      const format = card.querySelector('.result-display-contents-category-text')?.textContent?.trim() || null
-
-      // The info tag carries the release metadata the same way the item page's
-      // spec table does: "発売日：2015年06月17日 | 規格品番：PROC-1721 |
-      // レーベル：TOWER RECORDS UNIVERSAL VINTAGE COLLECTION +plus".
-      const infoText = card.querySelector('.TOL-item-search-result-PC-result-display-contents-info')
-        ?.textContent?.replace(/<!HS>|<!HE>/g, '') || ''
-      const releasedMatch = infoText.match(/発売日[:：]\s*([0-9０-９]{4})[年.\/-]([0-9０-９]{1,2})[月.\/-]([0-9０-９]{1,2})日?/)
-      const labelMatch = infoText.match(/レーベル[:：]\s*([^|]+)/)
-      const released = releasedMatch
-        ? `${releasedMatch[1]}-${releasedMatch[2].padStart(2, '0')}-${releasedMatch[3].padStart(2, '0')}`
-        : null
-      const label = labelMatch?.[1]?.trim() || null
-
-      // The tag next to the info shows the domestic/import flag ("国内" =
-      // domestic Japanese release). The same convention Discogs reports as the
-      // release country, so map 国内 to "Japan"; imports stay unknown here.
-      const countryTag = card.querySelector('.TOL-item-search-result-PC-result-display-contents-info-tag .common-tag')
-        ?.textContent?.trim() || null
-      const country = countryTag === '国内' ? 'Japan' : null
-
-      return { name, artist, cover, link, priceText, format, released, label, country }
-    })
-
-    logger.debug('queries.tower', 'DOM extraction done', {
-      catalogNumber,
-      hasCard: !!extracted,
-      hasName: !!extracted?.name,
-      priceText: extracted?.priceText,
-      format: extracted?.format,
-      released: extracted?.released
-    })
-
-    if (!extracted) {
-      return notFound('tower')
-    }
-
-    if (!extracted.name) {
-      return notFound('tower')
-    }
-
-    let priceMin: number | null = null
-    let priceMax: number | null = null
-    if (extracted.priceText) {
-      const priceUSD = await parseJPYPrice(extracted.priceText)
-      if (priceUSD !== null) {
-        priceMin = priceUSD
-        priceMax = priceUSD
-      }
-    }
-
-    const coverUrl = normalizeCoverUrl(TOWER_WEB_URL, extracted.cover)
-    const link = normalizeUrl(TOWER_WEB_URL, extracted.link) ?? null
-
-    const details: CDDetails = {
-      label: extracted.label,
-      format: extracted.format,
-      country: extracted.country,
-      released: extracted.released,
-      genre: null
-    }
-
-    return withRawItems({
-      platform: 'tower',
-      name: extracted.name,
-      artist: extracted.artist,
-      priceMin,
-      priceMax,
-      coverUrl,
-      link,
-      status: 'found',
-      details: detailsOrUndefined(details)
-    }, [{
-      name: extracted.name,
-      artist: extracted.artist,
-      coverUrl,
-      link,
-      priceText: extracted.priceText,
-      format: extracted.format,
-      released: extracted.released,
-      label: extracted.label,
-      country: extracted.country
-    }])
-  } finally {
-    await browserPool.release(browser, page)
-  }
-}
-
 export function queryTower(catalogNumber: string, signal?: AbortSignal): Promise<QueryResult> {
+  const config = LLM_SEARCH_SOURCE_CONFIGS.tower
   return runPlatformQuery(catalogNumber, signal, {
-    platform: 'tower',
-    tag: 'queries.tower',
-    run: (runSignal) => queryTowerWeb(catalogNumber, runSignal)
+    platform: config.platform,
+    tag: config.tag,
+    cacheContext: config.cacheContext,
+    run: (runSignal) => runLlmSearchQuery(catalogNumber, runSignal, config)
   })
 }

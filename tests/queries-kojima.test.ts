@@ -1,208 +1,99 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { okJson, runWithFakeTimers } from './helpers/ipc'
-import { createDomEvaluate } from './helpers/dom-evaluate'
+import { mocks, applyQueryDefaults, llmJson, COVER_URL, PRODUCT_URLS, SEARCH_URLS } from './helpers/llm-query-harness'
 
-const { mockGetSetting, mockBrowserPool, mockConvert, mockThrottledFetch } = vi.hoisted(() => ({
-  mockGetSetting: vi.fn(),
-  mockBrowserPool: { acquire: vi.fn(), release: vi.fn() },
-  mockConvert: vi.fn(async (amount: number) => Math.round(amount * 0.0067 * 100) / 100),
-  mockThrottledFetch: vi.fn()
-}))
-
-vi.mock('../src/main/settings', () => ({ getSetting: mockGetSetting }))
-vi.mock('../src/main/browser', () => ({ browserPool: mockBrowserPool }))
-vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mockConvert }))
-vi.mock('../src/main/throttle', () => ({ throttledFetch: mockThrottledFetch }))
+vi.mock('../src/main/settings', () => ({ getSetting: mocks.mockGetSetting }))
+vi.mock('../src/main/browser/pool', () => ({ browserPool: { acquire: mocks.mockAcquire, release: mocks.mockRelease } }))
+vi.mock('../src/main/llm/client', () => ({ LLMClient: class { chat = mocks.mockChat } }))
+vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mocks.mockConvert }))
 
 import { queryKojima } from '../src/main/queries/kojima'
-import { clearAllCaches } from '../src/main/queries/cache'
 
+const PLATFORM = 'kojima' as const
 
-function notOk() {
-  return { ok: false, status: 404, json: async () => ({}) }
-}
-
-function createKojimaPage() {
-  let headingCalls = 0
-  const firstItem = {
-    $eval: vi.fn(async (selector: string) => {
-      if (selector === '.card__heading a') {
-        headingCalls++
-        return headingCalls === 1 ? 'Kojima Album' : '/products/1'
-      }
-      if (selector === '.card__media img') return '//cdn.kojima.example/cover.jpg'
-      return null
-    })
-  }
-  const page = {
-    setCookie: vi.fn().mockResolvedValue(undefined),
-    setExtraHTTPHeaders: vi.fn().mockResolvedValue(undefined),
-    goto: vi.fn().mockResolvedValue(undefined),
-    waitForSelector: vi.fn().mockResolvedValue({}),
-    evaluate: vi.fn(),
-    $: vi.fn().mockResolvedValue(firstItem),
-    content: vi.fn().mockResolvedValue('<html></html>'),
-    close: vi.fn().mockResolvedValue(undefined)
-  }
-  const browser = { close: vi.fn() }
-  return { page, browser, firstItem }
-}
-
-
-beforeEach(() => {
-  vi.clearAllMocks()
-  clearAllCaches()
-  mockGetSetting.mockReturnValue(undefined)
-  mockBrowserPool.acquire.mockResolvedValue({ browser: {}, page: {} })
-  mockBrowserPool.release.mockResolvedValue(undefined)
-  mockThrottledFetch.mockResolvedValue(notOk())
-})
+beforeEach(() => { applyQueryDefaults(PLATFORM) })
 
 describe('queryKojima', () => {
-  it('returns not_found when search has no results', async () => {
-    const { page, browser } = createKojimaPage()
-    page.waitForSelector.mockRejectedValue(new Error('timeout'))
-    page.$ = vi.fn().mockResolvedValue(null)
-    page.evaluate = createDomEvaluate(['<body>検索結果は見つかりませんでした</body>'])
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryKojima('ABC-123'))
-
-    expect(result.status).toBe('not_found')
-    expect(page.setCookie).not.toHaveBeenCalled()
-    expect(mockBrowserPool.release).toHaveBeenCalledWith(browser, page)
-  })
-
-  it('returns not_found when no card is present', async () => {
-    const { page, browser } = createKojimaPage()
-    page.waitForSelector.mockRejectedValue(new Error('timeout'))
-    page.$ = vi.fn().mockResolvedValue(null)
-    page.evaluate = createDomEvaluate(['<body>normal page</body>'])
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryKojima('ABC-123'))
-    expect(result.status).toBe('not_found')
-  })
-
-  it('extracts card data and JSON product details without rendering the product page', async () => {
-    mockThrottledFetch.mockResolvedValue(okJson({
-      price: 330000,
-      price_min: 330000,
-      description: '<p>Format: SACD</p><p>発売日: 2024-01-15</p><p>レーベル: Test Label</p><p>ジャンル: Jazz</p>',
-      tags: []
-    }))
-    const { page, browser } = createKojimaPage()
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryKojima('ABC-123'))
+  it('extracts a found result from the LLM analysis of the search page', async () => {
+    const result = await queryKojima('X-1')
 
     expect(result).toMatchObject({
-      platform: 'kojima',
-      name: 'Kojima Album',
-      coverUrl: 'https://cdn.kojima.example/cover.jpg',
-      link: 'https://kojimarokuon.com/products/1',
-      priceMin: 22.11,
-      priceMax: 22.11,
+      platform: PLATFORM,
+      name: 'Test Album',
+      artist: 'Test Artist',
+      priceMin: 3000,
+      priceMax: 3000,
+      coverUrl: COVER_URL,
+      link: PRODUCT_URLS[PLATFORM],
       status: 'found',
-      details: { format: 'SACD', released: '2024-01-15', label: 'Test Label', genre: 'Jazz', country: 'Japan' }
+      details: expect.objectContaining({ label: 'Test Label', format: 'CD' })
     })
-    // Only the search page is loaded; the product page is never rendered.
-    expect(page.goto).toHaveBeenCalledTimes(1)
-    expect(page.goto).toHaveBeenCalledWith(expect.stringContaining('/search/'), expect.anything())
-    expect(mockThrottledFetch).toHaveBeenCalledWith(
-      'kojimarokuon.com',
-      expect.stringContaining('/products/1.js'),
-      undefined,
-      expect.anything()
+    expect(result.rawItems).toHaveLength(1)
+    expect(mocks.mockGoto).toHaveBeenCalledWith(SEARCH_URLS[PLATFORM], expect.anything())
+    expect(mocks.mockChat).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ role: 'user' })]),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
+    expect(mocks.mockConvert).toHaveBeenCalledWith(3000, 'JPY')
+    expect(mocks.mockRelease).toHaveBeenCalled()
   })
 
-  it('falls back to rendering when the JSON endpoint is unavailable', async () => {
-    const { page, browser } = createKojimaPage()
-    page.evaluate = createDomEvaluate([
-      '<div class="product__price">¥1,000</div>',
-      '<select name="id"><option>SACD</option></select>' +
-        '<div class="product__meta">Release: 2024</div>' +
-        '<div class="product-tags"><a>Jazz</a><a>Japan</a></div>'
-    ])
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-    // default mockThrottledFetch -> notOk(), so the JSON path returns null
+  it('returns not_found when the LLM reports no matching card', async () => {
+    mocks.mockChat.mockResolvedValue({ content: JSON.stringify({ found: false }) })
 
-    const result = await runWithFakeTimers(() => queryKojima('ABC-123'))
-
-    expect(result).toMatchObject({
-      priceMin: 6.7,
-      details: { format: 'SACD', released: '2024', genre: 'Jazz / Japan', country: 'Japan' }
-    })
-    expect(result.details?.label).toBeNull()
-    expect(page.goto).toHaveBeenCalledWith('https://kojimarokuon.com/products/1', expect.anything())
-  })
-
-  it('prefers DOM extraction and skips LLM when the name is found', async () => {
-    const { page, browser } = createKojimaPage()
-    page.evaluate = createDomEvaluate([
-      '<div class="product__price">¥2,000</div>',
-      '<div class="product__description"></div>'
-    ])
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryKojima('ABC-123'))
-
-    expect(result.name).toBe('Kojima Album')
-  })
-
-  it('returns not_found when DOM extraction misses the name and never invokes LLM', async () => {
-    const { page, browser, firstItem } = createKojimaPage()
-    firstItem.$eval.mockImplementation(async (selector: string) => {
-      if (selector === '.card__media img') return '//cdn.kojima.example/cover.jpg'
-      return null
-    })
-    page.evaluate = createDomEvaluate(['<body>normal search page</body>'])
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const result = await runWithFakeTimers(() => queryKojima('ABC-123'))
+    const result = await queryKojima('NOPE-1')
 
     expect(result.status).toBe('not_found')
+    expect(mocks.mockRelease).toHaveBeenCalled()
+  })
+
+  it('never fills in a URL the page did not contain', async () => {
+    mocks.mockChat.mockResolvedValue({
+      content: llmJson(PLATFORM, { link: 'https://evil.example/product/X-1' })
+    })
+
+    const result = await queryKojima('X-1')
+
+    expect(result.status).toBe('found')
+    expect(result.link).toBeNull()
+  })
+
+  it('does not cache an LLM failure', async () => {
+    mocks.mockChat.mockRejectedValueOnce(new Error('LLM down'))
+
+    const first = await queryKojima('X-1')
+    expect(first).toMatchObject({ platform: PLATFORM, status: 'error', error: 'LLM down' })
+    expect(mocks.mockRelease).toHaveBeenCalled()
+
+    mocks.mockAcquire.mockClear()
+    const second = await queryKojima('X-1')
+    expect(second.status).toBe('found')
+    expect(mocks.mockAcquire).toHaveBeenCalledTimes(1)
+  })
+
+  it('serves a repeated lookup from the query cache', async () => {
+    const first = await queryKojima('CACHED-1')
+    expect(first.status).toBe('found')
+
+    mocks.mockAcquire.mockClear()
+    mocks.mockChat.mockClear()
+    const second = await queryKojima('CACHED-1')
+    expect(second).toEqual(first)
+    expect(mocks.mockAcquire).not.toHaveBeenCalled()
+    expect(mocks.mockChat).not.toHaveBeenCalled()
   })
 
   it('returns a query error when the browser fails', async () => {
-    mockBrowserPool.acquire.mockRejectedValue(new Error('no browser'))
-    const result = await queryKojima('ABC-123')
-    expect(result).toMatchObject({ platform: 'kojima', status: 'error', error: 'no browser' })
+    mocks.mockAcquire.mockRejectedValueOnce(new Error('no browser'))
+
+    const result = await queryKojima('X-1')
+    expect(result).toMatchObject({ platform: PLATFORM, status: 'error', error: 'no browser' })
   })
 
-  it('serves a repeated lookup from the query cache without using the browser', async () => {
-    mockThrottledFetch.mockResolvedValue(okJson({ price: 200000, price_min: 200000, description: '', tags: [] }))
-    const { page, browser } = createKojimaPage()
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
+  it('returns a query error when LLM settings are missing', async () => {
+    mocks.mockGetSetting.mockImplementation(() => undefined)
 
-    const first = await runWithFakeTimers(() => queryKojima('CACHED-1'))
-    expect(first.status).toBe('found')
-    expect(mockBrowserPool.acquire).toHaveBeenCalledTimes(1)
-
-    mockBrowserPool.acquire.mockClear()
-    const second = await runWithFakeTimers(() => queryKojima('CACHED-1'))
-    expect(second).toEqual(first)
-    expect(mockBrowserPool.acquire).not.toHaveBeenCalled()
-  })
-
-  it('reuses cached JSON product details across different catalog numbers', async () => {
-    mockThrottledFetch.mockResolvedValue(okJson({ price: 330000, price_min: 330000, description: '', tags: [] }))
-    const { page, browser } = createKojimaPage()
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
-    const first = await runWithFakeTimers(() => queryKojima('ALBUM-1'))
-    expect(first.status).toBe('found')
-    // Only the search page is loaded; details come from the JSON endpoint.
-    expect(page.goto).toHaveBeenCalledTimes(1)
-    expect(mockThrottledFetch).toHaveBeenCalledTimes(1)
-
-    page.goto.mockClear()
-    const second = await runWithFakeTimers(() => queryKojima('ALBUM-2'))
-    expect(second.status).toBe('found')
-    // Only the search page is loaded again; product data comes from the cache.
-    expect(page.goto).toHaveBeenCalledTimes(1)
-    expect(mockThrottledFetch).toHaveBeenCalledTimes(1)
-    expect(second.priceMin).toBe(22.11)
+    const result = await queryKojima('X-1')
+    expect(result).toMatchObject({ platform: PLATFORM, status: 'error', error: 'LLM is not configured for search sources' })
+    expect(mocks.mockAcquire).not.toHaveBeenCalled()
   })
 })

@@ -1,126 +1,99 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createDomEvaluate } from './helpers/dom-evaluate'
+import { mocks, applyQueryDefaults, llmJson, COVER_URL, PRODUCT_URLS, SEARCH_URLS } from './helpers/llm-query-harness'
 
-const { mockGetSetting, mockBrowserPool, mockConvert } = vi.hoisted(() => ({
-  mockGetSetting: vi.fn(),
-  mockBrowserPool: { acquire: vi.fn(), release: vi.fn() },
-  mockConvert: vi.fn(async (amount: number) => amount),
-}))
-
-vi.mock('../src/main/settings', () => ({ getSetting: mockGetSetting }))
-vi.mock('../src/main/browser', () => ({ browserPool: mockBrowserPool }))
-vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mockConvert }))
+vi.mock('../src/main/settings', () => ({ getSetting: mocks.mockGetSetting }))
+vi.mock('../src/main/browser/pool', () => ({ browserPool: { acquire: mocks.mockAcquire, release: mocks.mockRelease } }))
+vi.mock('../src/main/llm/client', () => ({ LLMClient: class { chat = mocks.mockChat } }))
+vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mocks.mockConvert }))
 
 import { queryTower } from '../src/main/queries/tower'
-import { clearAllCaches } from '../src/main/queries/cache'
 
-const TOWER_CARD = '<div class="TOL-item-search-result-PC-result-list-display-item">' +
-  '<div class="tr-item-block-img"><img src="https://cdn.tower.jp/za/l/cover.jpg"></div>' +
-  '<div class="result-display-contents-category-text">CD</div>' +
-  '<div class="tr-item-block-info-item-name"><h3>' +
-  '<a href="https://tower.jp/item/588401">Tower Album</a>' +
-  '<span class="artist-link"><a href="/artist/1">Some Artist</a></span>' +
-  '</h3></div>' +
-  '<div class="tr-item-block-info-price"><span class="is-text-amount">¥1,885</span></div>' +
-  '<div class="TOL-item-search-result-PC-result-display-contents-info-tag">' +
-  '<div class="common-tag is-gray is-light"><span class="text-size-12 is-text-gray">国内</span></div>' +
-  '<div class="TOL-item-search-result-PC-result-display-contents-info">' +
-  '<span class="text-size-12 is-text-gray">発売日：2015年06月17日 | 規格品番：' +
-  '<!HS>X-1<!HE> | レーベル：TOWER RECORDS UNIVERSAL VINTAGE COLLECTION +plus</span>' +
-  '</div>' +
-  '</div>' +
-  '</div>'
+const PLATFORM = 'tower' as const
 
-function createTowerPage() {
-  const page = {
-    setCookie: vi.fn().mockResolvedValue(undefined),
-    setExtraHTTPHeaders: vi.fn().mockResolvedValue(undefined),
-    goto: vi.fn().mockResolvedValue(undefined),
-    waitForSelector: vi.fn().mockResolvedValue({}),
-    evaluate: vi.fn(),
-    content: vi.fn().mockResolvedValue('<html></html>'),
-    close: vi.fn().mockResolvedValue(undefined)
-  }
-  const browser = { close: vi.fn() }
-  return { page, browser }
-}
-
-beforeEach(() => {
-  vi.clearAllMocks()
-  clearAllCaches()
-  mockGetSetting.mockReturnValue(undefined)
-  mockBrowserPool.acquire.mockResolvedValue({ browser: {}, page: {} })
-  mockBrowserPool.release.mockResolvedValue(undefined)
-})
+beforeEach(() => { applyQueryDefaults(PLATFORM) })
 
 describe('queryTower', () => {
-  it('extracts the first search result card', async () => {
-    const { page, browser } = createTowerPage()
-    page.evaluate = createDomEvaluate([`<html><body>${TOWER_CARD}</body></html>`])
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
+  it('extracts a found result from the LLM analysis of the search page', async () => {
     const result = await queryTower('X-1')
 
     expect(result).toMatchObject({
-      platform: 'tower',
-      name: 'Tower Album',
-      artist: 'Some Artist',
-      priceMin: 1885,
-      priceMax: 1885,
-      coverUrl: 'https://cdn.tower.jp/za/l/cover.jpg',
-      link: 'https://tower.jp/item/588401',
+      platform: PLATFORM,
+      name: 'Test Album',
+      artist: 'Test Artist',
+      priceMin: 3000,
+      priceMax: 3000,
+      coverUrl: COVER_URL,
+      link: PRODUCT_URLS[PLATFORM],
       status: 'found',
-      details: {
-        format: 'CD',
-        label: 'TOWER RECORDS UNIVERSAL VINTAGE COLLECTION +plus',
-        country: 'Japan',
-        released: '2015-06-17'
-      }
+      details: expect.objectContaining({ label: 'Test Label', format: 'CD' })
     })
-    expect(page.goto).toHaveBeenCalledWith('https://tower.jp/search/item/X-1', expect.anything())
-    expect(mockConvert).toHaveBeenCalledWith(1885, 'JPY')
-    expect(mockBrowserPool.release).toHaveBeenCalledWith(browser, page)
+    expect(result.rawItems).toHaveLength(1)
+    expect(mocks.mockGoto).toHaveBeenCalledWith(SEARCH_URLS[PLATFORM], expect.anything())
+    expect(mocks.mockChat).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ role: 'user' })]),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+    expect(mocks.mockConvert).toHaveBeenCalledWith(3000, 'JPY')
+    expect(mocks.mockRelease).toHaveBeenCalled()
   })
 
-  it('returns not_found when the search has no result cards', async () => {
-    const { page, browser } = createTowerPage()
-    page.evaluate = createDomEvaluate(['<html><body>検索結果：0件</body></html>'])
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
+  it('returns not_found when the LLM reports no matching card', async () => {
+    mocks.mockChat.mockResolvedValue({ content: JSON.stringify({ found: false }) })
 
     const result = await queryTower('NOPE-1')
+
     expect(result.status).toBe('not_found')
-    expect(mockBrowserPool.release).toHaveBeenCalledWith(browser, page)
+    expect(mocks.mockRelease).toHaveBeenCalled()
   })
 
-  it('returns not_found when the card has no name and never invokes LLM', async () => {
-    const { page, browser } = createTowerPage()
-    page.evaluate = createDomEvaluate([
-      `<html><body><div class="TOL-item-search-result-PC-result-list-display-item"><div class="tr-item-block-info-item-name"><h3><a href="https://tower.jp/item/1"></a></h3></div></div></body></html>`
-    ])
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
+  it('never fills in a URL the page did not contain', async () => {
+    mocks.mockChat.mockResolvedValue({
+      content: llmJson(PLATFORM, { link: 'https://evil.example/product/X-1' })
+    })
 
     const result = await queryTower('X-1')
-    expect(result.status).toBe('not_found')
+
+    expect(result.status).toBe('found')
+    expect(result.link).toBeNull()
+  })
+
+  it('does not cache an LLM failure', async () => {
+    mocks.mockChat.mockRejectedValueOnce(new Error('LLM down'))
+
+    const first = await queryTower('X-1')
+    expect(first).toMatchObject({ platform: PLATFORM, status: 'error', error: 'LLM down' })
+    expect(mocks.mockRelease).toHaveBeenCalled()
+
+    mocks.mockAcquire.mockClear()
+    const second = await queryTower('X-1')
+    expect(second.status).toBe('found')
+    expect(mocks.mockAcquire).toHaveBeenCalledTimes(1)
   })
 
   it('serves a repeated lookup from the query cache', async () => {
-    const { page, browser } = createTowerPage()
-    page.evaluate = createDomEvaluate([`<html><body>${TOWER_CARD}</body></html>`])
-    mockBrowserPool.acquire.mockResolvedValue({ browser, page })
-
     const first = await queryTower('CACHED-1')
     expect(first.status).toBe('found')
-    expect(mockBrowserPool.acquire).toHaveBeenCalledTimes(1)
 
-    mockBrowserPool.acquire.mockClear()
+    mocks.mockAcquire.mockClear()
+    mocks.mockChat.mockClear()
     const second = await queryTower('CACHED-1')
     expect(second).toEqual(first)
-    expect(mockBrowserPool.acquire).not.toHaveBeenCalled()
+    expect(mocks.mockAcquire).not.toHaveBeenCalled()
+    expect(mocks.mockChat).not.toHaveBeenCalled()
   })
 
   it('returns a query error when the browser fails', async () => {
-    mockBrowserPool.acquire.mockRejectedValue(new Error('no browser'))
+    mocks.mockAcquire.mockRejectedValueOnce(new Error('no browser'))
+
     const result = await queryTower('X-1')
-    expect(result).toMatchObject({ platform: 'tower', status: 'error', error: 'no browser' })
+    expect(result).toMatchObject({ platform: PLATFORM, status: 'error', error: 'no browser' })
+  })
+
+  it('returns a query error when LLM settings are missing', async () => {
+    mocks.mockGetSetting.mockImplementation(() => undefined)
+
+    const result = await queryTower('X-1')
+    expect(result).toMatchObject({ platform: PLATFORM, status: 'error', error: 'LLM is not configured for search sources' })
+    expect(mocks.mockAcquire).not.toHaveBeenCalled()
   })
 })

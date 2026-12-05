@@ -14,11 +14,13 @@ interface SettingsPanelProps {
   onClose: () => void
   /** Section selected when the panel opens. */
   section?: SectionKey
+  /** Notifies the parent after a successful save/import so it can refresh gates. */
+  onSettingsCommitted?: () => void
 }
 
 export type SectionKey = 'api' | 'proxy' | 'barcode' | 'apify' | 'feishu' | 'llm' | 'backup' | 'about'
 
-export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) {
+export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }: SettingsPanelProps) {
   const { t } = useI18n()
   const [activeSection, setActiveSection] = useState<SectionKey>('api')
   const [discogsToken, setDiscogsToken] = useState('')
@@ -149,6 +151,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
       if (result.status === 'ok') {
         setBackupImportPassword('')
         await loadSettings()
+        onSettingsCommitted?.()
         setToast({ kind: 'success', text: t('backup.importDone') })
       } else if (result.status === 'error') {
         const message = backupErrorMessage(result) ?? t('backup.error.io')
@@ -194,6 +197,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
         }
       })
       window.electronAPI.log('debug', 'settings', 'settings saved', { llmEnabled, llmModel, llmApiBaseUrl })
+      onSettingsCommitted?.()
       // Saving is the commit action: close the panel right away (a success
       // toast would vanish with it anyway). Failures keep the panel open with
       // an error toast so the user can retry.

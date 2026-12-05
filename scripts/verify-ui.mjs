@@ -678,6 +678,12 @@ try {
     (await window.locator('.search-source-paid').count()) === 2)
   check('默认勾选 Discogs 与 eBay',
     (await window.locator('.search-source-option input[type="checkbox"]:checked').count()) === 2)
+  // The five LLM-backed Japanese sources require both an LLM and a proxy.
+  // With neither configured they stay in the list but cannot be selected.
+  check('未开启 LLM 与代理时 5 个日本站搜索源置灰',
+    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 5)
+  check('置灰的搜索源带「需 LLM+代理」标记',
+    (await window.locator('.search-source-gated').count()) === 5)
   // The picker sits low in the left panel: the last option must not be clipped.
   const lastOptionBox = await window.locator('.search-source-option', { hasText: '淘宝' }).boundingBox()
   const toolsBox = await window.locator('.search-source-tools').boundingBox()

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildDetailFillPrompt } from '../src/main/llm/prompt'
+import { buildDetailFillPrompt, buildSearchResultPrompt } from '../src/main/llm/prompt'
 import type { CDDetails, Platform } from '../src/shared/types'
 
 const content = {
@@ -68,5 +68,36 @@ describe('buildDetailFillPrompt', () => {
     expect(prompt).toContain('YYYY-MM-DD')
     expect(prompt).toContain('クラシック')
     expect(prompt).toContain('Classical')
+  })
+})
+
+describe('buildSearchResultPrompt', () => {
+  const content = {
+    text: '<div class="card">Album 3000yen</div>\n[IMAGE URLS]\n1. https://st.example/cover.jpg\n[LINK URLS]\n1. https://shop.example/product/X-1',
+    pageUrl: 'https://shop.example/search?q=X-1',
+    imageUrls: ['https://st.example/cover.jpg'],
+    linkUrls: ['https://shop.example/product/X-1'],
+    structuredData: []
+  }
+
+  it('injects the platform, catalog number and cleaned content', () => {
+    const prompt = buildSearchResultPrompt('cdjapan', 'X-1', content)
+    expect(prompt).toContain('CDJapan')
+    expect(prompt).toContain('X-1')
+    expect(prompt).toContain(content.pageUrl)
+    expect(prompt).toContain('[IMAGE URLS]')
+    expect(prompt).toContain('class="card"')
+  })
+
+  it('pins the output schema and the safety rules', () => {
+    const prompt = buildSearchResultPrompt('tower', 'X-1', content)
+    for (const key of ['"found"', '"priceCurrency"', '"coverUrl"', '"link"', '"details"', '"genre"']) {
+      expect(prompt).toContain(key)
+    }
+    expect(prompt).toContain('first product card')
+    expect(prompt).toContain('NEVER be the search page')
+    expect(prompt).toContain('"link" must be copied verbatim from [LINK URLS]')
+    expect(prompt).toContain('Do NOT convert currencies')
+    expect(prompt).toContain('Do not return "rawItems"')
   })
 })

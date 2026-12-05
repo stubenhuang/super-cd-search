@@ -11,7 +11,7 @@ const ALL_TEXT_PLATFORMS: Platform[] = [
 const {
   mockQueryDiscogs, mockQueryEbay, mockQueryKojima, mockQueryHmv, mockQueryYahoo,
   mockQueryCdjapan, mockQueryTower, mockQueryXianyu, mockQueryTaobao,
-  mockDownloadImage, mockLoadArchivedFoundResults
+  mockDownloadImage, mockLoadArchivedFoundResults, mockGetSetting
 } = vi.hoisted(() => ({
   mockQueryDiscogs: vi.fn(),
   mockQueryEbay: vi.fn(),
@@ -23,7 +23,8 @@ const {
   mockQueryXianyu: vi.fn(),
   mockQueryTaobao: vi.fn(),
   mockDownloadImage: vi.fn(),
-  mockLoadArchivedFoundResults: vi.fn()
+  mockLoadArchivedFoundResults: vi.fn(),
+  mockGetSetting: vi.fn()
 }))
 
 vi.mock('../src/main/queries/discogs', () => ({ queryDiscogs: mockQueryDiscogs }))
@@ -37,6 +38,26 @@ vi.mock('../src/main/queries/xianyu', () => ({ queryXianyu: mockQueryXianyu }))
 vi.mock('../src/main/queries/taobao', () => ({ queryTaobao: mockQueryTaobao }))
 vi.mock('../src/main/image', () => ({ downloadImage: mockDownloadImage }))
 vi.mock('../src/main/feishu/archived', () => ({ loadArchivedFoundResults: mockLoadArchivedFoundResults }))
+vi.mock('../src/main/settings', () => ({
+  getSetting: mockGetSetting,
+  getSettings: vi.fn(() => ({})),
+  setSetting: vi.fn(),
+  updateSettings: vi.fn()
+}))
+
+/** Settings that let all five LLM-backed sources through the gate. */
+const openGate: Record<string, unknown> = {
+  llm: {
+    enabled: true,
+    apiBaseUrl: 'https://api.example.com/v1',
+    apiKey: 'key',
+    model: 'model',
+    platformEnabled: { kojima: true, hmv: true, yahoo: true, cdjapan: true, tower: true }
+  },
+  proxyEnabled: true,
+  proxyHost: '127.0.0.1',
+  proxyPort: 1080
+}
 
 import {
   executeBatchQuery,
@@ -85,6 +106,7 @@ beforeEach(() => {
   mockQueryTaobao.mockResolvedValue(found('taobao'))
   mockDownloadImage.mockResolvedValue({ base64: 'BASE64', mimeType: 'image/jpeg' })
   mockLoadArchivedFoundResults.mockResolvedValue(new Map())
+  mockGetSetting.mockImplementation((key: string) => openGate[key])
 })
 
 afterEach(() => {
@@ -393,6 +415,72 @@ describe('executeBatchQuery', () => {
 
       expect(mockQueryDiscogs).toHaveBeenCalledTimes(1)
       expect(mockQueryEbay).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('LLM/proxy gate for the five Japanese sources', () => {
+    const gatedQueries = [mockQueryKojima, mockQueryHmv, mockQueryYahoo, mockQueryCdjapan, mockQueryTower]
+    const progressPlatforms = () => sendMock.mock.calls
+      .map(([, payload]) => payload as Record<string, unknown>)
+      .filter(p => p.event === 'query:result')
+      .map(p => String(p.platform))
+
+    it('keeps all channels when the LLM and proxy are configured', async () => {
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+      expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS)
+    })
+
+    it('drops all five when the LLM is not configured', async () => {
+      mockGetSetting.mockImplementation((key: string) => key === 'llm' ? undefined : openGate[key])
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
+      gatedQueries.forEach(query => expect(query).not.toHaveBeenCalled())
+      expect(progressPlatforms()).toEqual(['discogs', 'ebay'])
+    })
+
+    it('drops all five when the proxy is off', async () => {
+      mockGetSetting.mockImplementation((key: string) => key === 'proxyEnabled' ? false : openGate[key])
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
+      gatedQueries.forEach(query => expect(query).not.toHaveBeenCalled())
+    })
+
+    it('drops only the platform disabled in llm.platformEnabled', async () => {
+      const llm = {
+        ...(openGate.llm as Record<string, unknown>),
+        platformEnabled: {
+          ...(openGate.llm as { platformEnabled: Record<string, boolean> }).platformEnabled,
+          cdjapan: false
+        }
+      }
+      mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : openGate[key])
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS.filter(p => p !== 'cdjapan'))
+      expect(mockQueryCdjapan).not.toHaveBeenCalled()
+      expect(mockQueryTower).toHaveBeenCalledTimes(1)
+    })
+
+    it('throws when every selected channel is gated', async () => {
+      mockGetSetting.mockImplementation(() => undefined)
+      await expect(executeBatchQuery(['X-1'], ['kojima'])).rejects.toThrow('No platforms selected')
+    })
+
+    it('does not reuse archived results for dropped channels', async () => {
+      mockGetSetting.mockImplementation((key: string) => key === 'proxyEnabled' ? false : openGate[key])
+      mockLoadArchivedFoundResults.mockResolvedValue(new Map([
+        ['X-1', new Map([['kojima', found('kojima')]])]
+      ]))
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
+      expect(progressPlatforms()).not.toContain('kojima')
     })
   })
 })

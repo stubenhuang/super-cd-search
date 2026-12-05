@@ -1,6 +1,7 @@
 import type { Platform, CDDetails } from '../../shared/types'
 import { DETAIL_KEYS, isValidDetailValue } from '../../shared/details'
 import type { CompressedContent } from '../parser/readability'
+import type { SearchPageContent } from '../parser/search-html'
 
 const PLATFORM_NAMES: Record<Platform, string> = {
   discogs: 'Discogs',
@@ -87,4 +88,60 @@ Rules:
 4. Do not return fields that were listed as already known.
 5. If the page shows multiple releases/formats, prefer the one matching the catalog number above.
 6. Return ONLY the JSON object, no markdown fences, no explanations.`
+}
+
+/**
+ * Build the prompt for the LLM-backed search sources: the model picks the one
+ * result card matching the catalog number and returns a fixed JSON shape. URL
+ * fields must be copied verbatim from the numbered URL sections so the caller
+ * can validate them against the actual page instead of trusting the model.
+ */
+export function buildSearchResultPrompt(
+  platform: Platform,
+  catalogNumber: string,
+  content: SearchPageContent
+): string {
+  const detailSchema = DETAIL_KEYS.map(key => `    "${key}": "extracted value or null"`).join(',\n')
+
+  return `You are a CD/vinyl metadata extractor specialized in Japanese music retail search pages.
+
+Platform: ${PLATFORM_NAMES[platform]}
+Catalog Number: ${catalogNumber}
+Page URL: ${content.pageUrl}
+
+Webpage Content (cleaned HTML, followed by numbered URL lists and structured data):
+${content.text}
+
+Select ONLY the first product card whose catalog number / product code matches the catalog number above. Return a JSON object in exactly this shape:
+
+{
+  "found": true,
+  "name": "album title or null",
+  "artist": "artist name, shop name, or null",
+  "priceMin": 3000,
+  "priceMax": 3000,
+  "priceCurrency": "JPY",
+  "priceText": "3000yen",
+  "coverUrl": "absolute image URL or null",
+  "link": "absolute product detail page URL or null",
+  "releaseDate": "release date or null",
+  "format": "media format or null",
+  "released": "release date or null",
+  "label": "record label or null",
+  "country": "country of release or null",
+  "storeName": "store name or null",
+  "details": {
+${detailSchema}
+  }
+}
+
+Rules:
+1. If no card clearly matches the catalog number, return {"found": false} with every other field null.
+2. "coverUrl" must be copied verbatim from the numbered [IMAGE URLS] section; "link" must be copied verbatim from [LINK URLS]. Never invent, rewrite or resolve a URL yourself.
+3. "link" must point to a single product detail page. It must NEVER be the search page, a category page, a recommendation widget or a tracking/redirect URL. Set it to null when no product detail link is present.
+4. Prices stay in the page's original currency: put the numeric amount in priceMin/priceMax, the ISO code (JPY, USD, EUR, GBP, CNY) in priceCurrency and the visible label in priceText. Do NOT convert currencies. If only one price exists, use it for both.
+5. If the page contains a "[STRUCTURED DATA]" section, trust it first for details; on a results list it may cover only the first product, so prefer the card matching the catalog number.
+6. Normalize details to the same conventions used elsewhere: ${DETAIL_FIELD_NAMES.country} in English ("国内" means "Japan"), ${DETAIL_FIELD_NAMES.released} as ISO "YYYY-MM-DD" when possible, ${DETAIL_FIELD_NAMES.genre} translated to English, ${DETAIL_FIELD_NAMES.label} unchanged. Only the five keys above belong in "details".
+7. Never invent or guess values; use null for anything unclear. Do not return "rawItems" or any key outside this schema.
+8. Return ONLY the JSON object, no markdown fences, no explanations.`
 }

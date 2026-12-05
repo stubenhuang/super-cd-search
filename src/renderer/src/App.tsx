@@ -17,6 +17,7 @@ import { aggregateDetails, missingDetailKeys } from '../../shared/details'
 import { isLlmConfigured } from '../../shared/llm'
 import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
 import { platformLabel, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
+import { filterAllowedPlatforms, type GateSettings } from '../../shared/search-sources'
 import { makeProgressKey, buildProgressByCatalog } from '../../shared/progress'
 import { QueryEvents } from '../../shared/events'
 import { MAX_SEARCH_INPUT_CATALOGS } from '../../shared/search'
@@ -182,6 +183,8 @@ function App() {
   /** 入库 dialog drafts (in memory only), keyed by catalog number. */
   const archiveDraftsRef = useRef<Map<string, ArchiveDraft>>(new Map())
   const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
+  /** Current LLM/proxy switches; refreshed on mount and after saving settings. */
+  const [gateSettings, setGateSettings] = useState<GateSettings>({})
   const [showArchiveModal, setShowArchiveModal] = useState(false)
   const [selectedCatalog, setSelectedCatalog] = useState<string | null>(null)
   /** Catalog numbers successfully written to Feishu during this result set. */
@@ -198,16 +201,31 @@ function App() {
   // search start so the progress panel stays stable during a run.
   const [activePlatforms, setActivePlatforms] = useState<Platform[]>(DEFAULT_SEARCH_PLATFORMS)
 
-  // Restore the persisted source selection and auto-generate preference once.
-  useEffect(() => {
-    let cancelled = false
+  // Read the persisted source selection, auto-generate preference and the
+  // LLM/proxy gate inputs. Reused after the settings panel commits a save.
+  const refreshGateSettings = useCallback(() => {
     void window.electronAPI.getSettings().then(settings => {
-      if (cancelled) return
       setSearchPlatforms(settings.searchPlatforms ?? DEFAULT_SEARCH_PLATFORMS)
       setAutoSmartGenerate(settings.autoSmartGenerate ?? false)
+      setGateSettings({
+        llm: settings.llm,
+        proxyEnabled: settings.proxyEnabled,
+        proxyHost: settings.proxyHost,
+        proxyPort: settings.proxyPort
+      })
     }).catch(() => {})
-    return () => { cancelled = true }
   }, [])
+
+  useEffect(() => {
+    refreshGateSettings()
+  }, [refreshGateSettings])
+
+  // Read-only projection: state/store keep the original selection so a
+  // disabled channel becomes available again as soon as the switches are on.
+  const effectivePlatforms = useMemo(
+    () => filterAllowedPlatforms(searchPlatforms, gateSettings),
+    [searchPlatforms, gateSettings]
+  )
 
   const handleSearchPlatformsChange = useCallback((platforms: Platform[]) => {
     setSearchPlatforms(platforms)
@@ -326,8 +344,9 @@ function App() {
       return
     }
 
-    // Whatever is checked in the search-page picker is exactly what runs.
-    const platforms = searchPlatforms
+    // Gated sources are projected out before the IPC call (the main process
+    // applies the same filter again), while searchPlatforms keeps the selection.
+    const platforms = effectivePlatforms
 
     if (platforms.length === 0) {
       setError(t('error.noPlatforms'))
@@ -370,7 +389,7 @@ function App() {
       setIsLoading(false)
       setIsCancelling(false)
     }
-  }, [input, maybeRunSmartGenerate, parseCatalogNumbers, searchPlatforms, defaultStockLocationInput, t])
+  }, [input, maybeRunSmartGenerate, parseCatalogNumbers, effectivePlatforms, defaultStockLocationInput, t])
 
   const handleCancel = useCallback(async () => {
     window.electronAPI.log('debug', 'app.search', 'cancel requested')
@@ -759,6 +778,7 @@ function App() {
               selected={searchPlatforms}
               onChange={handleSearchPlatformsChange}
               disabled={isLoading || isCancelling}
+              gateSettings={gateSettings}
             />
             <div className="search-actions">
               <button
@@ -910,7 +930,7 @@ function App() {
       </main>
       <UpdateBanner state={updateState} onInstall={() => void installUpdate()} />
       <LanPanel isOpen={showLanPanel} onClose={() => setShowLanPanel(false)} />
-      <SettingsPanel isOpen={showSettings} onClose={() => setShowSettings(false)} section={settingsSection} />
+      <SettingsPanel isOpen={showSettings} onClose={() => { setShowSettings(false); refreshGateSettings() }} onSettingsCommitted={refreshGateSettings} section={settingsSection} />
       <FlowDialog
         flow={autoFlow}
         onSmartCancel={handleSmartCancel}

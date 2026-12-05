@@ -44,7 +44,7 @@ export type SmartFillPlatform =
  *
  *  1. Tower Records Japan — official retailer, full item spec on product page.
  *  2. HMV Japan — official retailer, structured spec tables.
- *  3. CDJapan — product pages are directly addressable by catalog number.
+ *  3. CDJapan — search results carry a directly addressable product link.
  *  4. Kojima Rokuon — specialist CD shop with key:value descriptions.
  *  5. Yahoo Shopping — marketplace; useful but less structured.
  *

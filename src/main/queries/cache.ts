@@ -104,7 +104,7 @@ const ENRICHMENT_CACHE_MAX = 500
  * previously cached results incomplete. Old entries are ignored and get
  * dropped on the next disk write.
  */
-export const QUERY_CACHE_VERSION = 6
+export const QUERY_CACHE_VERSION = 7
 const QUERY_CACHE_KEY_PREFIX = `v${QUERY_CACHE_VERSION}:`
 
 const queryResultCache = createTtlCache<string, QueryResult>(CACHE_TTL, QUERY_CACHE_MAX)
@@ -143,7 +143,12 @@ export function cacheQueryResult(catalogNumber: string, result: QueryResult, con
   schedulePersist()
 }
 
-/** Return cached product-page data keyed by product URL, or null. */
+/**
+ * Return cached product-page data keyed by product URL, or null.
+ *
+ * The five LLM-backed Japanese sources no longer fetch product pages, so this
+ * layer is currently unused; its disk segment stays for cache-file compatibility.
+ */
 export function getCachedProductData<T>(platform: Platform, productUrl: string): T | null {
   const cached = (productDetailCache.get(`${platform}:${productUrl}`) as T | undefined) ?? null
   logger.debug('cache', cached ? 'product data cache hit' : 'product data cache miss', { platform, productUrl })
