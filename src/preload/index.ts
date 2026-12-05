@@ -19,6 +19,7 @@ import type { ClipboardImageResult } from '../shared/image'
 import type { FeishuSettings, ListingAccount } from '../shared/types'
 import type {
   ListingArchiveResult,
+  ListingDetailResult,
   ListingBrowserState,
   ListingCoverContext,
   ListingViewBounds,
@@ -137,6 +138,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('updater:install'),
   listListingArchive: (force?: boolean): Promise<ListingArchiveResult> =>
     ipcRenderer.invoke('listing:archive', { force: force === true }),
+  getListingArchiveDetail: (catalogNumber: string, force?: boolean): Promise<ListingDetailResult> =>
+    ipcRenderer.invoke('listing:archive-detail', { catalogNumber, force: force === true }),
   setListingListed: (
     catalogNumber: string,
     listed: boolean,

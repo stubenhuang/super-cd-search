@@ -13,6 +13,10 @@ import { useI18n } from './i18n'
 interface ListingDetailDrawerProps {
   item: ArchivedListing
   busyListed: boolean
+  /** The full row is still being read, or its read failed. */
+  loading?: boolean
+  degraded?: boolean
+  onRetryDetail?: () => void
   onSetListed: (listed: boolean) => void
   onNotice: (text: string, ok: boolean) => void
 }
@@ -35,6 +39,9 @@ const PRICE_LABEL_KEYS = {
 export function ListingDetailDrawer({
   item,
   busyListed,
+  loading = false,
+  degraded = false,
+  onRetryDetail,
   onSetListed,
   onNotice
 }: ListingDetailDrawerProps) {
@@ -54,6 +61,11 @@ export function ListingDetailDrawer({
   const prices = useMemo(() => buildListingReferencePrices(item), [item])
 
   const copy = useCallback(async (text: string) => {
+    // Never copy placeholder detail values while the real row is missing.
+    if (degraded) {
+      onNotice(t('listing.detail.loading'), false)
+      return
+    }
     try {
       await navigator.clipboard.writeText(text)
     } catch {
@@ -67,7 +79,7 @@ export function ListingDetailDrawer({
       document.body.removeChild(textarea)
     }
     onNotice(t('listing.detail.copied'), true)
-  }, [onNotice, t])
+  }, [degraded, onNotice, t])
 
   /** Clickable rows copy their bare value; an empty cell shows a hint instead. */
   const copyValue = useCallback((value: string | null) => {
@@ -86,6 +98,15 @@ export function ListingDetailDrawer({
         <h3>{t('listing.detail.title')}</h3>
         <span className="listing-detail-catalog">{item.catalogNumber}</span>
       </div>
+
+      {(loading || degraded) && (
+        <div className={`listing-detail-status ${degraded ? 'error' : ''}`} aria-live="polite">
+          <span>{degraded ? t('listing.detail.unavailable') : t('listing.detail.loading')}</span>
+          {degraded && onRetryDetail && (
+            <button type="button" onClick={onRetryDetail}>{t('listing.retry')}</button>
+          )}
+        </div>
+      )}
 
       <div className="listing-listed-actions">
         <button
@@ -110,8 +131,8 @@ export function ListingDetailDrawer({
       </div>
 
       <div className="listing-copy-actions">
-        <button type="button" onClick={() => void copy(titleText)}>{t('listing.detail.copyTitle')}</button>
-        <button type="button" onClick={() => void copy(detailText)}>{t('listing.detail.copyDetail')}</button>
+        <button type="button" disabled={degraded} onClick={() => void copy(titleText)}>{t('listing.detail.copyTitle')}</button>
+        <button type="button" disabled={degraded} onClick={() => void copy(detailText)}>{t('listing.detail.copyDetail')}</button>
       </div>
 
       <h4>{t('listing.detail.fields')}</h4>

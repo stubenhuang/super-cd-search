@@ -41,8 +41,7 @@ export type ArchivedListingSummary = Pick<ArchivedListing,
 
 export interface ListingArchiveResult {
   status: 'ok' | 'unconfigured' | 'error'
-  /** Full rows until the summary reader lands; then compact `ArchivedListingSummary[]`. */
-  items: ArchivedListing[]
+  items: ArchivedListingSummary[]
   message?: string
   /** Epoch ms when the main-process cache filled these items; absent on a fresh read or mocked result. */
   fetchedAt?: number | null

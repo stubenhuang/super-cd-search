@@ -8,6 +8,7 @@ import { logger } from '../logger'
 import { broadcastToWindows } from '../window-broadcast'
 import { loadListingArchive } from './archive-list'
 import { normalizeFeishuSettings, readFeishuSettings } from './client'
+import { archiveFieldSetKey, resetArchiveFieldSet } from './field-set'
 
 /**
  * One cached copy of the 汇总表 for the current Feishu config. `loadListingArchive`
@@ -56,10 +57,53 @@ let dirty = false
 let pendingInvalidation = false
 let pendingReason: ListingArchiveInvalidationReason = 'write'
 let lastRevalidateAt = 0
+const invalidationListeners = new Set<() => void>()
 
 /** Never logged or broadcast: this string includes appSecret. */
 function configFingerprint(): string {
-  return JSON.stringify(normalizeFeishuSettings(readFeishuSettings()))
+  return JSON.stringify({
+    config: normalizeFeishuSettings(readFeishuSettings()),
+    fields: archiveFieldSetKey()
+  })
+}
+
+function fieldsPart(key: string): string {
+  try {
+    return (JSON.parse(key) as { fields?: string }).fields ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function configPart(key: string): string {
+  try {
+    return JSON.stringify((JSON.parse(key) as { config?: unknown }).config)
+  } catch {
+    return ''
+  }
+}
+
+/** Allow the first read to populate the field-set snapshot without invalidating itself. */
+function fingerprintMatches(startedKey: string, currentKey = configFingerprint()): boolean {
+  if (startedKey === currentKey) return true
+  return fieldsPart(startedKey) === '' && configPart(startedKey) === configPart(currentKey)
+}
+
+/** Hook used by the detail cache so invalidation clears it in one place. */
+export function addArchiveInvalidationListener(listener: () => void): void {
+  invalidationListeners.add(listener)
+}
+
+/** Trust snapshot for other caches; never expose this beyond the main process. */
+export function getArchiveCacheTrust(): { generation: number; configKey: string; dirty: boolean } {
+  return { generation, configKey: configFingerprint(), dirty }
+}
+
+function notifyInvalidation(): void {
+  // Keep the schema snapshot: clearing it would change configFingerprint and
+  // make the very first post-invalidation read untrusted. getArchiveFieldSet
+  // refreshes itself on config change or TTL expiry.
+  for (const listener of invalidationListeners) listener()
 }
 
 function broadcast(frame: ListingArchiveInvalidation): void {
@@ -73,6 +117,7 @@ function broadcast(frame: ListingArchiveInvalidation): void {
 function applyInvalidation(reason: ListingArchiveInvalidationReason): void {
   entry = null
   generation++
+  notifyInvalidation()
   broadcast({ reason, generation })
 }
 
@@ -132,7 +177,12 @@ async function fetchArchive(
 
     // A write started, settings changed, or another request invalidated the
     // cache while we were reading: never install a half-written snapshot.
-    if (startedGeneration !== generation || configFingerprint() !== key || dirty) {
+    if (startedGeneration !== generation || !fingerprintMatches(key) || dirty) {
+      return { ...result, untrusted: true }
+    }
+    if (result.status === 'ok' && result.fieldSetKey && fieldsPart(key) !== '' && result.fieldSetKey !== fieldsPart(key)) {
+      // The table's columns changed mid-scan; the next read uses the new fingerprint.
+      invalidateListingArchive('fields')
       return { ...result, untrusted: true }
     }
     if (result.status === 'ok') {
@@ -140,7 +190,7 @@ async function fetchArchive(
       // A forced refresh wins over older in-flight reads: bumping the generation
       // here makes their results untrusted when they eventually settle.
       if (mode === 'force') generation++
-      entry = { result, fetchedAt, configKey: key }
+      entry = { result, fetchedAt, configKey: configFingerprint() }
       logger.debug('listing.archive', 'archive cache installed', {
         generation,
         itemCount: result.items.length,
@@ -186,15 +236,16 @@ export async function readListingArchive(
   if (entry && entry.configKey !== key) {
     entry = null
     generation++
+    notifyInvalidation()
     broadcast({ reason: 'settings', generation })
   }
 
   const force = options.force === true
   if (force) {
-    if (inflightForce && inflightForce.configKey === key) return inflightForce.promise
+    if (inflightForce && fingerprintMatches(inflightForce.configKey, key)) return inflightForce.promise
     return startFetch('force', key)
   }
-  if (inflightForce && inflightForce.configKey === key) return inflightForce.promise
+  if (inflightForce && fingerprintMatches(inflightForce.configKey, key)) return inflightForce.promise
 
   const ageMs = entry ? Date.now() - entry.fetchedAt : null
   if (entry && ageMs !== null && ageMs <= ARCHIVE_TTL_MS) {
@@ -202,12 +253,12 @@ export async function readListingArchive(
   }
   if (entry) {
     // stale-while-revalidate: old rows now, background refresh after.
-    if (!inflightSwr || inflightSwr.configKey !== key) {
+    if (!inflightSwr || !fingerprintMatches(inflightSwr.configKey, key)) {
       if (Date.now() - lastRevalidateAt >= SWR_COOLDOWN_MS) startFetch('swr', key)
     }
     return withCacheMetadata(entry.result, entry, true)
   }
-  if (inflightSwr && inflightSwr.configKey === key) return inflightSwr.promise
+  if (inflightSwr && fingerprintMatches(inflightSwr.configKey, key)) return inflightSwr.promise
   return startFetch('ordinary', key)
 }
 
@@ -222,6 +273,8 @@ export function resetListingArchiveCache(): void {
   pendingInvalidation = false
   pendingReason = 'write'
   lastRevalidateAt = 0
+  notifyInvalidation()
+  resetArchiveFieldSet()
 }
 
 /** Test hook: structural state only, never the config fingerprint. */

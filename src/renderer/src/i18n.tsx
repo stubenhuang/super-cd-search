@@ -344,6 +344,8 @@ const zh = {
   'listing.archive.refreshing': '正在后台刷新…',
   'listing.archive.refreshFailed': '刷新失败，仍显示上次数据：{message}',
   'listing.archive.refreshPending': '飞书写入进行中，稍后自动更新',
+  'listing.detail.loading': '详情正在加载…',
+  'listing.detail.unavailable': '详情加载失败，部分内容暂不可用',
   'listing.manageAccounts': '账号管理',
   'listing.loading': '正在读取飞书归档…',
   'listing.empty': '没有找到归档商品',

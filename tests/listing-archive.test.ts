@@ -1,17 +1,24 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { QueryResult } from '../src/shared/types'
 
-const { mockListRecords, mockReadSettings } = vi.hoisted(() => ({
+const { mockListRecords, mockReadSettings, mockListFields } = vi.hoisted(() => ({
   mockListRecords: vi.fn(),
-  mockReadSettings: vi.fn()
+  mockReadSettings: vi.fn(),
+  mockListFields: vi.fn()
 }))
 
 vi.mock('../src/main/feishu/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/feishu/client')>()
-  return { ...actual, listRecords: mockListRecords, readFeishuSettings: mockReadSettings }
+  return {
+    ...actual,
+    listRecords: mockListRecords,
+    listFields: mockListFields,
+    readFeishuSettings: mockReadSettings
+  }
 })
 
 import { loadListingArchive, parseArchiveRecords } from '../src/main/feishu/archive-list'
+import { resetArchiveFieldSet } from '../src/main/feishu/field-set'
 
 const CONFIGured = {
   enabled: true,
@@ -42,6 +49,13 @@ function record(catalog: string, fields: Record<string, unknown>, createdTime?: 
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetArchiveFieldSet()
+  mockListFields.mockResolvedValue([
+    { field_name: '编号', is_primary: true, type: 1 },
+    { field_name: 'resultsJson', is_primary: false, type: 1 },
+    { field_name: '已上架', is_primary: false, type: 7 },
+    { field_name: '最后更新时间', is_primary: false, type: 2 }
+  ])
 })
 
 describe('parseArchiveRecords', () => {
@@ -227,7 +241,14 @@ describe('loadListingArchive', () => {
     ])
     const result = await loadListingArchive()
     expect(result.status).toBe('ok')
-    expect(result.items[0]?.name).toBe('Animals')
+    expect(result.items[0]?.catalogNumber).toBe('SICP-1')
+    // Compact summary: resultsJson is not requested or parsed here.
+    expect(result.items[0]).not.toHaveProperty('results')
+    expect(mockListRecords).toHaveBeenCalledWith(CONFIGured, expect.objectContaining({
+      pageSize: 500,
+      automaticFields: true,
+      fieldNames: expect.arrayContaining(['编号', '已上架', '最后更新时间'])
+    }))
   })
 
   it('degrades to an error status when the API fails', async () => {

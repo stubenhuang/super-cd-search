@@ -71,6 +71,10 @@ describe('preload API', () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('listing:archive', { force: false })
     await api.fetchListingCoverAttachment('tok_1', 64)
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('listing:cover-attachment', 'tok_1', 64)
+    await api.getListingArchiveDetail('A-1', true)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('listing:archive-detail', {
+      catalogNumber: 'A-1', force: true
+    })
   })
 
   it('forwards settings calls to ipcRenderer.invoke', async () => {

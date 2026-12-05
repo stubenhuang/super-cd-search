@@ -1,4 +1,4 @@
-import type { ArchivedListing, ListingArchiveResult } from '../../shared/listing'
+import type { ArchivedListingSummary, ListingArchiveResult } from '../../shared/listing'
 
 /**
  * Pure state machine for the 上架 archive list. Kept outside React so the
@@ -12,7 +12,7 @@ export type ArchiveMode = 'initial' | 'manual' | 'silent'
 
 export interface ArchiveState {
   kind: 'loading' | 'ok' | 'unconfigured' | 'error'
-  items: ArchivedListing[]
+  items: ArchivedListingSummary[]
   message?: string
   /** Epoch ms reported by the main-process cache; null means no timestamp yet. */
   fetchedAt: number | null

@@ -25,7 +25,7 @@ export function intersectFields(desired: readonly string[], actual: ReadonlySet<
 
 /** Synchronous, network-free fingerprint for the archive cache's composite key. */
 export function archiveFieldSetKey(): string {
-  return snapshot?.key ?? 'unknown'
+  return snapshot?.key ?? ''
 }
 
 /** Cached `listFields`; never creates columns (read paths must stay read-only). */

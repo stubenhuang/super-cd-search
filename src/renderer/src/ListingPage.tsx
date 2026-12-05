@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ArchivedListing, ListingAccount, ListingBrowserState } from './electron-api'
+import type { ArchivedListingSummary, ListingAccount, ListingBrowserState } from './electron-api'
 import {
   discogsReleaseUrl,
   emptyBrowserState,
@@ -21,6 +21,13 @@ import {
   type ArchiveMode,
   type ArchiveState
 } from './listing-archive-state'
+import {
+  applyDetailResult,
+  beginDetailLoad,
+  initialDetailState,
+  mergeListingDetail,
+  type DetailState
+} from './listing-detail-state'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import { LISTING_PLATFORMS, LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
@@ -54,7 +61,9 @@ export function ListingPage() {
   const [toTime, setToTime] = useState('')
   const [onlyUnlisted, setOnlyUnlisted] = useState(true)
   const [accounts, setAccounts] = useState<ListingAccount[]>([])
-  const [selected, setSelected] = useState<ArchivedListing | null>(null)
+  const [selected, setSelected] = useState<ArchivedListingSummary | null>(null)
+  /** Full row for the open product, fetched on demand with adjacent prefetches. */
+  const [detail, setDetail] = useState<DetailState>(initialDetailState)
   /**
    * Filtered-list order frozen when the workspace opened. A snapshot keeps
    * 上一张/下一张 stable: marking a product 已上架 drops it out of `filtered`
@@ -79,8 +88,18 @@ export function ListingPage() {
   const unmountedRef = useRef(false)
   const invalidationTimerRef = useRef<number | null>(null)
   const highlightedSeqRef = useRef(-1)
+  const detailSeqRef = useRef(0)
+  const prefetchTimerRef = useRef<number | null>(null)
   const archiveRef = useRef(archive)
   archiveRef.current = archive
+  /** Primitive deps keep the cover-context effect off every render. */
+  const selectedCatalog = selected?.catalogNumber ?? null
+  const selectedCoverUrl = selected?.coverUrl ?? null
+  const selectedAttachmentToken = selected?.coverFileToken ?? null
+  const mergedItem = useMemo(
+    () => selected ? mergeListingDetail(selected, detail.item) : null,
+    [selected, detail.item]
+  )
 
   const showNotice = useCallback((text: string, ok: boolean) => {
     setNotice({ text, ok })
@@ -120,6 +139,23 @@ export function ListingPage() {
     }
   }, [t])
 
+  const loadDetail = useCallback(async (catalog: string, force = false) => {
+    const seq = ++detailSeqRef.current
+    setDetail(previous => beginDetailLoad(previous, catalog, seq))
+    try {
+      const result = await window.electronAPI.getListingArchiveDetail(catalog, force)
+      if (unmountedRef.current || seq !== detailSeqRef.current) return
+      setDetail(previous => applyDetailResult(previous, result, seq))
+    } catch (err) {
+      if (unmountedRef.current || seq !== detailSeqRef.current) return
+      setDetail(previous => applyDetailResult(previous, {
+        status: 'error',
+        item: null,
+        message: err instanceof Error ? err.message : String(err)
+      }, seq))
+    }
+  }, [])
+
   useEffect(() => {
     void loadArchive('initial')
   }, [loadArchive])
@@ -147,9 +183,10 @@ export function ListingPage() {
       invalidationTimerRef.current = window.setTimeout(() => {
         invalidationTimerRef.current = null
         void loadArchive('silent')
+        if (selectedCatalog) void loadDetail(selectedCatalog)
       }, 250)
     })
-  }, [loadArchive])
+  }, [loadArchive, loadDetail, selectedCatalog])
 
   useEffect(() => {
     void window.electronAPI.getListingAccounts().then(setAccounts).catch(() => {})
@@ -190,9 +227,6 @@ export function ListingPage() {
    * deps keep this off every render while still covering item, cover and tab
    * changes; a null selection (backToList) clears the binding.
    */
-  const selectedCatalog = selected?.catalogNumber ?? null
-  const selectedCoverUrl = selected?.coverUrl ?? null
-  const selectedAttachmentToken = selected?.coverFileToken ?? null
   const coverTabId = selected ? browser.activeTabId : null
   useEffect(() => {
     if (selectedCatalog === null) {
@@ -210,6 +244,35 @@ export function ListingPage() {
   useEffect(() => () => {
     void window.electronAPI.setListingCoverContext(null).catch(() => {})
   }, [])
+
+  /** The open product's full row; the drawer renders a merged placeholder meanwhile. */
+  useEffect(() => {
+    if (!selectedCatalog) {
+      setDetail(initialDetailState)
+      return
+    }
+    void loadDetail(selectedCatalog)
+  }, [selectedCatalog, loadDetail])
+
+  /** Warm the main-process LRU for adjacent 上一张/下一张 targets only. */
+  useEffect(() => {
+    if (!selectedCatalog || workspaceOrder.length === 0 || archive.stale) return
+    const index = workspaceOrder.indexOf(selectedCatalog)
+    if (index < 0) return
+    const neighbours = [workspaceOrder[index - 1], workspaceOrder[index + 1]]
+      .filter((catalog): catalog is string => typeof catalog === 'string' && catalog !== selectedCatalog)
+    if (neighbours.length === 0) return
+    prefetchTimerRef.current = window.setTimeout(() => {
+      prefetchTimerRef.current = null
+      for (const catalog of neighbours) {
+        void window.electronAPI.getListingArchiveDetail(catalog).catch(() => {})
+      }
+    }, 120)
+    return () => {
+      if (prefetchTimerRef.current !== null) window.clearTimeout(prefetchTimerRef.current)
+      prefetchTimerRef.current = null
+    }
+  }, [selectedCatalog, workspaceOrder, archive.stale])
 
   /**
    * A WebContentsView always paints above the renderer, so the 账号管理 dialog
@@ -276,7 +339,7 @@ export function ListingPage() {
   }, [focusCatalog, focusSeq, selected, filtered])
 
   /** Enter the workspace from the list, freezing the current filtered order. */
-  const handleSelect = useCallback((item: ArchivedListing) => {
+  const handleSelect = useCallback((item: ArchivedListingSummary) => {
     setCoverProgress(null)
     coverRunRef.current = null
     setWorkspaceOrder(filtered.map(entry => entry.catalogNumber))
@@ -289,7 +352,7 @@ export function ListingPage() {
    * same tabs, same URL, same account, same page state. The cover-context effect
    * re-binds the new product and the main process re-arms its first-image quota.
    */
-  const goToItem = useCallback((item: ArchivedListing) => {
+  const goToItem = useCallback((item: ArchivedListingSummary) => {
     setCoverProgress(null)
     coverRunRef.current = null
     setSelected(item)
@@ -321,7 +384,13 @@ export function ListingPage() {
   /** Explicit action for opening this product's publish page in the active account. */
   const openProductPage = useCallback(async () => {
     if (!activeAccount || !selected) return
-    const releaseUrl = activeAccount.platform === 'discogs' ? discogsReleaseUrl(selected) : null
+    if (activeAccount.platform === 'discogs' && !detail.item) {
+      showNotice(t('listing.detail.loading'), true)
+      return
+    }
+    const releaseUrl = activeAccount.platform === 'discogs' && detail.item
+      ? discogsReleaseUrl(detail.item)
+      : null
     if (activeAccount.platform === 'discogs' && !releaseUrl) {
       showNotice(t('listing.discogs.noRelease'), true)
     }
@@ -333,7 +402,7 @@ export function ListingPage() {
     } catch (err) {
       showNotice(err instanceof Error ? err.message : String(err), false)
     }
-  }, [activeAccount, selected, showNotice, t])
+  }, [activeAccount, detail.item, selected, showNotice, t])
 
   /**
    * Right-hand drawer's 返回列表: the ONLY way back to the list. It closes the
@@ -539,12 +608,17 @@ export function ListingPage() {
                 )}
               </div>
 
-              <ListingDetailDrawer
-                item={selected}
-                busyListed={busyListed}
-                onSetListed={listed => void applyListed(listed)}
-                onNotice={showNotice}
-              />
+              {selected && mergedItem && (
+                <ListingDetailDrawer
+                  item={mergedItem}
+                  loading={detail.kind === 'loading'}
+                  degraded={detail.kind === 'error' || detail.kind === 'not-found'}
+                  onRetryDetail={() => void loadDetail(selected.catalogNumber, true)}
+                  busyListed={busyListed}
+                  onSetListed={listed => void applyListed(listed)}
+                  onNotice={showNotice}
+                />
+              )}
             </div>
 
             <div className="listing-workspace-right">

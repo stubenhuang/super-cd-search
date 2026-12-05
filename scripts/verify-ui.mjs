@@ -1050,7 +1050,7 @@ try {
   // 9. 上架工作区，用 mock 归档数据跑通真实交互。归档 IPC 在主进程被替换，
   //    账号的发布页指向 about:blank，因此既不需要飞书凭证也不访问网络，
   //    但右侧挂的是真实 WebContentsView —— 弹窗让位可以被直接验证。
-  const mockItems = [
+  const mockSummaries = [
     {
       catalogNumber: 'TWSA-1137',
       name: 'Brilliant Naoko Kawai in Concert 2【SACD】',
@@ -1058,16 +1058,7 @@ try {
       coverUrl: null,
       coverFileToken: null,
       status: 'found',
-      details: {
-        label: 'TWSA-1137', format: 'SACD Hybrid', country: 'Japan',
-        released: '2023年01月25日', genre: 'J-Pop'
-      },
-      results: [],
-      condition: '良好',
-      stockLocation: 'xy-1',
       createdAt: Date.now(),
-      priceCNY: 88,
-      priceUSD: 12.5,
       lastUpdated: null,
       listed: false,
       recordId: 'rec-mock-1'
@@ -1079,16 +1070,28 @@ try {
       coverUrl: null,
       coverFileToken: null,
       status: null,
-      details: { label: null, format: null, country: null, released: null, genre: null },
-      results: [],
-      condition: null,
-      stockLocation: null,
       createdAt: Date.now(),
-      priceCNY: null,
-      priceUSD: null,
       lastUpdated: null,
       listed: false,
       recordId: 'rec-mock-2'
+    }
+  ]
+  // Full rows are served by the on-demand detail IPC, not the archive summary.
+  const mockDetails = [
+    {
+      ...mockSummaries[0],
+      details: {
+        label: 'TWSA-1137', format: 'SACD Hybrid', country: 'Japan',
+        released: '2023年01月25日', genre: 'J-Pop'
+      },
+      results: [], condition: '良好', stockLocation: 'xy-1',
+      priceCNY: 88, priceUSD: 12.5
+    },
+    {
+      ...mockSummaries[1],
+      details: { label: null, format: null, country: null, released: null, genre: null },
+      results: [], condition: null, stockLocation: null,
+      priceCNY: null, priceUSD: null
     }
   ]
   const mockAccounts = [
@@ -1098,12 +1101,20 @@ try {
   await window.evaluate(async accounts => {
     await window.electronAPI.setListingAccounts(accounts)
   }, mockAccounts)
-  const archiveMocked = await app.evaluate(({ ipcMain }, items) => {
+  const archiveMocked = await app.evaluate(({ ipcMain }, { summaries, details }) => {
     if (!ipcMain || typeof ipcMain.handle !== 'function') return false
     ipcMain.removeHandler('listing:archive')
-    ipcMain.handle('listing:archive', () => ({ status: 'ok', items }))
+    ipcMain.handle('listing:archive', () => ({ status: 'ok', items: summaries }))
+    ipcMain.removeHandler('listing:archive-detail')
+    globalThis.__detailCalls = []
+    ipcMain.handle('listing:archive-detail', (_event, options) => {
+      const catalog = options?.catalogNumber
+      globalThis.__detailCalls.push(catalog)
+      const item = details.find(entry => entry.catalogNumber === catalog)
+      return item ? { status: 'ok', item } : { status: 'not-found', item: null }
+    })
     return true
-  }, mockItems)
+  }, { summaries: mockSummaries, details: mockDetails })
   check('主进程注入 mock 归档数据（无需飞书 / 网络）', archiveMocked)
 
   await window.locator('.app-tabs button', { hasText: '上架' }).click()

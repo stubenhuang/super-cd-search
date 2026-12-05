@@ -9,6 +9,7 @@ import {
   FEISHU_PRICE_USD_FIELD,
   FEISHU_RESULTS_FIELD,
   FEISHU_STOCK_LOCATION_FIELD,
+  LISTING_SUMMARY_FIELDS,
   parseListedFlag
 } from '../../shared/feishu'
 import {
@@ -30,6 +31,7 @@ import {
   readFeishuSettings,
   type FeishuRecord
 } from './client'
+import { getArchiveFieldSet, intersectFields } from './field-set'
 
 const DETAIL_KEYS = ['label', 'format', 'country', 'released', 'genre'] as const
 const QUERY_STATUSES: ReadonlySet<string> = new Set(['found', 'not_found', 'error', 'challenge'])
@@ -225,10 +227,14 @@ export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedL
   return sortArchivedByTime(out)
 }
 
+/** One full scan of the compact summary columns; never installs half a snapshot. */
+const SUMMARY_PAGE_SIZES = [500, 200, 100] as const
+
 /**
- * Read-only archive listing; failures degrade to an explicit status.
- * This is ALWAYS an unconditional Feishu read: TTL/SWR, in-flight dedupe and
- * invalidation live in `archive-cache.ts`, which is the only production caller.
+ * Unconditional Feishu read of the compact 汇总表 summary. TTL/SWR,
+ * in-flight dedupe and invalidation live in `archive-cache.ts` (the only
+ * production caller). `field_names` is the intersection with real columns:
+ * asking for a column that does not exist yet fails the whole request.
  */
 export async function loadListingArchive(): Promise<ListingArchiveResult> {
   const raw = readFeishuSettings()
@@ -240,8 +246,26 @@ export async function loadListingArchive(): Promise<ListingArchiveResult> {
     }
   }
   try {
-    const records = await listRecords(normalizeFeishuSettings(raw))
-    return { status: 'ok', items: parseArchiveRecords(records) }
+    const settings = normalizeFeishuSettings(raw)
+    const fieldSet = await getArchiveFieldSet(settings)
+    const fieldNames = intersectFields(LISTING_SUMMARY_FIELDS, fieldSet.names)
+    let lastError: unknown = null
+    for (const pageSize of SUMMARY_PAGE_SIZES) {
+      try {
+        const records = await listRecords(settings, {
+          fieldNames, pageSize, automaticFields: true
+        })
+        return { status: 'ok', items: parseSummaryRecords(records), fieldSetKey: fieldSet.key }
+      } catch (err) {
+        // Big pages can hit response-size limits or timeouts: rescan wholesale.
+        lastError = err
+        logger.warn('listing.archive', 'summary scan failed, retrying with smaller pages', {
+          pageSize,
+          error: errorMessage(err)
+        })
+      }
+    }
+    throw lastError ?? new Error('飞书归档读取失败')
   } catch (err) {
     logger.warn('listing.archive', 'failed to load Feishu archive', { error: errorMessage(err) })
     return { status: 'error', items: [], message: errorMessage(err) }

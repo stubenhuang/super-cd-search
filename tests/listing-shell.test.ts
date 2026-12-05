@@ -20,10 +20,12 @@ import { getMainWindow, setMainWindow } from '../src/main/window-ref'
 import { registerListingIpc } from '../src/main/ipc/listing'
 import type { ListingBrowserState } from '../src/shared/listing'
 
-const { mockLoadThumbnail, mockLoadAttachmentImage } = vi.hoisted(() => ({
+const { mockLoadThumbnail, mockLoadAttachmentImage, mockReadListingDetail } = vi.hoisted(() => ({
   mockLoadThumbnail: vi.fn(),
-  mockLoadAttachmentImage: vi.fn()
+  mockLoadAttachmentImage: vi.fn(),
+  mockReadListingDetail: vi.fn()
 }))
+vi.mock('../src/main/feishu/archive-detail', () => ({ readListingDetail: mockReadListingDetail }))
 vi.mock('../src/main/feishu/attachment-thumbnail', async (importOriginal) => ({
   ...await importOriginal<typeof import('../src/main/feishu/attachment-thumbnail')>(),
   loadAttachmentThumbnail: mockLoadThumbnail
@@ -124,6 +126,15 @@ describe('listing IPC', () => {
     mockLoadAttachmentImage.mockResolvedValue({ buffer: Buffer.from([1]), mimeType: 'image/png' })
     expect(await handler('listing:cover-attachment')(null, 'tok_1'))
       .toEqual({ base64: 'AQ==', mimeType: 'image/png' })
+  })
+
+  it('validates the on-demand detail payload', async () => {
+    const detail = handler('listing:archive-detail')
+    expect(await detail(null, null)).toMatchObject({ status: 'error' })
+    expect(await detail(null, [])).toMatchObject({ status: 'error' })
+    mockReadListingDetail.mockResolvedValue({ status: 'ok', item: null })
+    expect(await detail(null, { catalogNumber: 'A-1', force: true })).toMatchObject({ status: 'ok' })
+    expect(mockReadListingDetail).toHaveBeenCalledWith('A-1', { force: true })
   })
 
   it('only accepts real booleans on the overlay channel', () => {

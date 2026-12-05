@@ -151,6 +151,8 @@ export interface IElectronAPI {
   testFeishu: (settings: FeishuSettings) => Promise<FeishuTestResult>
   /** Cached read of archived catalog numbers; force bypasses the TTL/SWR cache. */
   listListingArchive: (force?: boolean) => Promise<ListingArchiveResult>
+  /** Full row for one product, read on demand by the 上架 drawer. */
+  getListingArchiveDetail: (catalogNumber: string, force?: boolean) => Promise<ListingDetailResult>
   /** Toggle one item's 已上架 cell in the Feishu 汇总表. */
   setListingListed: (
     catalogNumber: string,

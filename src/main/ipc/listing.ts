@@ -8,6 +8,7 @@ import {
 } from '../../shared/listing'
 import { loadAttachmentImage } from '../feishu/attachment-image'
 import { loadAttachmentThumbnail, normalizeAttachmentSize } from '../feishu/attachment-thumbnail'
+import { readListingDetail } from '../feishu/archive-detail'
 import { readListingArchive } from '../feishu/archive-cache'
 import { setListingListed } from '../feishu/listed'
 import * as browser from '../listing/browser-shell'
@@ -39,6 +40,18 @@ export function registerListingIpc(): void {
     force: typeof options === 'object' && options !== null && !Array.isArray(options) &&
       (options as Record<string, unknown>).force === true
   }))
+
+  /** Full row for one product, read on demand by the 上架 drawer. */
+  ipcMain.handle('listing:archive-detail', (_event, options?: unknown) => {
+    if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+      return Promise.resolve({ status: 'error', item: null, message: '无效的详情请求' })
+    }
+    const payload = options as Record<string, unknown>
+    return readListingDetail(
+      typeof payload.catalogNumber === 'string' ? payload.catalogNumber : '',
+      { force: payload.force === true }
+    )
+  })
 
   ipcMain.handle('listing:set-listed', (
     _event,

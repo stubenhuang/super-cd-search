@@ -31,7 +31,7 @@ beforeEach(() => {
 describe('field-set snapshot', () => {
   it('intersects desired fields with real columns', () => {
     expect(intersectFields(['编号', 'name', '已上架'], new Set(['编号', 'name']))).toEqual(['编号', 'name'])
-    expect(archiveFieldSetKey()).toBe('unknown')
+    expect(archiveFieldSetKey()).toBe('')
   })
 
   it('caches listFields within the TTL and exposes a stable key', async () => {
@@ -50,7 +50,7 @@ describe('field-set snapshot', () => {
     await getArchiveFieldSet({ ...CONFIG, tableId: 'tblOTHER' })
     expect(mockListFields).toHaveBeenCalledTimes(2)
     resetArchiveFieldSet()
-    expect(archiveFieldSetKey()).toBe('unknown')
+    expect(archiveFieldSetKey()).toBe('')
     await getArchiveFieldSet(CONFIG)
     expect(mockListFields).toHaveBeenCalledTimes(3)
   })

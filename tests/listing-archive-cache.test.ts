@@ -1,13 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ArchivedListing, ListingArchiveResult } from '../src/shared/listing'
 
-const { mockLoad, mockReadSettings, mockBroadcast } = vi.hoisted(() => ({
+const { mockLoad, mockReadSettings, mockBroadcast, mockFieldSetKey } = vi.hoisted(() => ({
   mockLoad: vi.fn(),
   mockReadSettings: vi.fn(),
-  mockBroadcast: vi.fn()
+  mockBroadcast: vi.fn(),
+  mockFieldSetKey: vi.fn()
 }))
 
 vi.mock('../src/main/feishu/archive-list', () => ({ loadListingArchive: mockLoad }))
+vi.mock('../src/main/feishu/field-set', () => ({
+  archiveFieldSetKey: mockFieldSetKey,
+  resetArchiveFieldSet: vi.fn()
+}))
 vi.mock('../src/main/feishu/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/feishu/client')>()
   return { ...actual, readFeishuSettings: mockReadSettings }
@@ -58,6 +63,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-05T10:00:00Z'))
   mockReadSettings.mockReturnValue({ ...CONFIG })
+  mockFieldSetKey.mockReturnValue('KEY1')
   resetListingArchiveCache()
 })
 
@@ -207,6 +213,28 @@ describe('readListingArchive cache', () => {
     expect((await readListingArchive()).status).toBe('unconfigured')
     mockLoad.mockResolvedValueOnce({ status: 'error', items: [], message: 'boom' })
     expect((await readListingArchive()).status).toBe('error')
+    expect(getListingArchiveCacheState().hasEntry).toBe(false)
+  })
+
+  it('accepts a field-set snapshot populated during the first read', async () => {
+    mockFieldSetKey.mockReturnValue('')
+    mockLoad.mockImplementation(async () => {
+      mockFieldSetKey.mockReturnValue('KEY1')
+      return { status: 'ok', items: items('A'), fieldSetKey: 'KEY1' }
+    })
+    expect((await readListingArchive()).untrusted).toBeUndefined()
+    expect((await readListingArchive()).untrusted).toBeUndefined()
+    expect(mockLoad).toHaveBeenCalledTimes(1)
+    expect(getListingArchiveCacheState().hasEntry).toBe(true)
+  })
+
+  it('invalidates with a fields frame when columns change mid-scan', async () => {
+    mockLoad.mockResolvedValueOnce({ status: 'ok', items: items('A'), fieldSetKey: 'KEY1' })
+    await readListingArchive()
+    mockLoad.mockResolvedValueOnce({ status: 'ok', items: items('B'), fieldSetKey: 'KEY2' })
+    const result = await readListingArchive({ force: true })
+    expect(result.untrusted).toBe(true)
+    expect(frames('fields')).toHaveLength(1)
     expect(getListingArchiveCacheState().hasEntry).toBe(false)
   })
 })
