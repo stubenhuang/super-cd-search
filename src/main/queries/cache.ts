@@ -11,7 +11,7 @@ import { logger } from '../logger'
  * 1. Query-result cache – a finished platform lookup for a catalog number is
  *    reused for a day, so re-running the same search never hits the network
  *    (or the browser pool) again.
- * 2. Product-detail cache – detail pages (Kojima/HMV/Yahoo) are keyed by their
+ * 2. Product-detail cache – detail pages (Kojima) are keyed by their
  *    product URL so the same product referenced from different searches is
  *    scraped only once.
  * 3. LLM enrichment cache – smart-generated detail fields are keyed by catalog
@@ -104,7 +104,7 @@ const ENRICHMENT_CACHE_MAX = 500
  * previously cached results incomplete. Old entries are ignored and get
  * dropped on the next disk write.
  */
-export const QUERY_CACHE_VERSION = 6
+export const QUERY_CACHE_VERSION = 7
 const QUERY_CACHE_KEY_PREFIX = `v${QUERY_CACHE_VERSION}:`
 
 const queryResultCache = createTtlCache<string, QueryResult>(CACHE_TTL, QUERY_CACHE_MAX)
@@ -143,7 +143,12 @@ export function cacheQueryResult(catalogNumber: string, result: QueryResult, con
   schedulePersist()
 }
 
-/** Return cached product-page data keyed by product URL, or null. */
+/**
+ * Return cached product-page data keyed by product URL, or null.
+ *
+ * The five LLM-backed Japanese sources no longer fetch product pages, so this
+ * layer is currently unused; its disk segment stays for cache-file compatibility.
+ */
 export function getCachedProductData<T>(platform: Platform, productUrl: string): T | null {
   const cached = (productDetailCache.get(`${platform}:${productUrl}`) as T | undefined) ?? null
   logger.debug('cache', cached ? 'product data cache hit' : 'product data cache miss', { platform, productUrl })

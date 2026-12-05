@@ -5,7 +5,7 @@ import { join } from 'path'
 import { hostname, userInfo } from 'os'
 import electronStore from 'electron-store'
 import type { Settings, LLMSettings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
-import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
+import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, BARCODE_PROVIDERS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { normalizeListingAccounts } from '../../shared/listing'
@@ -48,10 +48,7 @@ const schema = {
           discogs: { type: 'boolean' as const, default: true },
           ebay: { type: 'boolean' as const, default: true },
           kojima: { type: 'boolean' as const, default: true },
-          hmv: { type: 'boolean' as const, default: true },
-          yahoo: { type: 'boolean' as const, default: true },
-          cdjapan: { type: 'boolean' as const, default: true },
-          tower: { type: 'boolean' as const, default: true }
+          cdjapan: { type: 'boolean' as const, default: true }
         },
         default: {}
       }
@@ -276,7 +273,13 @@ export function getSettings(): Settings {
     lanEnabled: store.get('lanEnabled') as boolean || undefined,
     lanHost: store.get('lanHost') as string || undefined,
     lanPort: store.get('lanPort') as number || undefined,
-    barcodeProviders: store.get('barcodeProviders') as BarcodeProvider[] || DEFAULT_BARCODE_PROVIDERS,
+    // Old provider ids are dropped here so the settings UI never shows a
+    // supplier that no longer exists; an all-stale list self-heals to defaults.
+    barcodeProviders: (() => {
+      const stored = store.get('barcodeProviders') as BarcodeProvider[] | undefined
+      const allowed = (stored ?? []).filter(p => BARCODE_PROVIDERS.includes(p))
+      return allowed.length > 0 ? allowed : DEFAULT_BARCODE_PROVIDERS
+    })(),
     lastExportDirectory: store.get('lastExportDirectory') as string || undefined,
     autoUpdateEnabled: store.get('autoUpdateEnabled') !== false,
     listingAccounts: normalizeListingAccounts(store.get('listingAccounts'))

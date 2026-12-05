@@ -23,10 +23,7 @@ export type Platform =
   | 'discogs'
   | 'ebay'
   | 'kojima'
-  | 'hmv'
-  | 'yahoo'
   | 'cdjapan'
-  | 'tower'
   | 'xianyu'
   | 'taobao'
 
@@ -96,10 +93,7 @@ export interface LLMSettings {
     discogs: boolean
     ebay: boolean
     kojima: boolean
-    hmv: boolean
-    yahoo: boolean
     cdjapan: boolean
-    tower: boolean
   }
 }
 
@@ -128,7 +122,7 @@ export interface LanServerStatus {
 }
 
 /** Sources that can translate a CD barcode into a catalog number. */
-export type BarcodeProvider = 'discogs' | 'tower' | 'hmv' | 'yahoo'
+export type BarcodeProvider = 'discogs'
 
 export type BarcodeCandidateConfidence = 'high' | 'low'
 

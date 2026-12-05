@@ -8,10 +8,7 @@ export const PLATFORMS: Platform[] = [
   'discogs',
   'ebay',
   'kojima',
-  'hmv',
-  'yahoo',
   'cdjapan',
-  'tower',
   'xianyu',
   'taobao'
 ]
@@ -27,10 +24,7 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   discogs: 'Discogs',
   ebay: 'eBay',
   kojima: 'Kojima Rokuon',
-  hmv: 'HMV Japan',
-  yahoo: 'Yahoo Shopping',
   cdjapan: 'CDJapan',
-  tower: 'Tower Records Japan',
   xianyu: '闲鱼',
   taobao: '淘宝'
 }
@@ -51,20 +45,12 @@ export function platformLabel(platform: Platform): string {
  */
 export const DEFAULT_SEARCH_PLATFORMS: Platform[] = ['discogs', 'ebay']
 
-/** All barcode -> catalog-number providers in their default priority order. */
-export const BARCODE_PROVIDERS: BarcodeProvider[] = [
-  'discogs',
-  'tower',
-  'hmv',
-  'yahoo'
-]
+/** Barcode -> catalog-number providers in their default priority order. */
+export const BARCODE_PROVIDERS: BarcodeProvider[] = ['discogs']
 
 export const DEFAULT_BARCODE_PROVIDERS: BarcodeProvider[] = [...BARCODE_PROVIDERS]
 
 export const BARCODE_PROVIDER_LABELS: Record<BarcodeProvider, string> = {
-  discogs: 'Discogs',
-  tower: 'Tower Records Japan',
-  hmv: 'HMV Japan',
-  yahoo: 'Yahoo Shopping'
+  discogs: 'Discogs'
 }
 

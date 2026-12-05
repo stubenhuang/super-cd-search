@@ -3,12 +3,7 @@ import { getSetting } from '../settings'
 import { BARCODE_PROVIDERS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import type { BarcodeCatalogCandidate, BarcodeProvider } from '../../shared/types'
 import { logger } from '../logger'
-import {
-  resolveDiscogsBarcode,
-  resolveHmvBarcode,
-  resolveTowerBarcode,
-  resolveYahooBarcode
-} from './providers'
+import { resolveDiscogsBarcode } from './providers'
 
 export type BarcodeProviderOutcome =
   | { status: 'found'; candidate: BarcodeCatalogCandidate }
@@ -27,10 +22,7 @@ export type BarcodeResolution =
   | { status: 'error'; message: string }
 
 export const barcodeResolvers: Record<BarcodeProvider, BarcodeProviderResolver> = {
-  discogs: resolveDiscogsBarcode,
-  tower: resolveTowerBarcode,
-  hmv: resolveHmvBarcode,
-  yahoo: resolveYahooBarcode
+  discogs: resolveDiscogsBarcode
 }
 
 export function getConfiguredBarcodeProviders(): BarcodeProvider[] {

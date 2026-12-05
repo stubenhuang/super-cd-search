@@ -58,13 +58,10 @@ export function shouldSkipCertificateVerification(hostname: string): boolean {
 function getReferer(url: string): string {
   const hostname = new URL(url).hostname
 
-  if (hostname.includes('hmv.co.jp')) return 'https://www.hmv.co.jp/'
   if (hostname.includes('kojimarokuon.com')) return 'https://kojimarokuon.com/'
-  if (hostname.includes('shopping.yahoo.co.jp')) return 'https://shopping.yahoo.co.jp/'
   if (hostname.includes('discogs.com')) return 'https://www.discogs.com/'
   if (hostname.includes('ebay')) return 'https://www.ebay.com/'
   if (hostname.includes('cdjapan.co.jp')) return 'https://www.cdjapan.co.jp/'
-  if (hostname.includes('tower.jp')) return 'https://tower.jp/'
   if (hostname.includes('goofish.com')) return 'https://www.goofish.com/'
   // alicdn hosts both taobao and goofish product images.
   if (hostname.includes('alicdn.com')) return 'https://www.taobao.com/'

@@ -14,11 +14,13 @@ interface SettingsPanelProps {
   onClose: () => void
   /** Section selected when the panel opens. */
   section?: SectionKey
+  /** Notifies the parent after a successful save/import so it can refresh gates. */
+  onSettingsCommitted?: () => void
 }
 
 export type SectionKey = 'api' | 'proxy' | 'barcode' | 'apify' | 'feishu' | 'llm' | 'backup' | 'about'
 
-export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) {
+export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }: SettingsPanelProps) {
   const { t } = useI18n()
   const [activeSection, setActiveSection] = useState<SectionKey>('api')
   const [discogsToken, setDiscogsToken] = useState('')
@@ -35,10 +37,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
   const [llmPlatformDiscogs, setLlmPlatformDiscogs] = useState(true)
   const [llmPlatformEbay, setLlmPlatformEbay] = useState(true)
   const [llmPlatformKojima, setLlmPlatformKojima] = useState(true)
-  const [llmPlatformHmv, setLlmPlatformHmv] = useState(true)
-  const [llmPlatformYahoo, setLlmPlatformYahoo] = useState(true)
   const [llmPlatformCdjapan, setLlmPlatformCdjapan] = useState(true)
-  const [llmPlatformTower, setLlmPlatformTower] = useState(true)
   const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
   const [apify, setApify] = useState<ApifySettings>(DEFAULT_APIFY_SETTINGS)
   const [feishu, setFeishu] = useState<FeishuSettings>(DEFAULT_FEISHU_SETTINGS)
@@ -101,10 +100,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
     setLlmPlatformDiscogs(llm?.platformEnabled?.discogs ?? true)
     setLlmPlatformEbay(llm?.platformEnabled?.ebay ?? true)
     setLlmPlatformKojima(llm?.platformEnabled?.kojima ?? true)
-    setLlmPlatformHmv(llm?.platformEnabled?.hmv ?? true)
-    setLlmPlatformYahoo(llm?.platformEnabled?.yahoo ?? true)
     setLlmPlatformCdjapan(llm?.platformEnabled?.cdjapan ?? true)
-    setLlmPlatformTower(llm?.platformEnabled?.tower ?? true)
     setAutoSmartGenerate(settings.autoSmartGenerate ?? false)
     setApify({ ...DEFAULT_APIFY_SETTINGS, ...settings.apify })
     setFeishu({ ...DEFAULT_FEISHU_SETTINGS, ...settings.feishu })
@@ -149,6 +145,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
       if (result.status === 'ok') {
         setBackupImportPassword('')
         await loadSettings()
+        onSettingsCommitted?.()
         setToast({ kind: 'success', text: t('backup.importDone') })
       } else if (result.status === 'error') {
         const message = backupErrorMessage(result) ?? t('backup.error.io')
@@ -186,14 +183,12 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
             discogs: llmPlatformDiscogs,
             ebay: llmPlatformEbay,
             kojima: llmPlatformKojima,
-            hmv: llmPlatformHmv,
-            yahoo: llmPlatformYahoo,
-            cdjapan: llmPlatformCdjapan,
-            tower: llmPlatformTower
+            cdjapan: llmPlatformCdjapan
           }
         }
       })
       window.electronAPI.log('debug', 'settings', 'settings saved', { llmEnabled, llmModel, llmApiBaseUrl })
+      onSettingsCommitted?.()
       // Saving is the commit action: close the panel right away (a success
       // toast would vanish with it anyway). Failures keep the panel open with
       // an error toast so the user can retry.
@@ -783,26 +778,6 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
                   <span className="st-check-box"></span>
                   <span className="st-check-name">Kojima</span>
                 </label>
-                <label className={`st-check-item ${llmPlatformHmv ? 'checked' : ''}`}>
-                  <input
-                    type="checkbox"
-                    checked={llmPlatformHmv}
-                    onChange={e => setLlmPlatformHmv(e.target.checked)}
-                    disabled={!llmEnabled}
-                  />
-                  <span className="st-check-box"></span>
-                  <span className="st-check-name">HMV</span>
-                </label>
-                <label className={`st-check-item ${llmPlatformYahoo ? 'checked' : ''}`}>
-                  <input
-                    type="checkbox"
-                    checked={llmPlatformYahoo}
-                    onChange={e => setLlmPlatformYahoo(e.target.checked)}
-                    disabled={!llmEnabled}
-                  />
-                  <span className="st-check-box"></span>
-                  <span className="st-check-name">Yahoo</span>
-                </label>
                 <label className={`st-check-item ${llmPlatformCdjapan ? 'checked' : ''}`}>
                   <input
                     type="checkbox"
@@ -812,16 +787,6 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
                   />
                   <span className="st-check-box"></span>
                   <span className="st-check-name">CDJapan</span>
-                </label>
-                <label className={`st-check-item ${llmPlatformTower ? 'checked' : ''}`}>
-                  <input
-                    type="checkbox"
-                    checked={llmPlatformTower}
-                    onChange={e => setLlmPlatformTower(e.target.checked)}
-                    disabled={!llmEnabled}
-                  />
-                  <span className="st-check-box"></span>
-                  <span className="st-check-name">Tower</span>
                 </label>
               </div>
             </div>

@@ -25,7 +25,7 @@ describe('DEFAULT_SEARCH_PLATFORMS', () => {
 describe('PLATFORMS', () => {
   it('lists every source offered by the search-page picker', () => {
     expect(PLATFORMS).toEqual([
-      'discogs', 'ebay', 'kojima', 'hmv', 'yahoo', 'cdjapan', 'tower', 'xianyu', 'taobao'
+      'discogs', 'ebay', 'kojima', 'cdjapan', 'xianyu', 'taobao'
     ])
   })
 })

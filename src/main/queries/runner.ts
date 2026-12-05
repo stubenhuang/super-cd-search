@@ -16,7 +16,7 @@ import { logger } from '../logger'
  * copies had already drifted in how they worded the error fallback.
  *
  * Per-platform differences are configuration, not structure:
- * - `tag` keeps the log tags (`queries.tower`, …) unchanged;
+ * - `tag` keeps the log tags (`queries.cdjapan`, …) unchanged;
  * - `cacheContext` namespaces cache entries per lookup variant (undefined →
  *   `default`, which is what `cache.ts` already defaults to);
  * - `run` holds the platform-specific scrape, including the API→web fallbacks
@@ -27,7 +27,7 @@ import { logger } from '../logger'
 
 export interface PlatformQueryConfig {
   platform: Platform
-  /** Log tag, e.g. `'queries.tower'`. */
+  /** Log tag, e.g. `'queries.cdjapan'`. */
   tag: string
   /** Cache namespace; omit for the default context. */
   cacheContext?: string

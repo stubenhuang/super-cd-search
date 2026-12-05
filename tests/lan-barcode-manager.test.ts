@@ -80,10 +80,10 @@ describe('handleLanBarcodeLookup', () => {
       candidate: {
         catalogNumber: 'TOCP-53001',
         title: 'Artist - Album',
-        source: 'tower',
+        source: 'kojima',
         confidence: 'high'
       },
-      attemptedSources: ['discogs', 'tower']
+      attemptedSources: ['discogs', 'kojima']
     })
 
     expect(await handleLanBarcodeLookup('4988006812345')).toMatchObject({ status: 'added' })
@@ -103,10 +103,10 @@ describe('handleLanBarcodeLookup', () => {
       candidate: {
         catalogNumber: 'TOCP-53001',
         title: 'Artist - Album',
-        source: 'tower',
+        source: 'kojima',
         confidence: 'high'
       },
-      attemptedSources: ['discogs', 'tower']
+      attemptedSources: ['discogs', 'kojima']
     })
 
     const response = await handleLanBarcodeLookup('4988006812345')
@@ -115,7 +115,7 @@ describe('handleLanBarcodeLookup', () => {
       barcode: '4988006812345',
       catalogNumber: 'TOCP-53001',
       title: 'Artist - Album',
-      source: 'tower'
+      source: 'kojima'
     })
     expect(send).toHaveBeenCalledWith('lan:catalog-added', {
       catalogNumber: 'TOCP-53001',
@@ -130,10 +130,10 @@ describe('handleLanBarcodeLookup', () => {
     mockResolveBarcodeCatalogCached.mockResolvedValue({
       status: 'candidates',
       candidates: [
-        { catalogNumber: 'WPCS-11100', title: 'Luminosa', source: 'tower', confidence: 'low' },
-        { catalogNumber: 'WPCS-11100', title: 'Luminosa', source: 'hmv', confidence: 'low' }
+        { catalogNumber: 'WPCS-11100', title: 'Luminosa', source: 'kojima', confidence: 'low' },
+        { catalogNumber: 'WPCS-11100', title: 'Luminosa', source: 'cdjapan', confidence: 'low' }
       ],
-      attemptedSources: ['discogs', 'tower', 'hmv']
+      attemptedSources: ['discogs', 'kojima', 'cdjapan']
     })
 
     const response = await handleLanBarcodeLookup('4943674029365')
@@ -143,7 +143,7 @@ describe('handleLanBarcodeLookup', () => {
     const send = vi.fn()
     vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow(send) as never])
     const selected = await handleLanBarcodeSelection('4943674029365', 'WPCS-11100')
-    expect(selected).toMatchObject({ status: 'added', catalogNumber: 'WPCS-11100', source: 'tower' })
+    expect(selected).toMatchObject({ status: 'added', catalogNumber: 'WPCS-11100', source: 'kojima' })
     expect(send).toHaveBeenCalledWith('lan:catalog-added', {
       catalogNumber: 'WPCS-11100',
       title: 'Luminosa'
@@ -164,13 +164,13 @@ describe('handleLanBarcodeLookup', () => {
     vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([mockDesktopWindow() as never])
     setLanSearchAvailability(true)
 
-    mockResolveBarcodeCatalogCached.mockResolvedValue({ status: 'no_token', attemptedSources: ['discogs', 'tower'] })
+    mockResolveBarcodeCatalogCached.mockResolvedValue({ status: 'no_token', attemptedSources: ['discogs', 'kojima'] })
     expect(await handleLanBarcodeLookup('4988006812345')).toMatchObject({
       status: 'no_token',
       message: expect.stringContaining('Token')
     })
 
-    mockResolveBarcodeCatalogCached.mockResolvedValue({ status: 'not_found', attemptedSources: ['discogs', 'tower'] })
+    mockResolveBarcodeCatalogCached.mockResolvedValue({ status: 'not_found', attemptedSources: ['discogs', 'kojima'] })
     expect(await handleLanBarcodeLookup('4988006812345')).toMatchObject({
       status: 'not_found',
       message: expect.stringContaining('未找到')

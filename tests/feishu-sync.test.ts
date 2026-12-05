@@ -219,8 +219,8 @@ describe('syncToFeishu', () => {
   it('reads back the archive and merges it into resultsJson by platform', async () => {
     setSetting('feishu', CONFIG)
     const archived: QueryResult = {
-      platform: 'hmv', name: 'Archived', artist: 'A', priceMin: 30, priceMax: 40,
-      coverUrl: 'https://img/hmv.jpg', link: 'https://hmv/a', status: 'found'
+      platform: 'cdjapan', name: 'Archived', artist: 'A', priceMin: 30, priceMax: 40,
+      coverUrl: 'https://img/cdjapan.jpg', link: 'https://cdjapan/a', status: 'found'
     }
     mockFindArchivedResults.mockResolvedValue(new Map([['X-1', JSON.stringify([archived])]]))
 
@@ -232,7 +232,7 @@ describe('syncToFeishu', () => {
     )
     const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, string>>
     const parsed = JSON.parse(created[0].resultsJson) as QueryResult[]
-    expect(parsed.map(r => r.platform)).toEqual(['discogs', 'hmv'])
+    expect(parsed.map(r => r.platform)).toEqual(['discogs', 'cdjapan'])
   })
 
   it('retries a transient archive read failure once', async () => {

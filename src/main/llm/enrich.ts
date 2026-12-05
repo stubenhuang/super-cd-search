@@ -19,10 +19,7 @@ import { buildDetailFillPrompt } from './prompt'
 import { createAbortError, gotoWithAbort, throwIfAborted } from '../browser/abort'
 import { logger } from '../logger'
 import { queryKojima } from '../queries/kojima'
-import { queryHmv } from '../queries/hmv'
-import { queryYahoo } from '../queries/yahoo'
 import { queryCdjapan } from '../queries/cdjapan'
-import { queryTower } from '../queries/tower'
 import { getCachedEnrichment, cacheEnrichment } from '../queries/cache'
 
 /**
@@ -31,10 +28,7 @@ import { getCachedEnrichment, cacheEnrichment } from '../queries/cache'
  */
 export type SmartFillPlatform =
   | 'kojima'
-  | 'hmv'
-  | 'yahoo'
   | 'cdjapan'
-  | 'tower'
 
 /**
  * On-demand LLM enrichment source order.
@@ -42,35 +36,23 @@ export type SmartFillPlatform =
  * Ordered by how reliable each Japanese source is for structured release
  * metadata (label/format/country/release date/genre):
  *
- *  1. Tower Records Japan — official retailer, full item spec on product page.
- *  2. HMV Japan — official retailer, structured spec tables.
- *  3. CDJapan — product pages are directly addressable by catalog number.
- *  4. Kojima Rokuon — specialist CD shop with key:value descriptions.
- *  5. Yahoo Shopping — marketplace; useful but less structured.
+ *  1. CDJapan — search results carry a directly addressable product link.
+ *  2. Kojima Rokuon — specialist CD shop with key:value descriptions.
  *
  * Discogs and eBay are intentionally excluded from the smart-fill flow.
  */
 export const SMART_FILL_PLATFORM_PRIORITY: SmartFillPlatform[] = [
-  'tower',
-  'hmv',
   'cdjapan',
-  'kojima',
-  'yahoo'
+  'kojima'
 ]
 
 const QUERY_FUNCTIONS: Record<SmartFillPlatform, (catalogNumber: string, signal?: AbortSignal) => Promise<QueryResult>> = {
-  tower: queryTower,
-  hmv: queryHmv,
   cdjapan: queryCdjapan,
-  kojima: queryKojima,
-  yahoo: queryYahoo
+  kojima: queryKojima
 }
 
 /** Every LLM source is a Japanese retailer, so they all share one header set. */
 const PLATFORM_HEADERS: Partial<Record<Platform, Record<string, string>>> = {
-  hmv: JA_ACCEPT_LANGUAGE,
-  yahoo: JA_ACCEPT_LANGUAGE,
-  tower: JA_ACCEPT_LANGUAGE,
   kojima: JA_ACCEPT_LANGUAGE,
   cdjapan: JA_ACCEPT_LANGUAGE
 }

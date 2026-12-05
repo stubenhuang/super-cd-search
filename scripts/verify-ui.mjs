@@ -675,13 +675,19 @@ try {
   await sourceTrigger.click()
   await window.waitForTimeout(200)
   const sourceLabels = await window.locator('.search-source-option-name').allInnerTexts()
-  check('搜索源下拉列出 9 个平台并包含闲鱼与淘宝',
-    sourceLabels.length === 9 && sourceLabels.includes('闲鱼') && sourceLabels.includes('淘宝'),
+  check('搜索源下拉列出 6 个平台并包含闲鱼与淘宝',
+    sourceLabels.length === 6 && sourceLabels.includes('闲鱼') && sourceLabels.includes('淘宝'),
     JSON.stringify(sourceLabels))
   check('付费搜索源带「按次计费」标记',
     (await window.locator('.search-source-paid').count()) === 2)
   check('默认勾选 Discogs 与 eBay',
     (await window.locator('.search-source-option input[type="checkbox"]:checked').count()) === 2)
+  // The two LLM-backed Japanese sources require both an LLM and a proxy.
+  // With neither configured they stay in the list but cannot be selected.
+  check('未开启 LLM 与代理时 2 个日本站搜索源置灰',
+    (await window.locator('.search-source-option input[type="checkbox"]:disabled').count()) === 2)
+  check('置灰的搜索源带「需 LLM+代理」标记',
+    (await window.locator('.search-source-gated').count()) === 2)
   // The picker sits low in the left panel: the last option must not be clipped.
   const lastOptionBox = await window.locator('.search-source-option', { hasText: '淘宝' }).boundingBox()
   const toolsBox = await window.locator('.search-source-tools').boundingBox()
@@ -1520,8 +1526,7 @@ try {
       apiKey: 'smoke-only',
       model: 'smoke-only',
       platformEnabled: {
-        discogs: true, ebay: true, kojima: true, hmv: true,
-        yahoo: true, cdjapan: true, tower: true
+        discogs: true, ebay: true, kojima: true, cdjapan: true
       }
     }
   }))

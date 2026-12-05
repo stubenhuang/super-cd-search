@@ -109,9 +109,9 @@ describe('query result cache', () => {
   })
 
   it('isolates entries per query context', () => {
-    cacheQueryResult('UCCG-90530', found('hmv'), 'fast')
-    expect(getCachedQueryResult('hmv', 'UCCG-90530', 'fast')?.name).toBe('Album')
-    expect(getCachedQueryResult('hmv', 'UCCG-90530', 'full')).toBeNull()
+    cacheQueryResult('UCCG-90530', found('cdjapan'), 'fast')
+    expect(getCachedQueryResult('cdjapan', 'UCCG-90530', 'fast')?.name).toBe('Album')
+    expect(getCachedQueryResult('cdjapan', 'UCCG-90530', 'full')).toBeNull()
   })
 
   it('never caches error results', () => {
@@ -132,7 +132,7 @@ describe('query result cache', () => {
 
   it('never caches challenge results', () => {
     const challengeResult: QueryResult = {
-      platform: 'hmv',
+      platform: 'cdjapan',
       name: null,
       artist: null,
       priceMin: null,
@@ -143,7 +143,7 @@ describe('query result cache', () => {
       error: '需要验证'
     }
     cacheQueryResult('X-1', challengeResult)
-    expect(getCachedQueryResult('hmv', 'X-1')).toBeNull()
+    expect(getCachedQueryResult('cdjapan', 'X-1')).toBeNull()
   })
 })
 
@@ -159,18 +159,18 @@ describe('product detail cache', () => {
   })
 
   it('isolates entries per platform', () => {
-    cacheProductData('hmv', 'https://www.hmv.co.jp/product/1', { price: 1 })
-    expect(getCachedProductData('yahoo', 'https://www.hmv.co.jp/product/1')).toBeNull()
+    cacheProductData('cdjapan', 'https://www.cdjapan.co.jp/product/1', { price: 1 })
+    expect(getCachedProductData('kojima', 'https://www.cdjapan.co.jp/product/1')).toBeNull()
   })
 
   it('clearAllCaches clears every cache', () => {
-    cacheProductData('yahoo', 'https://shopping.yahoo.co.jp/p/1', { format: 'CD' })
-    cacheQueryResult('X-1', found('yahoo', 'Album X'))
+    cacheProductData('kojima', 'https://kojimarokuon.com/p/1', { format: 'CD' })
+    cacheQueryResult('X-1', found('kojima', 'Album X'))
     cacheEnrichment('X-1', { label: 'L', format: 'CD', country: null, released: null, genre: null })
     clearAllCaches()
 
-    expect(getCachedProductData('yahoo', 'https://shopping.yahoo.co.jp/p/1')).toBeNull()
-    expect(getCachedQueryResult('yahoo', 'X-1')).toBeNull()
+    expect(getCachedProductData('kojima', 'https://kojimarokuon.com/p/1')).toBeNull()
+    expect(getCachedQueryResult('kojima', 'X-1')).toBeNull()
     expect(getCachedEnrichment('X-1')).toBeNull()
   })
 })
@@ -228,12 +228,12 @@ describe('disk persistence', () => {
 
   it('persists product details and restores them', () => {
     initCachePersistence(dir)
-    cacheProductData('hmv', 'https://www.hmv.co.jp/product/9', { format: 'CD' })
+    cacheProductData('cdjapan', 'https://www.cdjapan.co.jp/product/9', { format: 'CD' })
     flushCacheToDisk()
 
     clearAllCaches()
     initCachePersistence(dir)
-    expect(getCachedProductData<{ format: string }>('hmv', 'https://www.hmv.co.jp/product/9')).toEqual({ format: 'CD' })
+    expect(getCachedProductData<{ format: string }>('cdjapan', 'https://www.cdjapan.co.jp/product/9')).toEqual({ format: 'CD' })
   })
 
   it('persists LLM enrichment details and restores them', () => {

@@ -179,10 +179,7 @@ export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
   discogs: ['id', 'title', 'catno', 'year', 'format', 'cover_image', 'uri', 'communityHave', 'communityWant'],
   ebay: ['title', 'imageUrl', 'itemWebUrl', 'priceValue', 'priceCurrency', 'priceText'],
   kojima: ['name', 'coverUrl', 'link', 'price'],
-  hmv: ['name', 'artist', 'coverUrl', 'link', 'priceText'],
-  yahoo: ['name', 'link', 'coverUrl', 'priceText', 'storeName'],
   cdjapan: ['name', 'artist', 'coverUrl', 'releaseDate', 'priceText', 'priceCurrency', 'format'],
-  tower: ['name', 'artist', 'coverUrl', 'link', 'priceText', 'format', 'released', 'label', 'country'],
   xianyu: ['title', 'priceCNY', 'url', 'coverUrl'],
   taobao: ['title', 'priceCNY', 'url', 'coverUrl']
 }
@@ -192,10 +189,7 @@ export const PLATFORM_TABLE_IMAGE_FIELDS: Record<Platform, string> = {
   discogs: 'cover_image',
   ebay: 'imageUrl',
   kojima: 'coverUrl',
-  hmv: 'coverUrl',
-  yahoo: 'coverUrl',
   cdjapan: 'coverUrl',
-  tower: 'coverUrl',
   xianyu: 'coverUrl',
   taobao: 'coverUrl'
 }

@@ -1,8 +1,8 @@
 /**
  * Accept-Language headers shared by the browser-driving modules.
  *
- * The Japanese retailers (Tower / HMV / Yahoo / Kojima / CDJapan) and the
- * barcode providers serve a localized page that is still parseable in English,
+ * The Japanese retailers (Kojima / CDJapan) and the barcode providers serve
+ * a localized page that is still parseable in English,
  * so they all use the same `ja,en` string. Keeping one constant per language
  * stops the literal drifting between the query modules, the barcode providers
  * and the LLM enrichment sources.

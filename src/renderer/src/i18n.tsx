@@ -37,6 +37,10 @@ const zh = {
   'searchSources.clear': '清空',
   'searchSources.paid': '按次计费',
   'searchSources.paidHint': '需要在「淘宝 / 闲鱼 (Apify)」中配置 Token，按次计费',
+  'searchSources.gated': '需 LLM+代理',
+  'searchSources.reason.llm': '需在「设置 → LLM 智能生成」中启用并配置 API 凭证，才能选择该搜索源',
+  'searchSources.reason.platform': '该搜索源在「设置 → LLM 智能生成」的平台选择中被停用',
+  'searchSources.reason.proxy': '需在「设置 → 代理」中启用并填写 SOCKS 代理地址与端口',
   'search.button': '搜索',
   'search.searching': '搜索中...',
   'search.cancelling': '取消中...',
@@ -210,8 +214,8 @@ const zh = {
   'llm.apiBaseUrlHint': '可填服务商根地址或 /v1 地址（如 https://api.deepseek.com）；也可直接填完整的 .../chat/completions 地址',
   'llm.apiKey': 'API Key',
   'llm.model': 'Model',
-  'llm.platformSelection': '智能生成数据源',
-  'llm.smartSourcesHint': '智能生成固定排除 Discogs 与 eBay；只会逐个分析能搜索到商品的来源。',
+  'llm.platformSelection': '智能生成数据源 / 搜索源准入',
+  'llm.smartSourcesHint': '智能生成固定排除 Discogs 与 eBay；只会逐个分析能搜索到商品的来源。这 2 个日本站同时是搜索页的搜索源：停用某个平台后，该平台在「搜索源」下拉中会置灰且不会被查询（还需启用 LLM 与代理）。',
 
   // Apify search sources
   'apify.desc': '淘宝按「艺人名 + 专辑名」关键词搜索、闲鱼以图搜物，均通过 Apify 云端 Actor 运行，按次计费，且都在文字源跑完后才执行。请先在搜索页的「搜索源」下拉中勾选对应平台并填写 Apify API Token。淘宝取文字源结果里的艺人/专辑名拼成 keyword，两者都缺则跳过、不发起付费搜索；闲鱼会自动下载文字搜索结果的第一张封面图并以 base64 传入。两个源都把第一条 item 的图片作为结果卡片封面。',

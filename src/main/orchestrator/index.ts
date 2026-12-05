@@ -1,24 +1,33 @@
 import { queryDiscogs } from '../queries/discogs'
 import { queryEbay } from '../queries/ebay'
 import { queryKojima } from '../queries/kojima'
-import { queryHmv } from '../queries/hmv'
-import { queryYahoo } from '../queries/yahoo'
 import { queryCdjapan } from '../queries/cdjapan'
-import { queryTower } from '../queries/tower'
 import { queryXianyu } from '../queries/xianyu'
 import { queryTaobao } from '../queries/taobao'
 import { notFound } from '../queries/types'
 import { normalizeCatalogNumber } from '../../shared/utils'
 import { PLATFORMS, IMAGE_PLATFORMS, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
+import { filterAllowedPlatforms, type GateSettings } from '../../shared/search-sources'
 import { QueryEvents } from '../../shared/events'
 import { MAX_SEARCH_INPUT_CATALOGS } from '../../shared/search'
 import { logger } from '../logger'
 import { downloadImage } from '../image'
 import { broadcastToWindows } from '../window-broadcast'
 import { loadArchivedFoundResults } from '../feishu/archived'
-import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
+import { getSetting } from '../settings'
+import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform, LLMSettings } from '../../shared/types'
 
 const MAX_CONCURRENT_CATALOGS = 3
+
+/** Read the gate inputs the same way the browser pool / throttle / image do. */
+function readGateSettings(): GateSettings {
+  return {
+    llm: getSetting('llm') as LLMSettings | undefined,
+    proxyEnabled: getSetting('proxyEnabled'),
+    proxyHost: getSetting('proxyHost'),
+    proxyPort: getSetting('proxyPort')
+  }
+}
 
 export type { BatchQueryProgress, BatchQueryResult }
 
@@ -155,10 +164,7 @@ async function queryAllPlatforms(
     { name: 'discogs', query: () => queryDiscogs(catalogNumber, signal) },
     { name: 'ebay', query: () => queryEbay(catalogNumber, signal) },
     { name: 'kojima', query: () => queryKojima(catalogNumber, signal) },
-    { name: 'hmv', query: () => queryHmv(catalogNumber, signal) },
-    { name: 'yahoo', query: () => queryYahoo(catalogNumber, signal) },
-    { name: 'cdjapan', query: () => queryCdjapan(catalogNumber, signal) },
-    { name: 'tower', query: () => queryTower(catalogNumber, signal) }
+    { name: 'cdjapan', query: () => queryCdjapan(catalogNumber, signal) }
   ]
 
   const enabledText = registry.filter(p => enabledPlatforms.includes(p.name))
@@ -309,7 +315,18 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
       throw new Error(`Maximum ${MAX_SEARCH_INPUT_CATALOGS} catalog numbers allowed`)
     }
 
-    if (platforms.length === 0) {
+    // LLM-backed Japanese sources only run when the LLM and the proxy are on.
+    // This is a read-only projection: the persisted searchPlatforms selection
+    // stays untouched, so turning the switches back on restores the channels.
+    const eligible = filterAllowedPlatforms(platforms, readGateSettings())
+    if (eligible.length !== platforms.length) {
+      logger.debug('orchestrator', 'search sources gated', {
+        platforms,
+        eligible,
+        dropped: platforms.filter(p => !eligible.includes(p))
+      })
+    }
+    if (eligible.length === 0) {
       throw new Error('No platforms selected')
     }
 
@@ -336,7 +353,7 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
           const queryResults = await queryAllPlatforms(
             catalogNumber,
             signal,
-            platforms,
+            eligible,
             archivedFound.get(catalogNumber)
           )
           results[idx] = { catalogNumber, results: queryResults }

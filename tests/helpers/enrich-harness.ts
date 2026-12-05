@@ -18,11 +18,8 @@ export const mocks = {
   mockReleaseBrowser: vi.fn(),
   mockCompressHtml: vi.fn(),
   mockChat: vi.fn(),
-  mockQueryTower: vi.fn(),
-  mockQueryHmv: vi.fn(),
   mockQueryCdjapan: vi.fn(),
   mockQueryKojima: vi.fn(),
-  mockQueryYahoo: vi.fn(),
   mockGetCachedEnrichment: vi.fn(),
   mockCacheEnrichment: vi.fn()
 }
@@ -37,10 +34,7 @@ export const fullLlmSettings = {
     discogs: true,
     ebay: true,
     kojima: true,
-    hmv: true,
-    yahoo: true,
-    cdjapan: true,
-    tower: true
+    cdjapan: true
   }
 }
 
@@ -83,16 +77,13 @@ export function applyEnrichDefaults(): void {
   setupBrowserPage()
   mocks.mockCompressHtml.mockReturnValue({
     text: 'compressed product page',
-    pageUrl: 'https://example.com/tower/item',
+    pageUrl: 'https://example.com/cdjapan/item',
     imageUrls: [],
     linkUrls: []
   })
   mocks.mockChat.mockResolvedValue({ content: '{"details":{"genre":"Jazz"}}' })
-  mocks.mockQueryTower.mockResolvedValue(foundResult('tower'))
-  mocks.mockQueryHmv.mockResolvedValue(foundResult('hmv'))
   mocks.mockQueryCdjapan.mockResolvedValue(foundResult('cdjapan'))
   mocks.mockQueryKojima.mockResolvedValue(foundResult('kojima'))
-  mocks.mockQueryYahoo.mockResolvedValue(foundResult('yahoo'))
 
   mocks.mockGetCachedEnrichment.mockReturnValue(null)
   mocks.mockCacheEnrichment.mockReturnValue(undefined)

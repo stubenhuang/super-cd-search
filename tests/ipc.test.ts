@@ -325,8 +325,8 @@ describe('registerEnrichmentIpc', () => {
       usedCache: false,
       details: { label: 'L', format: 'CD', country: null, released: null, genre: null },
       missingFields: ['country', 'released', 'genre'],
-      analyzedPlatforms: ['tower'],
-      attemptedPlatforms: ['tower'],
+      analyzedPlatforms: ['kojima'],
+      attemptedPlatforms: ['kojima'],
       skippedPlatforms: []
     }
     mockEnrichDetails.mockResolvedValue(enriched)

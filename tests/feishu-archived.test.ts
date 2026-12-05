@@ -101,10 +101,15 @@ describe('parseArchivedResults', () => {
       { platform: 'discogs', status: 'weird' },
       null,
       'garbage',
-      result('hmv')
+      result('cdjapan')
     ])
     const parsed = parseArchivedResults(raw)
-    expect(parsed.map(r => r.platform)).toEqual(['hmv'])
+    expect(parsed.map(r => r.platform)).toEqual(['cdjapan'])
+  })
+
+  it('drops archived results for retired channels', () => {
+    const raw = JSON.stringify([result('hmv'), result('yahoo'), result('tower'), result('discogs')])
+    expect(parseArchivedResults(raw).map(r => r.platform)).toEqual(['discogs'])
   })
 
   it('coerces bad field types instead of passing them to the renderer', () => {
@@ -129,9 +134,9 @@ describe('mergeResults', () => {
   it('preserves archived platforms absent from the current batch in canonical order', () => {
     const merged = mergeResults(
       [result('discogs'), result('ebay')],
-      [result('hmv'), result('discogs', 'found', { name: 'Old' })]
+      [result('cdjapan'), result('discogs', 'found', { name: 'Old' })]
     )
-    expect(merged.map(r => r.platform)).toEqual(['discogs', 'ebay', 'hmv'])
+    expect(merged.map(r => r.platform)).toEqual(['discogs', 'ebay', 'cdjapan'])
     expect(merged[0].name).toBe('Name-discogs')
   })
 
@@ -153,8 +158,8 @@ describe('mergeResults', () => {
   })
 
   it('returns canonical order when only archived results exist', () => {
-    const merged = mergeResults([], [result('tower'), result('discogs')])
-    expect(merged.map(r => r.platform)).toEqual(['discogs', 'tower'])
+    const merged = mergeResults([], [result('kojima'), result('discogs')])
+    expect(merged.map(r => r.platform)).toEqual(['discogs', 'kojima'])
   })
 })
 
@@ -197,7 +202,7 @@ describe('loadArchivedFoundResults', () => {
       ['X-1', JSON.stringify([
         result('discogs', 'found'),
         result('ebay', 'not_found'),
-        result('hmv', 'error', { error: 'timeout' })
+        result('cdjapan', 'error', { error: 'timeout' })
       ])],
       ['X-2', 'corrupt json']
     ]))

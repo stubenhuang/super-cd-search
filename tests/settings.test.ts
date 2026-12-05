@@ -51,7 +51,8 @@ describe('settings', () => {
 
     expect(getSetting('searchPlatforms')).toEqual(['discogs', 'tower'])
     expect(getSetting('autoSmartGenerate')).toBe(true)
-    expect(getSettings().searchPlatforms).toEqual(['discogs', 'tower'])
+    // getSettings() drops platform ids no longer in PLATFORMS.
+    expect(getSettings().searchPlatforms).toEqual(['discogs'])
     expect(getSettings().autoSmartGenerate).toBe(true)
   })
 
@@ -92,7 +93,12 @@ describe('settings', () => {
     setSetting('barcodeProviders', ['tower', 'discogs', 'yahoo'])
 
     expect(getSetting('barcodeProviders')).toEqual(['tower', 'discogs', 'yahoo'])
-    expect(getSettings().barcodeProviders).toEqual(['tower', 'discogs', 'yahoo'])
+    expect(getSettings().barcodeProviders).toEqual(['discogs'])
+  })
+
+  it('self-heals to the default provider when every stored provider was removed', () => {
+    setSetting('barcodeProviders', ['tower', 'hmv'] as never)
+    expect(getSettings().barcodeProviders).toEqual(DEFAULT_BARCODE_PROVIDERS)
   })
 
   it('round-trips nested object settings', () => {
@@ -105,10 +111,7 @@ describe('settings', () => {
         discogs: true,
         ebay: false,
         kojima: true,
-        hmv: true,
-        yahoo: true,
-        cdjapan: true,
-        tower: true
+        cdjapan: true
       }
     }
 
