@@ -52,6 +52,8 @@ const REDACT_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   // otherwise mangle the dots and leave part of the payload readable.
   { pattern: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g, replacement: '***' },
   { pattern: /(sk-[A-Za-z0-9_-]{4,})/gi, replacement: 'sk-***' },
+  // Cloudflare clearance / Mercari region cookies embedded in error messages.
+  { pattern: /((?:cf_clearance|__cf_bm|cf_chl_rc_ni|country_code|cookie)["']?\s*[=:]\s*["']?)[^"',;:&\s]+/gi, replacement: '$1***' },
   { pattern: /(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, replacement: '$1***' },
   // Discogs' official header auth scheme.
   { pattern: /(Discogs\s+token=)[A-Za-z0-9]+/gi, replacement: '$1***' },

@@ -62,6 +62,9 @@ function getReferer(url: string): string {
   if (hostname.includes('discogs.com')) return 'https://www.discogs.com/'
   if (hostname.includes('ebay')) return 'https://www.ebay.com/'
   if (hostname.includes('cdjapan.co.jp')) return 'https://www.cdjapan.co.jp/'
+  if (hostname.includes('suruga-ya.jp')) return 'https://www.suruga-ya.jp/'
+  if (hostname.includes('auctions.yahoo.co.jp') || hostname.includes('yahoo.co.jp')) return 'https://auctions.yahoo.co.jp/'
+  if (hostname.includes('mercdn.net') || hostname.includes('jp.mercari.com')) return 'https://jp.mercari.com/'
   if (hostname.includes('goofish.com')) return 'https://www.goofish.com/'
   // alicdn hosts both taobao and goofish product images.
   if (hostname.includes('alicdn.com')) return 'https://www.taobao.com/'

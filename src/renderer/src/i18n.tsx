@@ -197,13 +197,19 @@ const zh = {
   'cache.clearFailed': '清空缓存失败',
 
   // LLM
-  'llm.desc': '「智能搜索」渠道使用 OpenAI 兼容接口解析被勾选网页的搜索结果，并拉取高置信结果的商品详情页。',
+  'llm.desc': '「智能搜索」渠道使用 OpenAI 兼容接口解析被勾选网页的搜索结果，并拉取高置信结果的商品详情页。6 个网页中，后 4 个日本二手站用已验证的 HTTP/Playwright 抓取方案，仍交给同一个 LLM 挑选结果。',
   'llm.apiBaseUrl': 'API Base URL',
   'llm.apiBaseUrlHint': '可填服务商根地址或 /v1 地址（如 https://api.deepseek.com）；也可直接填完整的 .../chat/completions 地址',
   'llm.apiKey': 'API Key',
   'llm.model': 'Model',
   'llm.platformSelection': '拉取网页',
-  'llm.smartSourcesHint': '勾选的网页会被「智能搜索」渠道查询；接口未填齐、一个网页都没勾或代理未配时，该渠道在搜索页置灰不可用。LLM API 原生直连，代理只用于网页抓取。',
+  'llm.smartSourcesHint': '勾选的网页会被「智能搜索」渠道查询；接口未填齐、一个网页都没勾或代理未配时，该渠道在搜索页置灰不可用。LLM API 原生直连，代理同时用于 Puppeteer 网页抓取、HTTP 快路径与 Playwright 浏览器；新增的 4 个日本二手站默认不勾选。',
+  'llm.cookiesLabel': '网站 Cookie（駿河屋）',
+  'llm.cookiesPlaceholder': '粘贴 cf_clearance=...; __cf_bm=... 或 {"cf_clearance":"..."}',
+  'llm.cookiesHint': '从本机浏览器通过 Cloudflare 验证后复制；cookie 加密保存并纳入设置备份，与固定 UA（Chrome/159.0.0.0）及代理出口 IP 绑定。梅尔卡里所需的 country_code=JP 自动注入。应用不会绕过验证，被拦时该网页记为失败并给出提示。',
+  'llm.cookiesConfigured': '已配置的 Cookie 名',
+  'llm.cookiesEmpty': '尚未配置 Cookie',
+  'llm.cookiesClear': '清除已保存的 Cookie',
 
   // Apify search sources
   'apify.desc': '淘宝按「艺人名 + 专辑名」关键词搜索、闲鱼以图搜物，均通过 Apify 云端 Actor 运行，按次计费，且都在文字源跑完后才执行。请先在搜索页的「搜索源」下拉中勾选对应平台并填写 Apify API Token。淘宝取文字源结果里的艺人/专辑名拼成 keyword，两者都缺则跳过、不发起付费搜索；闲鱼会自动下载文字搜索结果的第一张封面图并以 base64 传入。两个源都把第一条 item 的图片作为结果卡片封面。',

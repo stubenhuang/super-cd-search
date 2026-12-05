@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   SMART_SEARCH_SITES,
   SMART_SEARCH_SITE_LABELS,
+  LEGACY_SMART_SEARCH_SITES,
   HIGH_CONFIDENCE_THRESHOLD,
   isHighConfidence,
   DEFAULT_SMART_SEARCH_SETTINGS,
@@ -20,10 +21,15 @@ const configured: SmartSearchSettings = {
 
 describe('smart-search constants', () => {
   it('lists the internal web sites in canonical order with labels', () => {
-    expect(SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan'])
+    expect(SMART_SEARCH_SITES).toEqual([
+      'kojima', 'cdjapan', 'surugaya', 'yahoo', 'yahoo_closed', 'mercari'
+    ])
     expect(Object.keys(SMART_SEARCH_SITE_LABELS)).toEqual([...SMART_SEARCH_SITES])
     expect(SMART_SEARCH_SITE_LABELS.kojima).toBe('Kojima Rokuon')
     expect(SMART_SEARCH_SITE_LABELS.cdjapan).toBe('CDJapan')
+    expect(SMART_SEARCH_SITE_LABELS.surugaya).toBe('駿河屋')
+    expect(SMART_SEARCH_SITE_LABELS.yahoo).not.toBe(SMART_SEARCH_SITE_LABELS.yahoo_closed)
+    expect(LEGACY_SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan'])
   })
 
   it('defaults to no sites and a ready-to-edit OpenAI-compatible endpoint', () => {
@@ -95,6 +101,10 @@ describe('resolveSmartSearchSettings', () => {
       ...configured,
       sites: ['cdjapan', 'kojima', 'cdjapan', 'retired', 42]
     }).sites).toEqual(['kojima', 'cdjapan'])
+    expect(resolveSmartSearchSettings({
+      ...configured,
+      sites: ['mercari', 'surugaya', 'yahoo_closed', 'yahoo', 'kojima', 'surugaya']
+    }).sites).toEqual(['kojima', 'surugaya', 'yahoo', 'yahoo_closed', 'mercari'])
   })
 
   it('accepts an empty site array as an explicitly disabled channel', () => {
@@ -133,9 +143,14 @@ describe('resolveSmartSearchSettings', () => {
       .toEqual(['kojima', 'cdjapan'])
   })
 
-  it('treats a legacy enabled:true without platformEnabled as all sites', () => {
+  it('treats a legacy enabled:true without platformEnabled as the legacy sites', () => {
     expect(resolveSmartSearchSettings({ enabled: true }).sites).toEqual(['kojima', 'cdjapan'])
     expect(resolveSmartSearchSettings({ enabled: true, sites: 'kojima' }).sites).toEqual(['kojima', 'cdjapan'])
+    // New sites are never implied by the legacy shape, even when mentioned.
+    expect(resolveSmartSearchSettings({
+      enabled: true,
+      platformEnabled: { kojima: false, surugaya: true, mercari: true }
+    }).sites).toEqual(['cdjapan'])
   })
 
   it('keeps no sites when the LLM was explicitly disabled', () => {

@@ -85,6 +85,9 @@ describe('isBlockedPage', () => {
       '<title>429 Too Many Requests</title>',
       '<html>ご覧になろうとしているページは現在表示できません。</html>',
       '<html>Just a moment...<div class="cf-challenge-running"></div></html>',
+      '<html><h1>しばらくお待ちください</h1></html>',
+      '<html>セキュリティ検証の実行</html>',
+      '<html><iframe src="https://challenges.cloudflare.com/"></iframe></html>',
       '<title>500 Internal Server Error</title>'
     ]) {
       expect(isBlockedPage(html)).toBe(true)

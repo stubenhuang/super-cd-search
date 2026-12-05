@@ -13,6 +13,9 @@ const BLOCKED_PAGE_PATTERNS = [
   '<title>429 Too Many Requests',
   'ご覧になろうとしているページは現在表示できません',
   'Just a moment...',
+  'しばらくお待ちください',
+  'セキュリティ検証の実行',
+  'challenges.cloudflare.com',
   'cf-challenge-running',
   'Attention Required! | Cloudflare',
   'Access Denied',
@@ -24,9 +27,9 @@ export function isBlockedPage(html: string): boolean {
 }
 
 /** Body HTML cap; the numbered URL/structured-data sections are appended afterwards. */
-const MAX_BODY_CHARS = 32000
-const MAX_IMAGE_URLS = 30
-const MAX_LINK_URLS = 60
+export const MAX_BODY_CHARS = 32000
+export const MAX_IMAGE_URLS = 30
+export const MAX_LINK_URLS = 60
 const MAX_CLASS_CHARS = 120
 
 export interface SearchPageContent {
@@ -57,7 +60,7 @@ function stripTags(html: string): string {
 }
 
 /** Resolve candidates against the page URL and keep only safe, public URLs. */
-function collectUrls(
+export function collectUrls(
   values: Array<string | null | undefined>,
   pageUrl: string,
   limit: number,
@@ -83,7 +86,7 @@ function collectUrls(
   return [...preferredUrls, ...rest].slice(0, limit)
 }
 
-function numberedSection(title: string, urls: string[]): string {
+export function numberedSection(title: string, urls: string[]): string {
   if (urls.length === 0) return ''
   return `\n[${title}]\n${urls.map((url, index) => `${index + 1}. ${url}`).join('\n')}\n`
 }

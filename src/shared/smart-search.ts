@@ -4,12 +4,21 @@ import type { SmartSearchSettings, SmartSearchSite } from './types'
  * Internal web sources behind the 智能搜索 channel. These are NOT search
  * platforms: the channel aggregates them into one `smartSearch` QueryResult.
  */
-export const SMART_SEARCH_SITES = ['kojima', 'cdjapan'] as const
+export const SMART_SEARCH_SITES = [
+  'kojima', 'cdjapan', 'surugaya', 'yahoo', 'yahoo_closed', 'mercari'
+] as const
 
 export const SMART_SEARCH_SITE_LABELS: Record<SmartSearchSite, string> = {
   kojima: 'Kojima Rokuon',
-  cdjapan: 'CDJapan'
+  cdjapan: 'CDJapan',
+  surugaya: '駿河屋',
+  yahoo: 'Yahoo! オークション（进行中）',
+  yahoo_closed: 'Yahoo! オークション（已结束）',
+  mercari: 'メルカリ'
 }
+
+/** Sites the legacy `platformEnabled` shape knew about; newer sites stay opt-in. */
+export const LEGACY_SMART_SEARCH_SITES: readonly SmartSearchSite[] = ['kojima', 'cdjapan']
 
 /** An LLM-scored candidate below this confidence is discarded, never fetched. */
 export const HIGH_CONFIDENCE_THRESHOLD = 0.7
@@ -77,7 +86,7 @@ export function resolveSmartSearchSettings(raw?: unknown): SmartSearchSettings {
   // an explicitly disabled LLM stays disabled (no sites selected).
   if (record.enabled === false) return base
   if (record.platformEnabled !== undefined || record.enabled !== undefined) {
-    base.sites = (SMART_SEARCH_SITES as readonly SmartSearchSite[]).filter(
+    base.sites = LEGACY_SMART_SEARCH_SITES.filter(
       site => record.platformEnabled?.[site] !== false
     )
   }

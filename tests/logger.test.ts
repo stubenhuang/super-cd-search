@@ -106,6 +106,8 @@ describe('logger', () => {
       'app_key=abcdef123456',
       'api_secret=s3cr3tValue',
       'signature=abc123def456',
+      'cf_clearance=clearanceValue123',
+      'country_code=JP',
       'sig=notRedacted',
       jwt
     ].join(' '))
@@ -117,6 +119,7 @@ describe('logger', () => {
     expect(text).not.toContain('abcdef123456')
     expect(text).not.toContain('s3cr3tValue')
     expect(text).not.toContain('abc123def456')
+    expect(text).not.toContain('clearanceValue123')
     expect(text).not.toContain(jwt)
 
     expect(text).toContain('Discogs token=***')

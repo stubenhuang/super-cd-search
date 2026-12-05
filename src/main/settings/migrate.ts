@@ -1,7 +1,5 @@
 import { PLATFORMS } from '../../shared/platforms'
-
-/** Old Japanese-site platform ids folded into the single smart-search channel. */
-const LEGACY_SMART_SEARCH_SITES = ['kojima', 'cdjapan']
+import { LEGACY_SMART_SEARCH_SITES } from '../../shared/smart-search'
 
 /**
  * Fold a decrypted (possibly older) settings backup into today's shape.
@@ -15,7 +13,7 @@ export function migrateImportedSettings(decoded: Record<string, unknown>): Recor
   const platforms = decoded.searchPlatforms
   if (Array.isArray(platforms)) {
     const projected = platforms.map(value =>
-      LEGACY_SMART_SEARCH_SITES.includes(String(value)) ? 'smartSearch' : String(value)
+      (LEGACY_SMART_SEARCH_SITES as readonly string[]).includes(String(value)) ? 'smartSearch' : String(value)
     )
     // PLATFORMS.filter gives canonical order, de-duplicates and drops retired ids.
     migrated.searchPlatforms = PLATFORMS.filter(platform => projected.includes(platform))
