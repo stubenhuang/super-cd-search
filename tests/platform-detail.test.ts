@@ -76,6 +76,7 @@ describe('visibleColumns', () => {
     expect(visibleColumns('taobao')).toEqual(['title', 'priceCNY', 'url', 'coverUrl'])
     expect(visibleColumns('yuanbao')).toEqual(PLATFORM_TABLE_FIELDS.yuanbao)
     expect(visibleColumns('yuanbao')).toContain('confidence')
+    expect(visibleColumns('yuanbao')).toEqual(expect.arrayContaining(['priceMin', 'priceMax', 'currency']))
   })
 
   it('excludes the per-record metadata columns', () => {

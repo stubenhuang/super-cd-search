@@ -254,8 +254,19 @@ describe('wsaItemsToRawItems', () => {
     }
     expect(rows[0].url).toBe('https://shop.example.com/item/1')
     expect(rows[0].confidence).toBe(0.83)
+    expect(rows[0].priceMin).toBe(1000)
+    expect(rows[0].priceMax).toBe(3000)
+    expect(rows[0].currency).toBe('JPY')
     expect(rows[0]).not.toHaveProperty('content')
     expect(rows[0]).not.toHaveProperty('details')
+  })
+
+  it('leaves price columns empty when the agent reports no believable price', () => {
+    const extraction = normalized([item({ currency: null, priceMin: null, priceMax: null })])
+    const rows = wsaItemsToRawItems(selectWsaItems(hits, extraction))
+    expect(rows[0].priceMin).toBeNull()
+    expect(rows[0].priceMax).toBeNull()
+    expect(rows[0].currency).toBeNull()
   })
 
   it('uses the item cover so the detail row matches the summary row', () => {

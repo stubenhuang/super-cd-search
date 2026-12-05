@@ -210,7 +210,10 @@ export function wsaItemsToRawItems(rows: readonly WsaSelectedItem[]): RawItem[] 
     date: hit.date,
     score: hit.score,
     coverUrl: item.coverUrl ?? hit.coverUrl,
-    confidence: item.confidence
+    confidence: item.confidence,
+    priceMin: item.priceMin,
+    priceMax: item.priceMax,
+    currency: item.currency
   }))
 }
 

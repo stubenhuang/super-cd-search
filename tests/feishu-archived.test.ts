@@ -62,8 +62,8 @@ describe('serializeResults', () => {
 
   it('keeps the yuanbao confidence column through serialize/parse', () => {
     const rawItems = [
-      { title: 'A', url: 'https://shop.example.com/1', confidence: 0.95 },
-      { title: 'B', url: 'https://shop.example.com/2', confidence: 0.8 }
+      { title: 'A', url: 'https://shop.example.com/1', confidence: 0.95, priceMin: 1000, priceMax: 3000, currency: 'JPY' },
+      { title: 'B', url: 'https://shop.example.com/2', confidence: 0.8, priceMin: null, priceMax: null, currency: null }
     ]
     const text = serializeResults([result('yuanbao', 'found', { rawItems })])!
     expect(JSON.parse(text)[0].rawItems).toEqual(rawItems)
