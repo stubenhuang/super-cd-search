@@ -12,6 +12,10 @@ export interface ChatOptions {
    * rather than a timeout.
    */
   signal?: AbortSignal
+  /** Request a JSON-only response from providers that support `response_format`. */
+  responseFormat?: 'json_object'
+  /** Disable deep reasoning for providers that understand `reasoning_effort`. */
+  reasoningEffort?: 'no_think'
 }
 
 export interface LLMResponse {

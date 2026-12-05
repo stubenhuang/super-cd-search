@@ -10,6 +10,7 @@ import {
 } from '../src/main/settings'
 import { DEFAULT_SEARCH_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../src/shared/platforms'
 import { DEFAULT_APIFY_SETTINGS } from '../src/shared/apify'
+import { DEFAULT_WSA_SETTINGS } from '../src/shared/wsa'
 import { DEFAULT_FEISHU_SETTINGS } from '../src/shared/feishu'
 
 beforeEach(() => {
@@ -30,6 +31,7 @@ describe('settings', () => {
       proxyPort: undefined,
       llm: undefined,
       apify: DEFAULT_APIFY_SETTINGS,
+      wsa: DEFAULT_WSA_SETTINGS,
       feishu: DEFAULT_FEISHU_SETTINGS,
       searchPlatforms: DEFAULT_SEARCH_PLATFORMS,
       autoSmartGenerate: false,

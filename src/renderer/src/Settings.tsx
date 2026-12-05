@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { Settings, BarcodeProvider, SettingsTransferResult } from './electron-api'
-import type { ApifySettings, FeishuSettings } from '../../shared/types'
+import type { ApifySettings, FeishuSettings, WsaSettings } from '../../shared/types'
 import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
+import { DEFAULT_WSA_SETTINGS } from '../../shared/wsa'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { useI18n } from './i18n'
@@ -16,7 +17,7 @@ interface SettingsPanelProps {
   section?: SectionKey
 }
 
-export type SectionKey = 'api' | 'proxy' | 'barcode' | 'apify' | 'feishu' | 'llm' | 'backup' | 'about'
+export type SectionKey = 'api' | 'proxy' | 'barcode' | 'apify' | 'wsa' | 'feishu' | 'llm' | 'backup' | 'about'
 
 export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) {
   const { t } = useI18n()
@@ -41,6 +42,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
   const [llmPlatformTower, setLlmPlatformTower] = useState(true)
   const [autoSmartGenerate, setAutoSmartGenerate] = useState(false)
   const [apify, setApify] = useState<ApifySettings>(DEFAULT_APIFY_SETTINGS)
+  const [wsa, setWsa] = useState<WsaSettings>(DEFAULT_WSA_SETTINGS)
   const [feishu, setFeishu] = useState<FeishuSettings>(DEFAULT_FEISHU_SETTINGS)
   const [feishuTesting, setFeishuTesting] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -107,6 +109,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
     setLlmPlatformTower(llm?.platformEnabled?.tower ?? true)
     setAutoSmartGenerate(settings.autoSmartGenerate ?? false)
     setApify({ ...DEFAULT_APIFY_SETTINGS, ...settings.apify })
+    setWsa({ ...DEFAULT_WSA_SETTINGS, ...settings.wsa })
     setFeishu({ ...DEFAULT_FEISHU_SETTINGS, ...settings.feishu })
     setAutoUpdateEnabled(settings.autoUpdateEnabled !== false)
   }, [])
@@ -176,6 +179,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
         barcodeProviders,
         autoSmartGenerate,
         apify,
+        wsa,
         feishu,
         llm: {
           enabled: llmEnabled,
@@ -234,6 +238,7 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
     { key: 'proxy', icon: '◉', label: t('nav.proxy') },
     { key: 'barcode', icon: '▣', label: t('nav.barcodeProviders') },
     { key: 'apify', icon: '▧', label: t('nav.apify') },
+    { key: 'wsa', icon: '◈', label: t('nav.wsa') },
     { key: 'feishu', icon: '▤', label: t('nav.feishu') },
     { key: 'llm', icon: '◇', label: t('nav.llm') },
     { key: 'backup', icon: '⇅', label: t('nav.backup') },
@@ -586,6 +591,29 @@ export function SettingsPanel({ isOpen, onClose, section }: SettingsPanelProps) 
                 />
                 <div className="st-field-hint">{t('apify.timeoutHint')}</div>
               </div>
+            </div>
+          </div>
+        )
+
+      case 'wsa':
+        return (
+          <div className="st-section-content">
+            <div className="st-section-desc">
+              {t('wsa.desc')}
+            </div>
+            <div className="st-field">
+              <label className="st-label">
+                <span className="st-label-icon">◆</span> {t('wsa.apiKey')}
+              </label>
+              <input
+                type="password"
+                className="st-input"
+                data-field="wsa-apiKey"
+                value={wsa.apiKey}
+                onChange={e => setWsa(prev => ({ ...prev, apiKey: e.target.value }))}
+                placeholder={t('wsa.apiKeyPlaceholder')}
+              />
+              <div className="st-field-hint">{t('wsa.apiKeyHint')}</div>
             </div>
           </div>
         )

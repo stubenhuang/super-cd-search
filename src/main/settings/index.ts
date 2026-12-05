@@ -4,9 +4,10 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { hostname, userInfo } from 'os'
 import electronStore from 'electron-store'
-import type { Settings, LLMSettings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
+import type { Settings, LLMSettings, ApifySettings, FeishuSettings, WsaSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
 import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
+import { DEFAULT_WSA_SETTINGS } from '../../shared/wsa'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { normalizeListingAccounts } from '../../shared/listing'
 import { logger } from '../logger'
@@ -67,6 +68,13 @@ const schema = {
       num: { type: 'number' as const, default: DEFAULT_APIFY_SETTINGS.num },
       maxItems: { type: 'number' as const, default: DEFAULT_APIFY_SETTINGS.maxItems },
       timeoutMs: { type: 'number' as const, default: DEFAULT_APIFY_SETTINGS.timeoutMs }
+    },
+    default: {}
+  },
+  wsa: {
+    type: 'object' as const,
+    properties: {
+      apiKey: { type: 'string' as const, default: '' }
     },
     default: {}
   },
@@ -266,6 +274,7 @@ export function getSettings(): Settings {
     proxyPort: store.get('proxyPort') as number || undefined,
     llm: store.get('llm') as LLMSettings | undefined,
     apify: resolveApifySettings(store.get('apify') as ApifySettings | undefined),
+    wsa: { ...DEFAULT_WSA_SETTINGS, ...(store.get('wsa') as WsaSettings | undefined) },
     feishu: { ...DEFAULT_FEISHU_SETTINGS, ...(store.get('feishu') as FeishuSettings | undefined) },
     // Drop platform ids from older versions that no longer exist (e.g. the
     // removed marketplace channels) so a stale settings file never leaks an
@@ -303,7 +312,7 @@ export function updateSettings(values: Partial<Settings>): void {
  */
 export const PUBLIC_SETTING_KEYS = new Set<keyof Settings>([
   'discogsToken', 'ebayClientId', 'ebayClientSecret',
-  'proxyEnabled', 'proxyHost', 'proxyPort', 'llm', 'apify', 'feishu',
+  'proxyEnabled', 'proxyHost', 'proxyPort', 'llm', 'apify', 'wsa', 'feishu',
   'searchPlatforms', 'autoSmartGenerate', 'displayCurrency',
   'lanEnabled', 'lanHost', 'lanPort',
   'barcodeProviders', 'lastExportDirectory', 'autoUpdateEnabled', 'listingAccounts'

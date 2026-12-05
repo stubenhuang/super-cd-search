@@ -671,18 +671,19 @@ try {
   await sourceTrigger.click()
   await window.waitForTimeout(200)
   const sourceLabels = await window.locator('.search-source-option-name').allInnerTexts()
-  check('搜索源下拉列出 9 个平台并包含闲鱼与淘宝',
-    sourceLabels.length === 9 && sourceLabels.includes('闲鱼') && sourceLabels.includes('淘宝'),
+  check('搜索源下拉列出 10 个平台并包含闲鱼、淘宝与元宝搜索',
+    sourceLabels.length === 10 && sourceLabels.includes('闲鱼') && sourceLabels.includes('淘宝') &&
+      sourceLabels.includes('元宝搜索'),
     JSON.stringify(sourceLabels))
   check('付费搜索源带「按次计费」标记',
-    (await window.locator('.search-source-paid').count()) === 2)
+    (await window.locator('.search-source-paid').count()) === 3)
   check('默认勾选 Discogs 与 eBay',
     (await window.locator('.search-source-option input[type="checkbox"]:checked').count()) === 2)
   // The picker sits low in the left panel: the last option must not be clipped.
-  const lastOptionBox = await window.locator('.search-source-option', { hasText: '淘宝' }).boundingBox()
+  const lastOptionBox = await window.locator('.search-source-option', { hasText: '元宝搜索' }).boundingBox()
   const toolsBox = await window.locator('.search-source-tools').boundingBox()
   const viewportHeight = await window.evaluate(() => window.innerHeight)
-  check('搜索源下拉首尾（全选/清空 与 淘宝）都完整可见',
+  check('搜索源下拉首尾（全选/清空 与 元宝搜索）都完整可见',
     lastOptionBox !== null && toolsBox !== null &&
       toolsBox.y >= 0 && lastOptionBox.y + lastOptionBox.height <= viewportHeight,
     JSON.stringify({ toolsBox, lastOptionBox, viewportHeight }))

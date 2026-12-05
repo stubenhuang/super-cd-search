@@ -36,7 +36,7 @@ const zh = {
   'searchSources.selectAll': '全选',
   'searchSources.clear': '清空',
   'searchSources.paid': '按次计费',
-  'searchSources.paidHint': '需要在「淘宝 / 闲鱼 (Apify)」中配置 Token，按次计费',
+  'searchSources.paidHint': '淘宝 / 闲鱼需配置 Apify Token，元宝搜索需配置 WSA API Key，均按次计费',
   'search.button': '搜索',
   'search.searching': '搜索中...',
   'search.cancelling': '取消中...',
@@ -98,6 +98,7 @@ const zh = {
   'nav.lan': '局域网连接',
   'nav.barcodeProviders': '条码解析供应商',
   'nav.apify': '淘宝 / 闲鱼 (Apify)',
+  'nav.wsa': '元宝搜索 (WSA)',
   'nav.feishu': '飞书多维表格',
   'nav.llm': 'LLM 配置',
   'nav.backup': '备份与恢复',
@@ -229,6 +230,12 @@ const zh = {
   'apify.maxItemsHint': '每次闲鱼图搜返回的商品上限（1-1500，默认 3）。',
   'apify.timeoutMs': 'Actor 超时（毫秒）',
   'apify.timeoutHint': '整段 Actor 运行的墙钟上限；取消批次会立即停止轮询。',
+
+  // 元宝搜索 (WSA SearchPro)
+  'wsa.desc': '元宝搜索按目录号发起一次全网检索（固定返回 10 条网页命中、不指定站点），再把命中交给「LLM 配置」里的模型抽取成名称、艺人、发行详情与价格，单次搜索会同时产生一次搜索调用与一次模型调用，均按次计费。请先在搜索页的「搜索源」下拉中勾选「元宝搜索」。价格可能由模型估计，自用时请对照结果面板的证据链接人工复核。',
+  'wsa.apiKey': '服务 API Key',
+  'wsa.apiKeyPlaceholder': '在腾讯云元宝搜索控制台 → 服务 API KEY 方式创建（形如 sk-…）',
+  'wsa.apiKeyHint': '密钥只在创建时显示一次，仅保存在本机加密配置中，通过 Authorization 请求头发送，不会写入日志。此源复用「LLM 配置」里的模型与密钥，不受「启用 LLM 智能生成」开关影响。',
 
   // Feishu Bitable archiving (manual 入库)
   'feishu.desc': '搜索结果不再自动同步。在结果行点「入库」，确认并编辑商品详情后才会按目录号写入飞书智能多维表格；重复入库会更新同一编号的记录。首次入库会自动补建所需字段（含价格与库存位置）。',

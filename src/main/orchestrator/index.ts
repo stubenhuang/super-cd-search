@@ -7,6 +7,7 @@ import { queryCdjapan } from '../queries/cdjapan'
 import { queryTower } from '../queries/tower'
 import { queryXianyu } from '../queries/xianyu'
 import { queryTaobao } from '../queries/taobao'
+import { queryYuanbao } from '../queries/yuanbao'
 import { notFound } from '../queries/types'
 import { normalizeCatalogNumber } from '../../shared/utils'
 import { PLATFORMS, IMAGE_PLATFORMS, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
@@ -158,7 +159,8 @@ async function queryAllPlatforms(
     { name: 'hmv', query: () => queryHmv(catalogNumber, signal) },
     { name: 'yahoo', query: () => queryYahoo(catalogNumber, signal) },
     { name: 'cdjapan', query: () => queryCdjapan(catalogNumber, signal) },
-    { name: 'tower', query: () => queryTower(catalogNumber, signal) }
+    { name: 'tower', query: () => queryTower(catalogNumber, signal) },
+    { name: 'yuanbao', query: () => queryYuanbao(catalogNumber, signal) }
   ]
 
   const enabledText = registry.filter(p => enabledPlatforms.includes(p.name))

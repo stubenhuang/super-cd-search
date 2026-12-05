@@ -1,0 +1,129 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+const {
+  mockSearchWsa,
+  mockExtractYuanbao,
+  mockExtractionToQueryResult,
+  mockWsaHitsToRawItems,
+  mockGetSetting
+} = vi.hoisted(() => ({
+  mockSearchWsa: vi.fn(),
+  mockExtractYuanbao: vi.fn(),
+  mockExtractionToQueryResult: vi.fn(),
+  mockWsaHitsToRawItems: vi.fn(),
+  mockGetSetting: vi.fn()
+}))
+
+vi.mock('../src/main/wsa/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/main/wsa/client')>()
+  return { ...actual, searchWsa: mockSearchWsa }
+})
+vi.mock('../src/main/wsa/extract', () => ({
+  extractYuanbao: mockExtractYuanbao,
+  extractionToQueryResult: mockExtractionToQueryResult,
+  wsaHitsToRawItems: mockWsaHitsToRawItems
+}))
+vi.mock('../src/main/settings', () => ({ getSetting: mockGetSetting }))
+
+import { queryYuanbao } from '../src/main/queries/yuanbao'
+import { WsaClientError } from '../src/main/wsa/client'
+import { clearAllCaches } from '../src/main/queries/cache'
+
+const wsa = { apiKey: 'sk-test' }
+const llm = {
+  enabled: false,
+  apiBaseUrl: 'https://llm.example.com/v1',
+  apiKey: 'secret-key',
+  model: 'hy4-flash'
+}
+const hits = [{ title: 'Album', url: 'https://shop.example.com/1', passage: null, content: null, site: null, date: null, score: null, coverUrl: null }]
+const rawItems = [{ title: 'Album', url: 'https://shop.example.com/1' }]
+const found = {
+  platform: 'yuanbao' as const,
+  name: 'Album',
+  artist: 'Artist',
+  priceMin: 10,
+  priceMax: 20,
+  coverUrl: null,
+  link: 'https://shop.example.com/1',
+  status: 'found' as const
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  clearAllCaches()
+  mockGetSetting.mockImplementation((key: string) => key === 'wsa' ? wsa : key === 'llm' ? llm : undefined)
+  mockSearchWsa.mockResolvedValue(hits)
+  mockExtractYuanbao.mockResolvedValue({ found: true })
+  mockExtractionToQueryResult.mockResolvedValue(found)
+  mockWsaHitsToRawItems.mockReturnValue(rawItems)
+})
+
+describe('queryYuanbao', () => {
+  it('chains search, extraction and result folding, then attaches evidence', async () => {
+    const controller = new AbortController()
+    const result = await queryYuanbao('UCCG-90530', controller.signal)
+
+    expect(mockSearchWsa).toHaveBeenCalledWith('UCCG-90530', 'sk-test', controller.signal)
+    expect(mockExtractYuanbao).toHaveBeenCalledWith('UCCG-90530', hits, controller.signal)
+    expect(mockExtractionToQueryResult).toHaveBeenCalledWith({ found: true })
+    expect(result).toMatchObject({ platform: 'yuanbao', status: 'found', name: 'Album' })
+    expect(result.rawItems).toEqual(rawItems)
+  })
+
+  it('short-circuits without a WSA key or without the LLM connection fields', async () => {
+    mockGetSetting.mockImplementation((key: string) => key === 'llm' ? llm : undefined)
+    await expect(queryYuanbao('UCCG-90530')).resolves.toMatchObject({ status: 'error', error: expect.stringContaining('服务 API Key') })
+    expect(mockSearchWsa).not.toHaveBeenCalled()
+
+    clearAllCaches()
+    mockGetSetting.mockImplementation((key: string) => key === 'wsa' ? wsa : undefined)
+    await expect(queryYuanbao('UCCG-90530')).resolves.toMatchObject({ status: 'error', error: expect.stringContaining('LLM 配置') })
+    expect(mockSearchWsa).not.toHaveBeenCalled()
+  })
+
+  it('does not require llm.enabled (the smart-generation switch)', async () => {
+    const result = await queryYuanbao('UCCG-90530')
+    expect(result.status).toBe('found')
+    expect(mockExtractYuanbao).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns not_found for empty hits and skips the LLM call', async () => {
+    mockSearchWsa.mockResolvedValue([])
+    const result = await queryYuanbao('UCCG-90530')
+    expect(result.status).toBe('not_found')
+    expect(mockExtractYuanbao).not.toHaveBeenCalled()
+  })
+
+  it('reuses a cached found result without calling the paid services again', async () => {
+    await queryYuanbao('UCCG-90530')
+    const second = await queryYuanbao('UCCG-90530')
+    expect(second.status).toBe('found')
+    expect(mockSearchWsa).toHaveBeenCalledTimes(1)
+    expect(mockExtractYuanbao).toHaveBeenCalledTimes(1)
+  })
+
+  it('surfaces business errors as uncached error results', async () => {
+    mockSearchWsa.mockRejectedValue(new WsaClientError('元宝搜索鉴权失败：请检查服务 API Key 是否正确、是否已开通服务', 'business', 'UnauthorizedOperation'))
+    const first = await queryYuanbao('UCCG-90530')
+    expect(first).toMatchObject({ status: 'error', error: expect.stringContaining('鉴权失败') })
+
+    // Errors are never cached, so the next attempt really retries.
+    await queryYuanbao('UCCG-90530')
+    expect(mockSearchWsa).toHaveBeenCalledTimes(2)
+  })
+
+  it('surfaces an unparseable LLM answer as an error rather than a cached not_found', async () => {
+    mockExtractYuanbao.mockRejectedValue(new WsaClientError('LLM 抽取结果无法解析，请检查模型配置或稍后重试', 'llm'))
+    await expect(queryYuanbao('UCCG-90530')).resolves.toMatchObject({ status: 'error', error: expect.stringContaining('无法解析') })
+    await queryYuanbao('UCCG-90530')
+    expect(mockSearchWsa).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves cancellation before any request', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    await expect(queryYuanbao('UCCG-90530', controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(mockSearchWsa).not.toHaveBeenCalled()
+  })
+})

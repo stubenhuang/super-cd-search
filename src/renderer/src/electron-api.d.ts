@@ -18,6 +18,7 @@ import type {
   BarcodeProvider,
   SettingsTransferResult,
   FeishuSettings,
+  WsaSettings,
   ListingAccount,
   ListingPlatform
 } from '../../shared/types'
@@ -64,6 +65,7 @@ export type {
   SettingsTransferResult,
   ClipboardImageResult,
   FeishuSettings,
+  WsaSettings,
   FeishuSyncPayload,
   FeishuSyncResult,
   FeishuSyncAck,

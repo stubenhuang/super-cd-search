@@ -74,6 +74,24 @@ describe('LLMClient', () => {
     expect(body.max_tokens).toBeUndefined()
   })
 
+  it('adds provider-specific body fields only when requested', async () => {
+    // A fresh Response per call: Response bodies are single-use streams.
+    fetchMock.mockImplementation(async () => new Response(
+      JSON.stringify({ choices: [{ message: { content: '{}' } }] }),
+      { status: 200 }
+    ))
+    const client = new LLMClient(baseSettings)
+    await client.chat([{ role: 'user', content: 'x' }], { responseFormat: 'json_object', reasoningEffort: 'no_think' })
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(body.response_format).toEqual({ type: 'json_object' })
+    expect(body.reasoning_effort).toBe('no_think')
+
+    await client.chat([{ role: 'user', content: 'y' }])
+    const plain = JSON.parse(fetchMock.mock.calls[1][1].body)
+    expect(plain.response_format).toBeUndefined()
+    expect(plain.reasoning_effort).toBeUndefined()
+  })
+
   it('accepts an already-complete /chat/completions base URL without doubling it', async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })

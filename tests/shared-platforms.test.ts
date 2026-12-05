@@ -15,6 +15,7 @@ describe('DEFAULT_SEARCH_PLATFORMS', () => {
   it('never enables the paid Apify sources by default', () => {
     expect(DEFAULT_SEARCH_PLATFORMS).not.toContain('xianyu')
     expect(DEFAULT_SEARCH_PLATFORMS).not.toContain('taobao')
+    expect(DEFAULT_SEARCH_PLATFORMS).not.toContain('yuanbao')
   })
 
   it('follows the canonical PLATFORMS order', () => {
@@ -25,7 +26,7 @@ describe('DEFAULT_SEARCH_PLATFORMS', () => {
 describe('PLATFORMS', () => {
   it('lists every source offered by the search-page picker', () => {
     expect(PLATFORMS).toEqual([
-      'discogs', 'ebay', 'kojima', 'hmv', 'yahoo', 'cdjapan', 'tower', 'xianyu', 'taobao'
+      'discogs', 'ebay', 'kojima', 'hmv', 'yahoo', 'cdjapan', 'tower', 'xianyu', 'taobao', 'yuanbao'
     ])
   })
 })

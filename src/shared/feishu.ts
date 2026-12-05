@@ -162,7 +162,8 @@ export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
   cdjapan: ['name', 'artist', 'coverUrl', 'releaseDate', 'priceText', 'priceCurrency', 'format'],
   tower: ['name', 'artist', 'coverUrl', 'link', 'priceText', 'format', 'released', 'label', 'country'],
   xianyu: ['title', 'priceCNY', 'url', 'coverUrl'],
-  taobao: ['title', 'priceCNY', 'url', 'coverUrl']
+  taobao: ['title', 'priceCNY', 'url', 'coverUrl'],
+  yuanbao: ['title', 'url', 'passage', 'site', 'date', 'score', 'coverUrl']
 }
 
 /** The per-platform raw column holding the listing image (used by the UI and as an image candidate). */
@@ -175,7 +176,8 @@ export const PLATFORM_TABLE_IMAGE_FIELDS: Record<Platform, string> = {
   cdjapan: 'coverUrl',
   tower: 'coverUrl',
   xianyu: 'coverUrl',
-  taobao: 'coverUrl'
+  taobao: 'coverUrl',
+  yuanbao: 'coverUrl'
 }
 
 export function platformTableImageColumn(platform: Platform): string {

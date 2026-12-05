@@ -3,8 +3,8 @@ import type { Platform } from './electron-api'
 import { PLATFORMS, platformLabel } from '../../shared/platforms'
 import { useI18n } from './i18n'
 
-/** Apify-backed sources are billed per run, so they get a visible hint. */
-const PAID_PLATFORMS: Platform[] = ['xianyu', 'taobao']
+/** Sources billed per call, so they get a visible hint in the picker. */
+const PAID_PLATFORMS: Platform[] = ['xianyu', 'taobao', 'yuanbao']
 
 interface SearchSourceSelectProps {
   selected: Platform[]

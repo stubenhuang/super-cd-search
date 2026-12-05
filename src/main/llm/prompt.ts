@@ -11,7 +11,8 @@ const PLATFORM_NAMES: Record<Platform, string> = {
   cdjapan: 'CDJapan',
   tower: 'Tower Records Japan',
   xianyu: 'Xianyu',
-  taobao: 'Taobao'
+  taobao: 'Taobao',
+  yuanbao: 'Yuanbao Search'
 }
 
 const DETAIL_FIELD_NAMES: Record<keyof CDDetails, string> = {

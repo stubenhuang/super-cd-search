@@ -29,6 +29,7 @@ export type Platform =
   | 'tower'
   | 'xianyu'
   | 'taobao'
+  | 'yuanbao'
 
 export interface CDDetails {
   label: string | null
@@ -57,6 +58,12 @@ export interface QueryResult {
   details?: CDDetails
   /** Raw scraper items for the per-platform Feishu tables; absent on not_found/error. */
   rawItems?: RawItem[]
+}
+
+/** Settings for the 元宝搜索 (WSA SearchPro) source. */
+export interface WsaSettings {
+  /** Service API KEY (`sk-…`); sent only as `Authorization: Bearer`, never logged. */
+  apiKey: string
 }
 
 /** Settings for archiving a catalog number into a Feishu Bitable table. */
@@ -230,6 +237,8 @@ export interface Settings {
   llm?: LLMSettings
   /** Apify token / actor configuration for the image-search sources. */
   apify?: ApifySettings
+  /** 元宝搜索 (WSA SearchPro) service API KEY configuration. */
+  wsa?: WsaSettings
   /** Feishu Bitable sink configuration for search-result archiving. */
   feishu?: FeishuSettings
   /** Platforms selected in the search-page source picker; every search queries exactly these. */

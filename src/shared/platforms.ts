@@ -13,7 +13,8 @@ export const PLATFORMS: Platform[] = [
   'cdjapan',
   'tower',
   'xianyu',
-  'taobao'
+  'taobao',
+  'yuanbao'
 ]
 
 /**
@@ -32,7 +33,8 @@ export const PLATFORM_LABELS: Record<Platform, string> = {
   cdjapan: 'CDJapan',
   tower: 'Tower Records Japan',
   xianyu: '闲鱼',
-  taobao: '淘宝'
+  taobao: '淘宝',
+  yuanbao: '元宝搜索'
 }
 
 /**

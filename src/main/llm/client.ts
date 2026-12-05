@@ -90,6 +90,14 @@ export class LLMClient {
     if (options?.maxTokens !== undefined) {
       body.max_tokens = options.maxTokens
     }
+    // Non-standard provider options are opt-in: the existing detail-enrichment
+    // call passes only { signal } and keeps its current request shape.
+    if (options?.responseFormat !== undefined) {
+      body.response_format = { type: options.responseFormat }
+    }
+    if (options?.reasoningEffort !== undefined) {
+      body.reasoning_effort = options.reasoningEffort
+    }
 
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT)

@@ -10,7 +10,7 @@ const ALL_TEXT_PLATFORMS: Platform[] = [
 
 const {
   mockQueryDiscogs, mockQueryEbay, mockQueryKojima, mockQueryHmv, mockQueryYahoo,
-  mockQueryCdjapan, mockQueryTower, mockQueryXianyu, mockQueryTaobao,
+  mockQueryCdjapan, mockQueryTower, mockQueryXianyu, mockQueryTaobao, mockQueryYuanbao,
   mockDownloadImage, mockLoadArchivedFoundResults
 } = vi.hoisted(() => ({
   mockQueryDiscogs: vi.fn(),
@@ -22,6 +22,7 @@ const {
   mockQueryTower: vi.fn(),
   mockQueryXianyu: vi.fn(),
   mockQueryTaobao: vi.fn(),
+  mockQueryYuanbao: vi.fn(),
   mockDownloadImage: vi.fn(),
   mockLoadArchivedFoundResults: vi.fn()
 }))
@@ -35,6 +36,7 @@ vi.mock('../src/main/queries/cdjapan', () => ({ queryCdjapan: mockQueryCdjapan }
 vi.mock('../src/main/queries/tower', () => ({ queryTower: mockQueryTower }))
 vi.mock('../src/main/queries/xianyu', () => ({ queryXianyu: mockQueryXianyu }))
 vi.mock('../src/main/queries/taobao', () => ({ queryTaobao: mockQueryTaobao }))
+vi.mock('../src/main/queries/yuanbao', () => ({ queryYuanbao: mockQueryYuanbao }))
 vi.mock('../src/main/image', () => ({ downloadImage: mockDownloadImage }))
 vi.mock('../src/main/feishu/archived', () => ({ loadArchivedFoundResults: mockLoadArchivedFoundResults }))
 
@@ -83,6 +85,7 @@ beforeEach(() => {
   mockQueryTower.mockResolvedValue(found('tower'))
   mockQueryXianyu.mockResolvedValue(found('xianyu'))
   mockQueryTaobao.mockResolvedValue(found('taobao'))
+  mockQueryYuanbao.mockResolvedValue(found('yuanbao'))
   mockDownloadImage.mockResolvedValue({ base64: 'BASE64', mimeType: 'image/jpeg' })
   mockLoadArchivedFoundResults.mockResolvedValue(new Map())
 })
@@ -306,10 +309,18 @@ describe('executeBatchQuery', () => {
       .toMatchObject({ status: 'not_found', error: '封面图下载失败，无法执行以图搜物' })
   })
 
-  it('keeps the default platform set free of paid Apify sources', async () => {
+  it('keeps the default platform set free of paid sources', async () => {
     await executeBatchQuery(['X-1'])
     expect(mockQueryTaobao).not.toHaveBeenCalled()
     expect(mockQueryXianyu).not.toHaveBeenCalled()
+    expect(mockQueryYuanbao).not.toHaveBeenCalled()
+  })
+
+  it('runs the 元宝搜索 source in phase one when selected', async () => {
+    const results = await executeBatchQuery(['X-1'], ['yuanbao'])
+    expect(mockQueryYuanbao).toHaveBeenCalledWith('X-1', expect.anything())
+    expect(results[0].results).toHaveLength(1)
+    expect(results[0].results[0]).toMatchObject({ platform: 'yuanbao', status: 'found' })
   })
 
   it('contains an Apify source failure without breaking the batch', async () => {
