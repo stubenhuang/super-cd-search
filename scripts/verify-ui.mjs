@@ -24,6 +24,7 @@
  *                                               a shared header (no H scroll)
  *   artifacts/ui/shot-8-summary-narrow.png     the same table at the 900px min
  *                                               window (still one line per row)
+ *   artifacts/ui/shot-8c-cover-preview.png     入库弹窗封面大图预览
  *   artifacts/ui/shot-7-platform-detail.png    expanded per-platform detail panel
  *   artifacts/ui/shot-10-listing-workspace.png  上架工作区（mock 归档数据）
  *   artifacts/ui/console.log         main-process + renderer console output
@@ -59,6 +60,8 @@ const CACHE_FILE = join(PROFILE, 'search-cache.json')
 
 /** Catalog number whose query result is seeded into the search cache. */
 const SEEDED_CATALOG = 'SICP-6480'
+/** 1x1 PNG used for synthetic clipboard/drop images and stubbed cover bytes. */
+const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=='
 
 const TAG = '[verify-ui]'
 /** A screenshot smaller than this is almost certainly a blank frame. */
@@ -118,7 +121,7 @@ function seedQueryCache() {
             artist: 'Pink Floyd',
             priceMin: 159.19,
             priceMax: 159.19,
-            coverUrl: '',
+            coverUrl: 'https://img.discogs.com/smoke/SICP-6480.jpg',
             link: 'https://www.discogs.com/release/24580325',
             status: 'found',
             // Raw rows that also feed the per-platform Feishu detail table.
@@ -158,7 +161,7 @@ function seedQueryCache() {
             artist: 'Pink Floyd',
             priceMin: 175.00,
             priceMax: 175.00,
-            coverUrl: '',
+            coverUrl: 'https://i.ebayimg.com/smoke/SICP-6480-2.jpg',
             link: '',
             status: 'found'
           },
@@ -698,6 +701,20 @@ try {
     await window.electronAPI.updateSettings({ searchPlatforms: ['discogs', 'ebay'] })
   })
 
+  // 8-pre. Stub cover bytes + local clarity verdicts so the 入库 dialog can
+  //        show every candidate's blur badge and a zoomable preview offline.
+  const clarityStubbed = await app.evaluate(({ ipcMain }, { tiny }) => {
+    if (!ipcMain || typeof ipcMain.handle !== 'function') return false
+    for (const channel of ['fetchImage', 'image:clarity', 'image:original']) ipcMain.removeHandler(channel)
+    ipcMain.handle('fetchImage', () => ({ base64: tiny, mimeType: 'image/png' }))
+    ipcMain.handle('image:clarity', (_event, url) => url.includes('ebay')
+      ? { status: 'ok', width: 200, height: 200, level: 'blurry', resolutionTier: 'low', blurScore: 18, laplacianVariance: 25, lumaStdDev: 30, reason: null }
+      : { status: 'ok', width: 800, height: 800, level: 'clear', resolutionTier: 'high', blurScore: 82, laplacianVariance: 1200, lumaStdDev: 48, reason: null })
+    ipcMain.handle('image:original', () => ({ base64: tiny, mimeType: 'image/png' }))
+    return true
+  }, { tiny: TINY_PNG })
+  check('主进程打桩封面清晰度与原图（无需网络）', clarityStubbed)
+
   // 8. A real result card from the seeded cache must render correctly.
   await window.locator('.left-panel .catalog-input').fill(SEEDED_CATALOG)
   // `.search-button` specifically: a text match would hit the 搜索 tab button.
@@ -900,10 +917,59 @@ try {
       (await window.locator('.archive-modal .archive-paste-button').count()) === 1)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-8c-archive.png') })
   checkScreenshot('入库弹窗新增字段', join(ARTIFACTS, 'shot-8c-archive.png'))
+  // 8c-clarity. Every candidate reports its blur verdict; the magnifier opens
+  //             a zoomable original preview without selecting the radio.
+  const badgeTexts = await window.locator('.archive-modal .archive-clarity-badge').allInnerTexts()
+  check('每个候选封面都显示清晰度与分辨率',
+    badgeTexts.length === 2 && badgeTexts.some(text => text.includes('清晰') && text.includes('800×800')) &&
+      badgeTexts.some(text => text.includes('模糊') && text.includes('200×200')),
+    JSON.stringify(badgeTexts))
+  const selectedSummary = await window.locator('.archive-modal .archive-clarity-selected').innerText()
+  check('弹窗显示当前选中图片的清晰度',
+    selectedSummary.includes('当前选中图片') && selectedSummary.includes('清晰') && selectedSummary.includes('800×800'),
+    selectedSummary.slice(0, 100))
+  check('每个候选都有放大镜按钮',
+    (await window.locator('.archive-modal .archive-clarity-zoom').count()) === 2)
+
+  const selectedRadioBefore = await window.locator('.archive-modal input[name="archive-image"]:checked').count()
+  await window.locator('.archive-modal .archive-clarity-zoom').first().click()
+  await window.waitForSelector('.archive-clarity-preview', { timeout: 5000 })
+  const previewSrc = await window.locator('.archive-clarity-preview-img').getAttribute('src')
+  const previewMeta = await window.locator('.archive-clarity-preview-meta').innerText()
+  check('放大镜打开原图预览并显示清晰度指标',
+    !!previewSrc && previewSrc.startsWith('data:image/png;base64,') &&
+      previewMeta.includes('清晰') && previewMeta.includes('800×800') &&
+      (await window.locator('.archive-modal').count()) === 1 &&
+      (await window.locator('.archive-modal input[name="archive-image"]:checked').count()) === selectedRadioBefore,
+    `${String(previewSrc).slice(0, 40)} / ${previewMeta.slice(0, 80)}`)
+  const scaleOf = () => window.locator('.archive-clarity-preview-img').evaluate(el => {
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+    return matrix.a
+  })
+  await window.locator('.archive-clarity-preview-zoom-in').click()
+  const zoomedScale = await scaleOf()
+  check('放大按钮改变预览缩放', zoomedScale > 1, String(zoomedScale))
+  await window.locator('.archive-clarity-preview-zoom-reset').click()
+  check('适应窗口恢复 100%', Math.abs((await scaleOf()) - 1) < 0.01)
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-8c-cover-preview.png') })
+  checkScreenshot('入库弹窗封面大图预览', join(ARTIFACTS, 'shot-8c-cover-preview.png'))
+  await window.keyboard.press('Escape')
+  check('Esc 只关闭大图预览、不关闭入库弹窗',
+    (await window.locator('.archive-clarity-preview').count()) === 0 &&
+      (await window.locator('.archive-modal').count()) === 1)
+  await window.waitForTimeout(150) // focus is restored on the next animation frame
+  const focusReturned = await window.evaluate(() => document.activeElement?.classList.contains('archive-clarity-zoom'))
+  check('关闭预览后焦点回到放大镜按钮', focusReturned === true)
+  await window.locator('.archive-modal .archive-clarity-zoom').first().click()
+  await window.waitForSelector('.archive-clarity-preview', { timeout: 5000 })
+  await window.locator('.archive-clarity-preview-overlay').click({ position: { x: 5, y: 5 } })
+  check('点击预览遮罩只关闭预览',
+    (await window.locator('.archive-clarity-preview').count()) === 0 &&
+      (await window.locator('.archive-modal').count()) === 1)
+
 
   // 8c-1. Paste / drop / clipboard-button image inputs. A synthetic event with
   //       a real File avoids depending on the OS clipboard or the filesystem.
-  const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=='
   // No eval/new Function here: the renderer ships a strict CSP.
   const pastePrevented = await window.evaluate(async base64 => {
     const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0))
@@ -918,6 +984,27 @@ try {
   await window.waitForSelector('.archive-modal .archive-image-option.selected img[src^="data:image/png"]', { timeout: 5000 })
   check('粘贴图片成为选中的本地图片',
     (await window.locator('.archive-modal .archive-image-option.selected img[src^="data:image/png"]').count()) === 1)
+  // The URL thumbs also use data:image/png (stub), so wait for the local label
+  // and the finished Canvas verdict before reading the selected badge.
+  await window.waitForSelector('.archive-modal .archive-image-option.selected .archive-image-local-label', { timeout: 5000 })
+  await window.waitForFunction(() => {
+    const badge = document.querySelector('.archive-modal .archive-image-option.selected .archive-clarity-badge')
+    return !!badge && !(badge.textContent || '').includes('检测中')
+  }, null, { timeout: 5000 })
+  const localBadge = await window.locator('.archive-modal .archive-image-option.selected .archive-clarity-badge').innerText()
+  const localSummary = await window.locator('.archive-modal .archive-clarity-selected').innerText()
+  check('本地粘贴图片也给出清晰度反馈（1x1 图为未知）',
+    localBadge.includes('未知') && localSummary.includes('清晰度未知'),
+    `${localBadge} / ${localSummary}`)
+  await window.locator('.archive-modal .archive-image-option.selected .archive-clarity-zoom').click()
+  await window.waitForSelector('.archive-clarity-preview', { timeout: 5000 })
+  const localPreviewSrc = await window.locator('.archive-clarity-preview-img').getAttribute('src')
+  check('本地图片预览直接使用内存 dataUrl',
+    !!localPreviewSrc && localPreviewSrc.startsWith('data:image/png;base64,'),
+    String(localPreviewSrc).slice(0, 40))
+  await window.keyboard.press('Escape')
+  check('本地图预览关闭后弹窗仍在', (await window.locator('.archive-modal').count()) === 1)
+
 
   const textPrevented = await window.evaluate(() => {
     const data = new DataTransfer()

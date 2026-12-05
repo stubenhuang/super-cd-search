@@ -373,12 +373,61 @@ function fetchBuffer(url: string, redirectCount = 0, allowPrivateNetwork = true)
 }
 
 /**
+ * Resolve the ORIGINAL bytes of a public image with one shared cache key.
+ * `downloadImage`, the cover-clarity analysis and the big-image preview all go
+ * through here, so a thumbnail load and an analysis of the same URL can never
+ * trigger two network requests or two disk writes.
+ *
+ * The in-flight key keeps the `internal:` / `restricted:` split of
+ * `downloadImage`: a restricted (IPC) request must never join an internal one,
+ * or it could bypass the private-network SSRF guard.
+ */
+export function loadOriginalImage(
+  url: string,
+  allowPrivateNetwork = true
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  let host = ''
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return Promise.resolve(null)
+    if (!allowPrivateNetwork && isPrivateNetworkUrl(url)) return Promise.resolve(null)
+    host = parsed.hostname
+  } catch {
+    return Promise.resolve(null)
+  }
+
+  const rawKey = `${allowPrivateNetwork ? 'internal' : 'restricted'}:${url}`
+  const existing = rawInflight.get(rawKey)
+  if (existing) return existing
+
+  const promise = (async () => {
+    const disk = await readDiskCache(url)
+    if (disk) {
+      logger.debug('image', 'original disk cache hit', { host })
+      return disk
+    }
+    logger.debug('image', 'original network fetch required', { host })
+    const fetched = await withNetworkSlot(() => fetchBuffer(url, 0, allowPrivateNetwork))
+    if (!fetched) return null
+    await writeDiskCache(url, fetched.buffer, fetched.mimeType)
+    return fetched
+  })()
+
+  rawInflight.set(rawKey, promise)
+  // `.then(onFulfilled, onRejected)` keeps the cleanup branch from ever
+  // producing an unhandled rejection, while the returned promise stays intact.
+  const cleanup = () => { rawInflight.delete(rawKey) }
+  void promise.then(cleanup, cleanup)
+  return promise
+}
+
+/**
  * Return a resized thumbnail for an image URL as base64. Loads are unified
  * through this single entry point with this priority:
  *   1. in-memory LRU cache (keyed by url + size)
  *   2. in-flight dedupe for the same key
- *   3. on-disk cache (original bytes, shared across sizes, 1-day TTL)
- *   4. concurrency-limited network fetch, then persisted to disk
+ *   3. `loadOriginalImage` (disk cache of original bytes, shared across sizes,
+ *      1-day TTL; concurrency-limited network fetch, then persisted to disk)
  */
 export function downloadImage(url: string, size: number = DEFAULT_SIZE, allowPrivateNetwork = true): Promise<DownloadImageResult | null> {
   try {
@@ -409,24 +458,8 @@ export function downloadImage(url: string, size: number = DEFAULT_SIZE, allowPri
   }
 
   const promise = (async () => {
-    const disk = await readDiskCache(url)
-    if (disk) {
-      logger.debug('image', 'disk cache hit', { url, size })
-      return processImage(disk.buffer, disk.mimeType, size)
-    }
-
-    logger.debug('image', 'network fetch required', { url, size })
-    const rawKey = `${allowPrivateNetwork ? 'internal' : 'restricted'}:${url}`
-    let rawRequest = rawInflight.get(rawKey)
-    if (!rawRequest) {
-      rawRequest = withNetworkSlot(() => fetchBuffer(url, 0, allowPrivateNetwork))
-      rawInflight.set(rawKey, rawRequest)
-      void rawRequest.finally(() => rawInflight.delete(rawKey))
-    }
-    const fetched = await rawRequest
-    if (!fetched) return null
-    await writeDiskCache(url, fetched.buffer, fetched.mimeType)
-    return processImage(fetched.buffer, fetched.mimeType, size)
+    const original = await loadOriginalImage(url, allowPrivateNetwork)
+    return original ? processImage(original.buffer, original.mimeType, size) : null
   })()
 
   inflight.set(key, promise)

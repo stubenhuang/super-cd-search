@@ -20,6 +20,7 @@ import {
   clearImageCache,
   shouldSkipCertificateVerification,
   extForMimeType,
+  loadOriginalImage,
   readImageDiskCache,
   writeImageDiskCache,
   IMAGE_DISK_TTL_MS
@@ -313,5 +314,58 @@ describe('fetchImageBuffer', () => {
   it('rejects private-network URLs by default and non-http URLs', async () => {
     expect(await fetchImageBuffer(`${baseUrl}/raw.png`)).toBeNull()
     expect(await fetchImageBuffer('file:///etc/passwd')).toBeNull()
+  })
+})
+
+describe('loadOriginalImage', () => {
+  it('shares one network request between a thumbnail and a concurrent analysis', async () => {
+    // An earlier case overrides the global nativeImage mock; restore the
+    // "cannot decode" default so processImage returns the raw buffer.
+    vi.mocked(nativeImage.createFromBuffer).mockImplementation(() => ({ isEmpty: () => true } as never))
+    let hits = 0
+    handler = (_req, res) => {
+      hits++
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'image/png')
+      res.end(Buffer.from([1, 2, 3]))
+    }
+    const url = `${baseUrl}/shared.png`
+    const [thumbnail, original] = await Promise.all([
+      downloadImage(url, 64, true),
+      loadOriginalImage(url, true)
+    ])
+    expect(hits).toBe(1)
+    expect(thumbnail).toEqual({ base64: 'AQID', mimeType: 'image/png' })
+    expect(original).toEqual({ buffer: Buffer.from([1, 2, 3]), mimeType: 'image/png' })
+  })
+
+  it('reuses the on-disk original after the memory cache is cleared', async () => {
+    let hits = 0
+    handler = (_req, res) => {
+      hits++
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'image/png')
+      res.end(Buffer.from([7, 7]))
+    }
+    const url = `${baseUrl}/disk-original.png`
+    await downloadImage(url, 96, true)
+    clearImageCache()
+    expect(await loadOriginalImage(url, true)).toEqual({ buffer: Buffer.from([7, 7]), mimeType: 'image/png' })
+    expect(hits).toBe(1)
+  })
+
+  it('keeps restricted and internal requests in separate in-flight slots', async () => {
+    let hits = 0
+    handler = (_req, res) => {
+      hits++
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'image/png')
+      res.end(Buffer.from([4, 5]))
+    }
+    const internal = await loadOriginalImage(`${baseUrl}/internal.png`, true)
+    expect(await loadOriginalImage(`${baseUrl}/internal.png`, false)).toBeNull()
+    expect(internal?.buffer).toEqual(Buffer.from([4, 5]))
+    expect(hits).toBe(1)
+    expect(await loadOriginalImage('not-a-url')).toBeNull()
   })
 })

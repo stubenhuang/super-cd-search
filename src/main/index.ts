@@ -3,6 +3,7 @@ import { join } from 'path'
 import { registerSettingsIpc } from './ipc/settings'
 import { registerOrchestratorIpc } from './ipc/orchestrator'
 import { registerImageIpc } from './ipc/image'
+import { registerCoverClarityIpc } from './ipc/cover-clarity'
 import { registerCurrencyIpc } from './ipc/currency'
 import { registerEnrichmentIpc } from './ipc/enrich'
 import { registerLoggingIpc } from './ipc/log'
@@ -113,6 +114,7 @@ app.whenReady().then(async () => {
   registerEnrichmentIpc()
   registerLoggingIpc()
   registerImageIpc()
+  registerCoverClarityIpc()
   registerThrottleIpc()
   registerLanIpc()
   registerCurrencyIpc()
