@@ -43,6 +43,9 @@ const { mockSyncToFeishu, mockTestFeishu } = vi.hoisted(() => ({
   mockTestFeishu: vi.fn()
 }))
 
+const { mockBroadcastToWindows } = vi.hoisted(() => ({ mockBroadcastToWindows: vi.fn() }))
+vi.mock('../src/main/window-broadcast', () => ({ broadcastToWindows: mockBroadcastToWindows }))
+
 vi.mock('../src/main/feishu/sync', () => ({
   syncToFeishu: mockSyncToFeishu,
   testFeishu: mockTestFeishu
@@ -339,6 +342,27 @@ describe('registerFeishuIpc', () => {
     expect(retryAck).toMatchObject({ taskId: expect.any(String) })
     await vi.waitFor(() => expect(mockSyncToFeishu).toHaveBeenCalledTimes(2))
     expect(mockSyncToFeishu).toHaveBeenLastCalledWith(payload, expect.any(Function))
+  })
+
+  it('invalidates the archive cache once per successful terminal frame', async () => {
+    mockSyncToFeishu.mockImplementationOnce(async (_payload, onProgress) => {
+      onProgress('done', 100) // running frame, not a terminal result
+      return { status: 'ok', created: 1, updated: 0, failed: 0 }
+    })
+    registerFeishuIpc()
+    await handler('feishu:sync')(null, { rows: [{ catalogNumber: 'X-3', results: [] }] })
+    await vi.waitFor(() => expect(mockBroadcastToWindows).toHaveBeenCalledWith(
+      'listing:archive-invalidated', expect.objectContaining({ reason: 'write' })
+    ))
+    expect(mockBroadcastToWindows.mock.calls.filter(call => call[0] === 'listing:archive-invalidated')).toHaveLength(1)
+  })
+
+  it('does not invalidate the archive cache on failed or skipped syncs', async () => {
+    mockSyncToFeishu.mockResolvedValue({ status: 'skipped', created: 0, updated: 0, failed: 0 })
+    registerFeishuIpc()
+    await handler('feishu:sync')(null, { rows: [{ catalogNumber: 'X-4', results: [] }] })
+    await vi.waitFor(() => expect(mockSyncToFeishu).toHaveBeenCalledTimes(1))
+    expect(mockBroadcastToWindows.mock.calls.filter(call => call[0] === 'listing:archive-invalidated')).toHaveLength(0)
   })
 
   it('never rejects from the connection probe', async () => {

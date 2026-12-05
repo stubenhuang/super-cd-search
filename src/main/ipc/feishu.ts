@@ -23,6 +23,7 @@ import {
 } from '../feishu/client'
 import { toRecordSnapshot } from '../feishu/record'
 import { detachLocalImages, releaseLocalImages } from '../feishu/local-image'
+import { invalidateListingArchive } from '../feishu/archive-cache'
 import { broadcastToWindows } from '../window-broadcast'
 import { logger } from '../logger'
 
@@ -124,7 +125,12 @@ function finalize(
   const resolved: FeishuSyncResult = result ?? emptySyncResult('error', '入库任务未返回结果')
   // Keep the session-only local image bytes on failure so 重试 can reuse them;
   // release them only once the row really landed in Feishu.
-  if (resolved.status === 'ok') releaseLocalImages(payload)
+  if (resolved.status === 'ok') {
+    releaseLocalImages(payload)
+    // The queue task has settled, so this is an immediate invalidation; the
+    // running `report('done')` frame never reaches here.
+    invalidateListingArchive('write')
+  }
   const progress = terminalProgress(taskId, catalogNumber, resolved)
   pushProgress(progress)
   logTask(resolved.status === 'ok' ? 'info' : 'warn', 'background sync finished', progress)

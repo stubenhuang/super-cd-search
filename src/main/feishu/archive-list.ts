@@ -182,7 +182,11 @@ export function parseArchiveRecords(records: readonly FeishuRecord[]): ArchivedL
   return sortArchivedByTime(out)
 }
 
-/** Read-only archive listing; failures degrade to an explicit status. */
+/**
+ * Read-only archive listing; failures degrade to an explicit status.
+ * This is ALWAYS an unconditional Feishu read: TTL/SWR, in-flight dedupe and
+ * invalidation live in `archive-cache.ts`, which is the only production caller.
+ */
 export async function loadListingArchive(): Promise<ListingArchiveResult> {
   const raw = readFeishuSettings()
   if (!raw.enabled || !isFeishuConfigured(raw)) {

@@ -16,6 +16,7 @@ import {
   readFeishuSettings
 } from './client'
 import { enqueueFeishu } from './sync'
+import { invalidateListingArchive } from './archive-cache'
 
 /**
  * Toggle the 汇总表「已上架」cell for one catalog number.
@@ -79,6 +80,9 @@ export async function setListingListed(
       }])
       if (updated === 0) return { ok: false, message: '飞书未确认写入，请重试' }
       logger.debug('listing.listed', 'updated listed state', { catalogNumber, listed })
+      // Still inside the shared write queue: archive-cache defers the frame to
+      // finishArchiveWrite so one successful toggle produces one invalidation.
+      invalidateListingArchive('write')
       return { ok: true }
     })
   } catch (err) {

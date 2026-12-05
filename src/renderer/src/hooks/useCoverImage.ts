@@ -50,7 +50,7 @@ export function useCoverImage(
       // served from the URL-keyed image cache).
       if (attachmentToken) {
         try {
-          data = await window.electronAPI.fetchListingCoverAttachment(attachmentToken)
+          data = await window.electronAPI.fetchListingCoverAttachment(attachmentToken, size)
         } catch {
           // A missing/broken attachment can still fall back to the public URL.
         }

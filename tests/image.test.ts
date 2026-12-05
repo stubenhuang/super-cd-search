@@ -14,7 +14,16 @@ vi.mock('../src/main/settings', () => ({
   getSetting: mockGetSetting
 }))
 
-import { downloadImage, fetchImageBuffer, clearImageCache, shouldSkipCertificateVerification } from '../src/main/image'
+import {
+  downloadImage,
+  fetchImageBuffer,
+  clearImageCache,
+  shouldSkipCertificateVerification,
+  extForMimeType,
+  readImageDiskCache,
+  writeImageDiskCache,
+  IMAGE_DISK_TTL_MS
+} from '../src/main/image'
 
 let server: http.Server
 let baseUrl: string
@@ -268,6 +277,21 @@ describe('shouldSkipCertificateVerification', () => {
     expect(shouldSkipCertificateVerification('discogs.com')).toBe(false)
     expect(shouldSkipCertificateVerification('g.earch.alicdn.com.evil.com')).toBe(false)
     expect(shouldSkipCertificateVerification('fakesalicdn.com')).toBe(false)
+  })
+})
+
+describe('shared disk cache helpers', () => {
+  it('gives bmp a real extension and exposes the shared TTL', () => {
+    expect(extForMimeType('image/bmp')).toBe('bmp')
+    expect(IMAGE_DISK_TTL_MS).toBe(24 * 60 * 60 * 1000)
+  })
+
+  it('round-trips a namespaced attachment key with its mime type', async () => {
+    expect(await readImageDiskCache('feishu-attachment:tok')).toBeNull()
+    await writeImageDiskCache('feishu-attachment:tok', Buffer.from('BMxx'), 'image/bmp')
+    expect(await readImageDiskCache('feishu-attachment:tok'))
+      .toEqual({ buffer: Buffer.from('BMxx'), mimeType: 'image/bmp' })
+    expect(await readImageDiskCache('https://img.example/cover.jpg')).toBeNull()
   })
 })
 

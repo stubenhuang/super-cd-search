@@ -6,11 +6,21 @@ import {
   filterArchivedListings,
   formatListingTime,
   listingEffectiveTime,
+  LISTING_ARCHIVE_INVALIDATED_CHANNEL,
   LISTING_COVER_PROGRESS_CHANNEL,
   nextUnlistedCatalog,
   parseListingTimeInput,
+  type ListingArchiveInvalidation,
   type ListingCoverProgress
 } from '../../shared/listing'
+import {
+  applyArchiveResult,
+  beginArchiveLoad,
+  initialArchiveState,
+  shouldShowArchiveStatus,
+  type ArchiveMode,
+  type ArchiveState
+} from './listing-archive-state'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import { LISTING_PLATFORMS, LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
@@ -19,12 +29,6 @@ import { ListingBrowserBar } from './ListingBrowserBar'
 import { ListingCoverProgressToast } from './ListingCoverProgress'
 import { ListingDetailDrawer } from './ListingDetailDrawer'
 import './Listing.css'
-
-interface ArchiveState {
-  kind: 'loading' | 'ok' | 'unconfigured' | 'error'
-  items: ArchivedListing[]
-  message?: string
-}
 
 interface Notice {
   text: string
@@ -44,7 +48,7 @@ function ListingCover({ url, attachmentToken }: { url: string | null; attachment
 
 export function ListingPage() {
   const { t } = useI18n()
-  const [archive, setArchive] = useState<ArchiveState>({ kind: 'loading', items: [] })
+  const [archive, setArchive] = useState<ArchiveState>(initialArchiveState)
   const [query, setQuery] = useState('')
   const [fromTime, setFromTime] = useState('')
   const [toTime, setToTime] = useState('')
@@ -63,37 +67,88 @@ export function ListingPage() {
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busyListed, setBusyListed] = useState(false)
   const [focusCatalog, setFocusCatalog] = useState<string | null>(null)
+  /** Bumped only by backToList(true), so a silent refresh cannot replay the highlight. */
+  const [focusSeq, setFocusSeq] = useState(0)
   const [coverProgress, setCoverProgress] = useState<ListingCoverProgress | null>(null)
   const viewSlotRef = useRef<HTMLDivElement>(null)
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   /** Latest progress run; stale frames from an older chooser are ignored. */
   const coverRunRef = useRef<string | null>(null)
+  /** Only the newest archive request may paint; the page unmounts on tab switch. */
+  const requestSeqRef = useRef(0)
+  const unmountedRef = useRef(false)
+  const invalidationTimerRef = useRef<number | null>(null)
+  const highlightedSeqRef = useRef(-1)
+  const archiveRef = useRef(archive)
+  archiveRef.current = archive
 
   const showNotice = useCallback((text: string, ok: boolean) => {
     setNotice({ text, ok })
     setTimeout(() => setNotice(null), 3000)
   }, [])
 
-  const loadArchive = useCallback(async () => {
-    setArchive({ kind: 'loading', items: [] })
-    // A manual refresh must not wipe the user's filters (the initial default
-    // still comes from useState(true) on first mount).
-    setFocusCatalog(null)
+  /**
+   * initial = first mount, manual = refresh/retry (force penetrates the cache),
+   * silent = an invalidation frame arrived. Only silent keeps focusCatalog, and
+   * manual/silent never clear items, so a refresh cannot blank the list.
+   */
+  const loadArchive = useCallback(async (mode: ArchiveMode = 'initial') => {
+    const seq = ++requestSeqRef.current
+    if (mode !== 'silent') setFocusCatalog(null)
+    setArchive(previous => beginArchiveLoad(previous, mode))
     try {
-      const result = await window.electronAPI.listListingArchive()
-      if (result.status === 'ok') setArchive({ kind: 'ok', items: result.items })
-      else if (result.status === 'unconfigured') {
-        setArchive({ kind: 'unconfigured', items: [], message: result.message })
-      } else {
-        setArchive({ kind: 'error', items: [], message: result.message })
+      const result = await window.electronAPI.listListingArchive(mode === 'manual')
+      if (unmountedRef.current || seq !== requestSeqRef.current) return
+      // An untrusted read overlapped a Feishu write: keep the old rows on screen.
+      const effective = result.untrusted
+        ? { ...result, status: 'error' as const, items: [], message: t('listing.archive.refreshPending') }
+        : result
+      setArchive(previous => applyArchiveResult(previous, effective, mode))
+      if (effective.status === 'ok') {
+        setSelected(previous => {
+          if (!previous) return previous
+          return effective.items.find(item => item.catalogNumber === previous.catalogNumber) ?? previous
+        })
       }
     } catch (err) {
-      setArchive({ kind: 'error', items: [], message: err instanceof Error ? err.message : String(err) })
+      if (unmountedRef.current || seq !== requestSeqRef.current) return
+      setArchive(previous => applyArchiveResult(previous, {
+        status: 'error',
+        items: [],
+        message: err instanceof Error ? err.message : String(err)
+      }, mode))
+    }
+  }, [t])
+
+  useEffect(() => {
+    void loadArchive('initial')
+  }, [loadArchive])
+
+  /** One push channel for every cache invalidation; debounce bursts of frames. */
+  useEffect(() => {
+    unmountedRef.current = false
+    return () => {
+      unmountedRef.current = true
+      if (invalidationTimerRef.current !== null) window.clearTimeout(invalidationTimerRef.current)
     }
   }, [])
 
   useEffect(() => {
-    void loadArchive()
+    return window.electronAPI.receive(LISTING_ARCHIVE_INVALIDATED_CHANNEL, (...args: unknown[]) => {
+      const frame = args[0] as ListingArchiveInvalidation | undefined
+      if (!frame || typeof frame.reason !== 'string') return
+      if (frame.reason === 'swr-failed') {
+        setArchive(previous => previous.items.length > 0
+          ? { ...previous, refreshing: false, refreshError: frame.message || null }
+          : previous)
+        return
+      }
+      if (invalidationTimerRef.current !== null) window.clearTimeout(invalidationTimerRef.current)
+      invalidationTimerRef.current = window.setTimeout(() => {
+        invalidationTimerRef.current = null
+        void loadArchive('silent')
+      }, 250)
+    })
   }, [loadArchive])
 
   useEffect(() => {
@@ -210,12 +265,15 @@ export function ListingPage() {
   /** Scroll back to the product the user just worked on, with a short highlight. */
   useEffect(() => {
     if (selected || !focusCatalog) return
+    // A silent refresh changes `filtered` but must not replay the animation.
+    if (highlightedSeqRef.current === focusSeq) return
     const row = rowRefs.current.get(focusCatalog)
     if (!row) return
+    highlightedSeqRef.current = focusSeq
     row.scrollIntoView({ block: 'center', behavior: 'smooth' })
     const timer = window.setTimeout(() => setFocusCatalog(null), 4000)
     return () => window.clearTimeout(timer)
-  }, [focusCatalog, selected, filtered])
+  }, [focusCatalog, focusSeq, selected, filtered])
 
   /** Enter the workspace from the list, freezing the current filtered order. */
   const handleSelect = useCallback((item: ArchivedListing) => {
@@ -292,6 +350,7 @@ export function ListingPage() {
     setWorkspaceOrder([])
     if (!focus || !catalog) return
     setFocusCatalog(catalog)
+    setFocusSeq(previous => previous + 1)
   }, [selected])
 
   const applyListed = useCallback(async (listed: boolean) => {
@@ -321,15 +380,17 @@ export function ListingPage() {
       // Marking listed jumps to the next 未上架 product in the frozen filtered
       // order. The WebContentsView and every list filter stay exactly as they
       // are. Listed products are skipped even when 仅显示未上架 is unchecked.
-      // `archive.items` still holds the pre-update flag for `catalog`, so add
-      // it to the listed set explicitly.
+      // `archiveRef` holds the latest rows, so a local patch cannot race a
+      // silent refresh that replaced `archive.items` mid-request.
+      const items = archiveRef.current.items
+      // The pre-update flag for `catalog` may still be false, so add it explicitly.
       const listedCatalogs = new Set(
-        archive.items.filter(item => item.listed).map(item => item.catalogNumber)
+        items.filter(item => item.listed).map(item => item.catalogNumber)
       )
       listedCatalogs.add(catalog)
       const nextCatalog = nextUnlistedCatalog(workspaceOrder, catalog, listedCatalogs)
       const nextItem = nextCatalog
-        ? archive.items.find(item => item.catalogNumber === nextCatalog) ?? null
+        ? items.find(item => item.catalogNumber === nextCatalog) ?? null
         : null
       if (nextItem) {
         goToItem(nextItem)
@@ -343,7 +404,7 @@ export function ListingPage() {
     } finally {
       setBusyListed(false)
     }
-  }, [archive.items, busyListed, goToItem, selected, showNotice, t, workspaceOrder])
+  }, [busyListed, goToItem, selected, showNotice, t, workspaceOrder])
 
   const saveAccounts = useCallback(async (next: ListingAccount[]) => {
     const saved = await window.electronAPI.setListingAccounts(next)
@@ -391,9 +452,30 @@ export function ListingPage() {
           {t('listing.onlyUnlisted')}
         </label>
         <span className="listing-count">{t('listing.count', { count: filtered.length })}</span>
-        <button type="button" onClick={() => void loadArchive()}>{t('listing.refresh')}</button>
+        <button type="button" onClick={() => void loadArchive('manual')}>{t('listing.refresh')}</button>
         <button type="button" onClick={() => setShowAccounts(true)}>{t('listing.manageAccounts')}</button>
       </div>
+
+      {shouldShowArchiveStatus(archive) && (
+        <div
+          className={`listing-archive-status ${archive.refreshError ? 'error' : ''}`}
+          aria-live="polite"
+        >
+          {archive.fetchedAt !== null && (
+            <span>{t('listing.archive.lastUpdated', { time: formatListingTime(archive.fetchedAt) })}</span>
+          )}
+          {archive.stale && !archive.refreshError && <span>{t('listing.archive.stale')}</span>}
+          {archive.refreshing && (
+            <>
+              <span className="listing-refresh-spinner" aria-hidden="true" />
+              <span>{t('listing.archive.refreshing')}</span>
+            </>
+          )}
+          {archive.refreshError && (
+            <span>{t('listing.archive.refreshFailed', { message: archive.refreshError })}</span>
+          )}
+        </div>
+      )}
 
       <div className="listing-body">
         {selected ? (
@@ -486,7 +568,7 @@ export function ListingPage() {
             {archive.kind === 'error' && (
               <div className="listing-state-box error">
                 <p>{t('listing.loadFailed', { message: archive.message || '' })}</p>
-                <button type="button" onClick={() => void loadArchive()}>{t('listing.retry')}</button>
+                <button type="button" onClick={() => void loadArchive('manual')}>{t('listing.retry')}</button>
               </div>
             )}
             {archive.kind === 'ok' && filtered.length === 0 && (

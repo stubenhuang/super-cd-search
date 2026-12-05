@@ -20,6 +20,16 @@ import { getMainWindow, setMainWindow } from '../src/main/window-ref'
 import { registerListingIpc } from '../src/main/ipc/listing'
 import type { ListingBrowserState } from '../src/shared/listing'
 
+const { mockLoadThumbnail, mockLoadAttachmentImage } = vi.hoisted(() => ({
+  mockLoadThumbnail: vi.fn(),
+  mockLoadAttachmentImage: vi.fn()
+}))
+vi.mock('../src/main/feishu/attachment-thumbnail', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/main/feishu/attachment-thumbnail')>(),
+  loadAttachmentThumbnail: mockLoadThumbnail
+}))
+vi.mock('../src/main/feishu/attachment-image', () => ({ loadAttachmentImage: mockLoadAttachmentImage }))
+
 const ACCOUNTS = [
   { id: 'TB Shop', platform: 'taobao', label: '淘宝主店', publishUrl: 'https://seller.taobao.com/' },
   { id: 'XY Shop', platform: 'xianyu', label: '闲鱼号', publishUrl: 'https://www.goofish.com/' }
@@ -95,6 +105,25 @@ describe('listing IPC', () => {
   it('returns an unconfigured archive status without credentials', async () => {
     const result = await handler('listing:archive')(null) as { status: string }
     expect(result.status).toBe('unconfigured')
+  })
+
+  it('accepts the force flag and never caches a transient status', async () => {
+    const archive = handler('listing:archive')
+    expect(await archive(null, { force: true })).toMatchObject({ status: 'unconfigured' })
+    expect(await archive(null, { force: 'true' })).toMatchObject({ status: 'unconfigured' })
+    expect(await archive(null)).toMatchObject({ status: 'unconfigured' })
+  })
+
+  it('normalizes thumbnail size and keeps the legacy original-byte path', async () => {
+    expect(await handler('listing:cover-attachment')(null, '../evil', 64)).toBeNull()
+    expect(mockLoadThumbnail).not.toHaveBeenCalled()
+    mockLoadThumbnail.mockResolvedValue({ base64: 'AAA', mimeType: 'image/jpeg' })
+    expect(await handler('listing:cover-attachment')(null, 'tok_1', 1))
+      .toEqual({ base64: 'AAA', mimeType: 'image/jpeg' })
+    expect(mockLoadThumbnail).toHaveBeenCalledWith('tok_1', 32)
+    mockLoadAttachmentImage.mockResolvedValue({ buffer: Buffer.from([1]), mimeType: 'image/png' })
+    expect(await handler('listing:cover-attachment')(null, 'tok_1'))
+      .toEqual({ base64: 'AQ==', mimeType: 'image/png' })
   })
 
   it('only accepts real booleans on the overlay channel', () => {

@@ -59,6 +59,20 @@ describe('preload API', () => {
     expect(ipcRenderer.on).toHaveBeenCalledTimes(8)
   })
 
+  it('subscribes to archive invalidation frames and forwards the new signatures', async () => {
+    api = await loadPreload()
+    api.receive('listing:archive-invalidated', vi.fn())
+    expect(ipcRenderer.on).toHaveBeenCalledWith('listing:archive-invalidated', expect.any(Function))
+
+    vi.mocked(ipcRenderer.invoke).mockResolvedValue({ status: 'ok', items: [] })
+    await api.listListingArchive(true)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('listing:archive', { force: true })
+    await api.listListingArchive()
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('listing:archive', { force: false })
+    await api.fetchListingCoverAttachment('tok_1', 64)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('listing:cover-attachment', 'tok_1', 64)
+  })
+
   it('forwards settings calls to ipcRenderer.invoke', async () => {
     api = await loadPreload()
     vi.mocked(ipcRenderer.invoke).mockResolvedValue('token')

@@ -7,7 +7,8 @@ import {
   type ListingViewBounds
 } from '../../shared/listing'
 import { loadAttachmentImage } from '../feishu/attachment-image'
-import { loadListingArchive } from '../feishu/archive-list'
+import { loadAttachmentThumbnail, normalizeAttachmentSize } from '../feishu/attachment-thumbnail'
+import { readListingArchive } from '../feishu/archive-cache'
 import { setListingListed } from '../feishu/listed'
 import * as browser from '../listing/browser-shell'
 import { resetCoverAutoFill } from '../listing/cover-injector'
@@ -34,7 +35,10 @@ export function getListingCoverContext(tabId: string | null): ListingCoverContex
 }
 
 export function registerListingIpc(): void {
-  ipcMain.handle('listing:archive', async () => loadListingArchive())
+  ipcMain.handle('listing:archive', (_event, options?: unknown) => readListingArchive({
+    force: typeof options === 'object' && options !== null && !Array.isArray(options) &&
+      (options as Record<string, unknown>).force === true
+  }))
 
   ipcMain.handle('listing:set-listed', (
     _event,
@@ -119,16 +123,23 @@ export function registerListingIpc(): void {
     return true
   })
 
-  /** Locally uploaded covers have no URL; the renderer asks for their bytes. */
+  /**
+   * Locally uploaded covers have no URL; the renderer asks for a small JPEG
+   * thumbnail. Legacy callers that omit size still get the original bytes.
+   */
   ipcMain.handle('listing:cover-attachment', async (
     _event,
-    token: unknown
+    token: unknown,
+    size?: unknown
   ): Promise<{ base64: string; mimeType: string } | null> => {
     if (!isValidFeishuFileToken(token)) return null
-    const image = await loadAttachmentImage(token)
-    return image
-      ? { base64: image.buffer.toString('base64'), mimeType: image.mimeType }
-      : null
+    if (size === undefined) {
+      const image = await loadAttachmentImage(token)
+      return image
+        ? { base64: image.buffer.toString('base64'), mimeType: image.mimeType }
+        : null
+    }
+    return loadAttachmentThumbnail(token, normalizeAttachmentSize(size))
   })
 
   ipcMain.handle('listing:bounds', (_event, bounds: ListingViewBounds) => {

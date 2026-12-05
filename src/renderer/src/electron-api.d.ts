@@ -145,8 +145,8 @@ export interface IElectronAPI {
   getFeishuRecord: (catalogNumber: string) => Promise<FeishuRecordSnapshot>
   /** Read-only credential/table probe against the current form values. */
   testFeishu: (settings: FeishuSettings) => Promise<FeishuTestResult>
-  /** Archived catalog numbers from the configured Feishu 汇总表. */
-  listListingArchive: () => Promise<ListingArchiveResult>
+  /** Cached read of archived catalog numbers; force bypasses the TTL/SWR cache. */
+  listListingArchive: (force?: boolean) => Promise<ListingArchiveResult>
   /** Toggle one item's 已上架 cell in the Feishu 汇总表. */
   setListingListed: (
     catalogNumber: string,
@@ -158,8 +158,8 @@ export interface IElectronAPI {
   clearListingSession: (accountId: string) => Promise<boolean>
   /** Bind the cover image of the product currently open in the 上架 drawer. */
   setListingCoverContext: (context: ListingCoverContext | null) => Promise<boolean>
-  /** Bytes of a Feishu attachment cover (locally uploaded images have no URL). */
-  fetchListingCoverAttachment: (token: string) => Promise<{ base64: string; mimeType: string } | null>
+  /** Resized bytes of a Feishu attachment cover (locally uploaded images have no URL). */
+  fetchListingCoverAttachment: (token: string, size?: number) => Promise<{ base64: string; mimeType: string } | null>
   /** Open the right-hand drawer and load that account's publish page. */
   openListingBrowser: (accountId: string, url?: string) => Promise<ListingBrowserState>
   closeListingBrowser: () => Promise<ListingBrowserState>

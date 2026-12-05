@@ -38,6 +38,30 @@ export interface ListingArchiveResult {
   status: 'ok' | 'unconfigured' | 'error'
   items: ArchivedListing[]
   message?: string
+  /** Epoch ms when the main-process cache filled these items; absent on a fresh read or mocked result. */
+  fetchedAt?: number | null
+  /** True when `items` are past the cache TTL and a background refresh is running. */
+  stale?: boolean
+  /** True when the read overlapped a Feishu write; the snapshot was not cached and should not replace visible rows. */
+  untrusted?: boolean
+}
+
+/** Channel used to push cache-invalidation frames from main to the renderer. */
+export const LISTING_ARCHIVE_INVALIDATED_CHANNEL = 'listing:archive-invalidated'
+
+export type ListingArchiveInvalidationReason =
+  | 'write'
+  | 'settings'
+  | 'cache-clear'
+  | 'updated'
+  | 'swr-failed'
+
+/** Lightweight invalidation frame: never carries archive items or incremental data. */
+export interface ListingArchiveInvalidation {
+  reason: ListingArchiveInvalidationReason
+  generation: number
+  fetchedAt?: number | null
+  message?: string
 }
 
 /** Persisted state of one tab so it can be restored on the next launch. */

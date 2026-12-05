@@ -2,12 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { FeishuSettings } from '../src/shared/types'
 import type { FeishuFieldValue } from '../src/shared/feishu'
 
-const { mockEnsureFields, mockFindRecordIds, mockBatchUpdate, mockReadSettings } = vi.hoisted(() => ({
+const { mockEnsureFields, mockFindRecordIds, mockBatchUpdate, mockReadSettings, mockBroadcast } = vi.hoisted(() => ({
   mockEnsureFields: vi.fn(),
   mockFindRecordIds: vi.fn(),
   mockBatchUpdate: vi.fn(),
-  mockReadSettings: vi.fn()
+  mockReadSettings: vi.fn(),
+  mockBroadcast: vi.fn()
 }))
+
+vi.mock('../src/main/window-broadcast', () => ({ broadcastToWindows: mockBroadcast }))
 
 vi.mock('../src/main/feishu/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/feishu/client')>()
@@ -103,5 +106,21 @@ describe('setListingListed', () => {
     const result = await setListingListed('VRST-213', true, 'rec-1')
     expect(result.ok).toBe(false)
     expect(result.message).toContain('network down')
+  })
+
+  it('invalidates the archive cache exactly once after a confirmed write', async () => {
+    expect((await setListingListed('VRST-213', true, 'rec-1')).ok).toBe(true)
+    expect(mockBroadcast.mock.calls.filter(call => call[0] === 'listing:archive-invalidated')).toHaveLength(1)
+    expect(mockBroadcast).toHaveBeenCalledWith(
+      'listing:archive-invalidated', expect.objectContaining({ reason: 'write' })
+    )
+  })
+
+  it('never invalidates on an unconfirmed write or a lookup miss', async () => {
+    mockBatchUpdate.mockResolvedValue(0)
+    expect((await setListingListed('VRST-213', true, 'rec-1')).ok).toBe(false)
+    mockFindRecordIds.mockResolvedValue(new Map())
+    expect((await setListingListed('VRST-213', true)).ok).toBe(false)
+    expect(mockBroadcast.mock.calls.filter(call => call[0] === 'listing:archive-invalidated')).toHaveLength(0)
   })
 })

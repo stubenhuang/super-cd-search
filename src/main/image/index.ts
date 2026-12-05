@@ -103,6 +103,7 @@ export function extForMimeType(mimeType: string): string {
   if (mimeType.includes('gif')) return 'gif'
   if (mimeType.includes('webp')) return 'webp'
   if (mimeType.includes('jpeg') || mimeType.includes('jpg')) return 'jpg'
+  if (mimeType.includes('bmp')) return 'bmp'
   return 'bin'
 }
 
@@ -112,6 +113,7 @@ function mimeTypeFromExt(ext: string): string {
     case 'gif': return 'image/gif'
     case 'webp': return 'image/webp'
     case 'jpg': return 'image/jpeg'
+    case 'bmp': return 'image/bmp'
     default: return 'application/octet-stream'
   }
 }
@@ -119,11 +121,12 @@ function mimeTypeFromExt(ext: string): string {
 /**
  * Read the original bytes of a previously downloaded image from disk, if the
  * file still exists and is within the 1-day TTL. Expired files are deleted.
+ * `storageKey` is either a public image URL or a namespaced attachment key.
  */
-async function readDiskCache(url: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
-  const base = join(getImageCacheDir(), urlHash(url))
+async function readDiskCache(storageKey: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  const base = join(getImageCacheDir(), urlHash(storageKey))
 
-  for (const ext of ['jpg', 'png', 'gif', 'webp', 'bin']) {
+  for (const ext of ['jpg', 'png', 'gif', 'webp', 'bmp', 'bin']) {
     const file = `${base}.${ext}`
     try {
       const fileStat = await stat(file)
@@ -141,17 +144,35 @@ async function readDiskCache(url: string): Promise<{ buffer: Buffer; mimeType: s
 }
 
 /** Persist the original downloaded bytes so later requests skip the network. */
-async function writeDiskCache(url: string, buffer: Buffer, mimeType: string): Promise<void> {
+async function writeDiskCache(storageKey: string, buffer: Buffer, mimeType: string): Promise<void> {
   try {
     const dir = getImageCacheDir()
     await mkdir(dir, { recursive: true })
-    const file = join(dir, `${urlHash(url)}.${extForMimeType(mimeType)}`)
+    const file = join(dir, `${urlHash(storageKey)}.${extForMimeType(mimeType)}`)
     await writeFile(file, buffer)
     diskWriteCount++
     if (diskWriteCount === 1 || diskWriteCount % 25 === 0) void pruneDiskCache(dir)
   } catch (err) {
     logger.warn('image', 'failed to write image cache', { error: errorMessage(err) })
   }
+}
+
+/** Shared TTL/dir/quota for every image source that reuses this disk cache. */
+export const IMAGE_DISK_TTL_MS = DISK_TTL
+
+/** Thin wrappers so other sources can use the same namespaced disk cache. */
+export function readImageDiskCache(storageKey: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  return readDiskCache(storageKey)
+}
+
+export function writeImageDiskCache(storageKey: string, buffer: Buffer, mimeType: string): Promise<void> {
+  return writeDiskCache(storageKey, buffer, mimeType)
+}
+
+/** Test hook: reset the prune counter/flag between cases. */
+export function resetImageDiskCacheState(): void {
+  diskWriteCount = 0
+  diskPruneRunning = false
 }
 
 async function pruneDiskCache(dir: string): Promise<void> {
@@ -210,6 +231,9 @@ function processImage(buffer: Buffer, mimeType: string, size: number): DownloadI
 
   return { base64: buffer.toString('base64'), mimeType }
 }
+
+/** Reused by the Feishu attachment thumbnail path. */
+export { processImage as processImageForSize }
 
 async function withNetworkSlot<T>(task: () => Promise<T>): Promise<T> {
   if (activeNetworkRequests >= MAX_NETWORK_CONCURRENCY) {

@@ -38,6 +38,7 @@ const validReceiveChannels = [
   'updater:state',
   'listing:tabs',
   'listing:cover-progress',
+  'listing:archive-invalidated',
   'feishu:progress'
 ] as const
 
@@ -134,8 +135,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('updater:download'),
   installUpdate: (): Promise<boolean> =>
     ipcRenderer.invoke('updater:install'),
-  listListingArchive: (): Promise<ListingArchiveResult> =>
-    ipcRenderer.invoke('listing:archive'),
+  listListingArchive: (force?: boolean): Promise<ListingArchiveResult> =>
+    ipcRenderer.invoke('listing:archive', { force: force === true }),
   setListingListed: (
     catalogNumber: string,
     listed: boolean,
@@ -151,9 +152,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Tell the main process which product's cover should fill a captured file chooser. */
   setListingCoverContext: (context: ListingCoverContext | null): Promise<boolean> =>
     ipcRenderer.invoke('listing:set-cover-context', context),
-  /** Bytes of a Feishu attachment cover (locally uploaded images have no URL). */
-  fetchListingCoverAttachment: (token: string): Promise<{ base64: string; mimeType: string } | null> =>
-    ipcRenderer.invoke('listing:cover-attachment', token),
+  /** Resized bytes of a Feishu attachment cover (locally uploaded images have no URL). */
+  fetchListingCoverAttachment: (token: string, size?: number): Promise<{ base64: string; mimeType: string } | null> =>
+    ipcRenderer.invoke('listing:cover-attachment', token, size),
   openListingBrowser: (accountId: string, url?: string): Promise<ListingBrowserState> =>
     ipcRenderer.invoke('listing:open', accountId, url),
   closeListingBrowser: (): Promise<ListingBrowserState> =>

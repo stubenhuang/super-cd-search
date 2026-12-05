@@ -6,6 +6,7 @@ import { clearItemDetailsCache } from '../queries/ebay'
 import { clearBarcodeResolutionCache } from '../barcode/resolver'
 import { exportSettingsBackup, importSettingsBackup } from '../settings/backup'
 import { normalizeConditionHistory, recordCondition } from '../../shared/conditionHistory'
+import { invalidateListingArchive } from '../feishu/archive-cache'
 
 function assertPublicSettingKey(key: string): asserts key is keyof Settings {
   if (!PUBLIC_SETTING_KEYS.has(key as keyof Settings)) throw new Error('Invalid settings key')
@@ -58,6 +59,7 @@ export function registerSettingsIpc(): void {
     clearDiscogsBarcodeCache()
     clearBarcodeResolutionCache()
     clearItemDetailsCache()
+    invalidateListingArchive('cache-clear')
   })
 
   ipcMain.handle('settings:export-backup', async (_event, password: string) => {

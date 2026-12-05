@@ -42,6 +42,7 @@ import {
 import { getLocalImage } from './local-image'
 import { parseArchivedResults } from './archived'
 import { buildFeishuFields } from './record'
+import { beginArchiveWrite, finishArchiveWrite } from './archive-cache'
 
 /**
  * Manual 入库 writes all funnel through this queue. Serializing means the
@@ -94,9 +95,19 @@ export function purgeCreatedIds(now: number): void {
  * Run one Feishu task on the shared serialization queue. A failed task never
  * poisons the queue for the next one. Used by both the aggregate sync and the
  * per-platform flush.
+ *
+ * While a task is queued/running the 汇总表 may be mid-write, so archive-cache
+ * marks reads as untrusted instead of caching them. Reads never join this queue.
  */
 export function enqueueFeishu<T>(task: () => Promise<T>): Promise<T> {
-  const result = queue.then(task)
+  beginArchiveWrite()
+  const result = queue.then(async () => {
+    try {
+      return await task()
+    } finally {
+      finishArchiveWrite()
+    }
+  })
   queue = result.then(() => undefined, () => undefined)
   return result
 }
