@@ -20,7 +20,7 @@ const decodeWaiters: Array<() => void> = []
 let activeDecodes = 0
 
 /** Yield a tick before the synchronous nativeImage decode, with a small queue. */
-async function withDecodeSlot<T>(task: () => T): Promise<T> {
+export async function withDecodeSlot<T>(task: () => T): Promise<T> {
   if (activeDecodes >= MAX_DECODE_CONCURRENCY) {
     await new Promise<void>(resolve => decodeWaiters.push(resolve))
   }

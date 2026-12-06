@@ -13,11 +13,12 @@ export const PLATFORMS: Platform[] = [
 ]
 
 /**
- * Reverse-image-search sources. They need a cover image from the text sources,
- * so the orchestrator runs them in a second phase after the text platforms.
- * Taobao is now a keyword/catalog-number source, not an image source.
+ * Image-driven sources. They need a cover image from the text sources, so the
+ * orchestrator runs them in a second phase after the text platforms. Both
+ * Taobao (Lens visual matches + cover comparison) and Xianyu (reverse-image
+ * actor) belong here; the phase-two dispatcher picks the right query per name.
  */
-export const IMAGE_PLATFORMS: Platform[] = ['xianyu']
+export const IMAGE_PLATFORMS: Platform[] = ['xianyu', 'taobao']
 
 export const PLATFORM_LABELS: Record<Platform, string> = {
   discogs: 'Discogs',

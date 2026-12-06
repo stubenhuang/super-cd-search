@@ -506,13 +506,13 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
               </div>
               <div className="st-field">
                 <label className="st-label">
-                  <span className="st-label-icon">◈</span> {t('apify.taobaoActor')}
+                  <span className="st-label-icon">◈</span> {t('apify.lensActor')}
                 </label>
                 <input
                   type="text"
                   className="st-input"
-                  value={apify.taobaoActor}
-                  onChange={e => setApify(prev => ({ ...prev, taobaoActor: e.target.value }))}
+                  value={apify.lensActor}
+                  onChange={e => setApify(prev => ({ ...prev, lensActor: e.target.value }))}
                 />
               </div>
               <div className="st-field">
@@ -539,14 +539,14 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                 </label>
                 <input
                   type="number"
-                  min={10}
-                  max={1000}
+                  min={50}
+                  max={400}
                   className="st-input"
                   value={apify.num}
                   onChange={e => {
                     const value = e.target.valueAsNumber
                     if (!Number.isNaN(value)) {
-                      setApify(prev => ({ ...prev, num: Math.min(1000, Math.max(10, Math.round(value))) }))
+                      setApify(prev => ({ ...prev, num: Math.min(400, Math.max(50, Math.round(value))) }))
                     }
                   }}
                 />

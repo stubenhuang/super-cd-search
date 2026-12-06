@@ -88,11 +88,11 @@ export interface FeishuSettings {
 export interface ApifySettings {
   /** Apify API token; sent as an Authorization: Bearer header, never logged. */
   token: string
-  /** Actor id for Taobao keyword search, e.g. `zen-studio~taobao-search-scraper`. The request input is tailored to this actor. */
-  taobaoActor: string
+  /** Actor id for the Taobao Lens visual-search chain, e.g. `johnvc~google-lens-api`. The request input is tailored to this actor. */
+  lensActor: string
   /** Actor id for Xianyu image search, e.g. `zen-studio~goofish-xianyu-visual-search-scraper`. */
   xianyuActor: string
-  /** Max Taobao results per run (floored at 10 by the actor); also the number of listings used for min/max. */
+  /** Lens `max_results` per run (50-400); the actor bills at least 50 visual matches per image. */
   num: number
   /** Max Xianyu listings per run (1-1500). */
   maxItems: number

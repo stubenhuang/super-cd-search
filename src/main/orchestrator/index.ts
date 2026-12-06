@@ -14,6 +14,7 @@ import { downloadImage } from '../image'
 import { broadcastToWindows } from '../window-broadcast'
 import { loadArchivedFoundResults } from '../feishu/archived'
 import { getSetting } from '../settings'
+import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
 import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
 
 const MAX_CONCURRENT_CATALOGS = 3
@@ -100,28 +101,29 @@ async function runPlatformQuery(
 function resolveImageSearchCover(results: QueryResult[]): string | null {
   for (const result of results) {
     // Each source already produces an absolute URL via normalizeCoverUrl; this
-    // is a final guard so a relative/placeholder URL never reaches Apify.
-    if (result.coverUrl && /^https?:\/\//.test(result.coverUrl)) return result.coverUrl
+    // is a final guard so a relative/placeholder/private URL never reaches Apify.
+    if (result.coverUrl && isSafeExternalUrl(result.coverUrl) && !isPrivateNetworkUrl(result.coverUrl)) {
+      return result.coverUrl
+    }
   }
   return null
 }
 
-/**
- * Taobao's keyword comes from the phase-one results, in canonical platform
- * order: the first found result's artist/name as "{artist} {name}". Whichever
- * part exists is used; null means no usable identity, so the caller skips the
- * paid search instead of falling back to the (near-useless) catalog number.
- */
-function resolveTaobaoKeyword(results: QueryResult[]): string | null {
-  const primary = results.find(r => r.status === 'found' && r.name?.trim()) ??
-    results.find(r => r.status === 'found')
-  const name = primary?.name?.trim() ?? ''
-  const artist = primary?.artist?.trim() ?? ''
-  const parts: string[] = []
-  if (artist && artist !== name) parts.push(artist)
-  if (name) parts.push(name)
-  return parts.length > 0 ? parts.join(' ') : null
+/** Phase-two dispatch: each image-driven platform needs a different payload. */
+type PhaseTwoQuery = (
+  catalogNumber: string,
+  coverUrl: string,
+  imageBase64: string | null,
+  signal: AbortSignal
+) => Promise<QueryResult>
+
+const PHASE_TWO_QUERIES: Partial<Record<Platform, PhaseTwoQuery>> = {
+  xianyu: (catalogNumber, _coverUrl, imageBase64, signal) => queryXianyu(catalogNumber, imageBase64 ?? '', signal),
+  taobao: (catalogNumber, coverUrl, _imageBase64, signal) => queryTaobao(catalogNumber, coverUrl, signal)
 }
+
+/** Only Xianyu's actor takes a base64 payload; Taobao's Lens chain takes the URL. */
+const NEEDS_COVER_BASE64: Platform[] = ['xianyu']
 
 /** Build the generic "unknown error" placeholder for one platform. */
 function errorResult(platform: Platform, message: string): QueryResult {
@@ -170,8 +172,6 @@ async function queryAllPlatforms(
 
   const enabledText = registry.filter(p => enabledPlatforms.includes(p.name))
   const enabledImages = IMAGE_PLATFORMS.filter(p => enabledPlatforms.includes(p))
-  // Taobao needs the album/artist from phase one, so it also runs in phase two.
-  const enabledTaobao = enabledPlatforms.includes('taobao')
 
   // Phase one: run every text platform concurrently. The smart-search channel
   // internally uses one independent two-slot Chrome group per web site, while
@@ -198,25 +198,21 @@ async function queryAllPlatforms(
     return errorResult(platform.name, message)
   })
 
-  // Phase two: Xianyu needs a cover image and Taobao needs the album/artist,
-  // both collected from the phase-one results above (which may themselves be
-  // archived results). They run concurrently and abort-aware. A channel already
-  // found in Feishu skips its prerequisite entirely; a missing prerequisite
-  // produces an uncached not_found result so a transient gap never sticks.
+  // Phase two: every image-driven platform needs the cover from phase one
+  // (which may itself be archived). They run concurrently and abort-aware. A
+  // channel already found in Feishu skips its prerequisite entirely; a missing
+  // prerequisite produces an uncached not_found so a transient gap never sticks.
   let phaseTwoResults: QueryResult[] = []
-  if ((enabledImages.length > 0 || enabledTaobao) && !signal.aborted) {
-    // Only download a cover / resolve a keyword for channels we must query.
-    const needCover = enabledImages.some(name => !archived.has(name))
-    const coverUrl = needCover ? resolveImageSearchCover(textResults) : null
-    const downloaded = coverUrl ? await downloadImage(coverUrl, 1000) : null
+  if (enabledImages.length > 0 && !signal.aborted) {
+    const pending = enabledImages.filter(name => !archived.has(name))
+    const coverUrl = pending.length > 0 ? resolveImageSearchCover(textResults) : null
+    const needBase64 = pending.some(name => NEEDS_COVER_BASE64.includes(name))
+    const downloaded = needBase64 && coverUrl ? await downloadImage(coverUrl, 1000) : null
     if (signal.aborted) {
       logger.debug('orchestrator', 'query aborted while downloading cover', { catalogNumber, durationMs: Date.now() - catalogStartedAt })
       throw new Error('Aborted')
     }
     const imageBase64 = downloaded?.base64 ?? null
-    const keyword = enabledTaobao && !archived.has('taobao')
-      ? resolveTaobaoKeyword(textResults)
-      : null
 
     const entries: Array<{ name: Platform; query: () => Promise<QueryResult> }> = []
     for (const name of enabledImages) {
@@ -226,24 +222,21 @@ async function queryAllPlatforms(
         entries.push({ name, query: () => Promise.resolve(hit) })
         continue
       }
-      if (!imageBase64) {
-        const error = coverUrl ? '封面图下载失败，无法执行以图搜物' : '无可用封面图，无法执行以图搜物'
-        phaseTwoResults.push({ ...notFound(name), error })
+      if (!coverUrl) {
+        phaseTwoResults.push({ ...notFound(name), error: '无可用封面图，无法执行以图搜物' })
         continue
       }
-      const base64 = imageBase64
-      entries.push({ name, query: () => queryXianyu(catalogNumber, base64, signal) })
-    }
-    if (enabledTaobao) {
-      const hit = archived.get('taobao')
-      if (hit) {
-        entries.push({ name: 'taobao', query: () => Promise.resolve(hit) })
-      } else if (!keyword) {
-        phaseTwoResults.push({ ...notFound('taobao'), error: '无可用专辑信息，无法执行淘宝搜索' })
-      } else {
-        const kw = keyword
-        entries.push({ name: 'taobao', query: () => queryTaobao(catalogNumber, kw, signal) })
+      if (NEEDS_COVER_BASE64.includes(name) && !imageBase64) {
+        phaseTwoResults.push({ ...notFound(name), error: '封面图下载失败，无法执行以图搜物' })
+        continue
       }
+      const query = PHASE_TWO_QUERIES[name]
+      if (!query) {
+        phaseTwoResults.push({ ...notFound(name), error: '未实现的图搜渠道' })
+        continue
+      }
+      const url = coverUrl
+      entries.push({ name, query: () => query(catalogNumber, url, imageBase64, signal) })
     }
 
     const settled = await Promise.allSettled(

@@ -53,7 +53,7 @@ const schema = {
     type: 'object' as const,
     properties: {
       token: { type: 'string' as const, default: '' },
-      taobaoActor: { type: 'string' as const, default: DEFAULT_APIFY_SETTINGS.taobaoActor },
+      lensActor: { type: 'string' as const, default: DEFAULT_APIFY_SETTINGS.lensActor },
       xianyuActor: { type: 'string' as const, default: DEFAULT_APIFY_SETTINGS.xianyuActor },
       num: { type: 'number' as const, default: DEFAULT_APIFY_SETTINGS.num },
       maxItems: { type: 'number' as const, default: DEFAULT_APIFY_SETTINGS.maxItems },

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setSetting, deleteSetting } from '../src/main/settings'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../src/shared/apify'
 import {
-  searchTaobaoByKeyword,
+  searchLensVisualMatches,
   searchXianyuByImage,
   normalizeListings,
   parsePriceCNY,
@@ -20,6 +20,8 @@ vi.mock('../src/main/browser/abort', async (importOriginal) => {
     })
   }
 })
+
+const COVER_URL = 'https://i.discogs.com/cover.jpg'
 
 let fetchMock: ReturnType<typeof vi.fn>
 
@@ -57,25 +59,26 @@ afterEach(() => {
 })
 
 describe('resolveApifySettings', () => {
-  it('migrates both broken reverse-image actor ids to the keyword actor', () => {
-    for (const id of ['apivault_labs~1688-image-search', 'dev00~taobao-reverse-image-search']) {
-      expect(resolveApifySettings({ token: 't', taobaoActor: id }).taobaoActor)
-        .toBe(DEFAULT_APIFY_SETTINGS.taobaoActor)
-      expect(resolveApifySettings({ taobaoActor: id.replace('~', '/') }).taobaoActor)
-        .toBe(DEFAULT_APIFY_SETTINGS.taobaoActor)
+  it('migrates legacy Taobao actor ids to the Lens actor', () => {
+    for (const id of ['zen-studio~taobao-search-scraper', 'apivault_labs~1688-image-search', 'dev00~taobao-reverse-image-search']) {
+      expect(resolveApifySettings({ token: 't', lensActor: id }).lensActor)
+        .toBe(DEFAULT_APIFY_SETTINGS.lensActor)
+      expect(resolveApifySettings({ lensActor: id.replace('~', '/') }).lensActor)
+        .toBe(DEFAULT_APIFY_SETTINGS.lensActor)
     }
-    expect(resolveApifySettings({ taobaoActor: DEFAULT_APIFY_SETTINGS.taobaoActor }).taobaoActor)
-      .toBe(DEFAULT_APIFY_SETTINGS.taobaoActor)
+    expect(resolveApifySettings({ lensActor: DEFAULT_APIFY_SETTINGS.lensActor }).lensActor)
+      .toBe(DEFAULT_APIFY_SETTINGS.lensActor)
   })
 
   it('keeps custom actor ids and fills defaults', () => {
-    expect(resolveApifySettings({ taobaoActor: 'me/my-actor' })).toMatchObject({
+    expect(resolveApifySettings({ lensActor: 'me/my-actor' })).toMatchObject({
       token: '',
-      taobaoActor: 'me/my-actor',
-      num: 10
+      lensActor: 'me/my-actor',
+      num: 50
     })
     expect(resolveApifySettings()).toEqual(DEFAULT_APIFY_SETTINGS)
   })
+
 })
 
 describe('normalizeListings / parsePriceCNY', () => {
@@ -115,7 +118,7 @@ describe('normalizeListings / parsePriceCNY', () => {
     expect(listings[1].coverUrl).toBe('https://img.alicdn.com/b.jpg')
   })
 
-  it('reads the Taobao keyword actor mainPictureUrl and CNY price string', () => {
+  it('reads a generic actor mainPictureUrl and CNY price string', () => {
     const listings = normalizeListings([
       { title: 'CD', price: '88.00', url: 'https://item.taobao.com/1', mainPictureUrl: 'https://img/1.jpg', pictures: ['https://img/gallery.jpg'] }
     ])
@@ -154,86 +157,86 @@ describe('normalizeListings / parsePriceCNY', () => {
   })
 })
 
-describe('searchTaobaoByKeyword', () => {
+describe('searchLensVisualMatches', () => {
   it('starts an async run, polls until SUCCEEDED, then reads the dataset', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'run1', defaultDatasetId: 'ds1', status: 'RUNNING' } }))
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([
-        { title: 'CD', price: '88.00', url: 'https://item.taobao.com/1', mainPictureUrl: 'https://img/1.jpg' }
+        { position: 21, title: 'Justin Bieber Justice Complete Edition', source: 'Taobao - RU.COM',
+          url: 'https://t-b.ru.com/catalog/product/662037619770/',
+          image: 'https://img.alicdn.com/bao/uploaded/i4/646138570/main.jpg', price: null }
       ]))
 
-    const listings = await searchTaobaoByKeyword('UCCG-90530')
+    const listings = await searchLensVisualMatches(COVER_URL)
 
     expect(fetchMock).toHaveBeenCalledTimes(3)
-    expect(fetchMock.mock.calls[0][0]).toBe('https://api.apify.com/v2/acts/zen-studio~taobao-search-scraper/runs')
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.apify.com/v2/acts/johnvc~google-lens-api/runs')
     expect(fetchMock.mock.calls[0][0]).not.toContain('token=')
     expect(fetchMock.mock.calls[0][1].method).toBe('POST')
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer test-token')
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(body).toEqual({
-      keyword: 'UCCG-90530',
-      maxItems: 10,
-      sort: 'relevance',
-      enrichWithDetails: false,
-      fetchReviews: false
+      image_url: COVER_URL,
+      search_type: 'visual_matches',
+      max_results: 50
     })
+    expect(body).not.toHaveProperty('keyword')
     expect(body).not.toHaveProperty('imageBase64')
-    expect(body).not.toHaveProperty('imagesBase64')
-    expect(body).not.toHaveProperty('imageUrl')
+    expect(body).not.toHaveProperty('sort')
     expect(fetchMock.mock.calls[1][0]).toContain('/actor-runs/run1')
     expect(fetchMock.mock.calls[2][0]).toContain('/datasets/ds1/items')
-    expect(listings[0]).toMatchObject({ title: 'CD', priceCNY: 88, coverUrl: 'https://img/1.jpg' })
+    expect(listings[0]).toMatchObject({ source: 'Taobao - RU.COM', image: 'https://img.alicdn.com/bao/uploaded/i4/646138570/main.jpg', position: 21 })
   })
 
-  it('sends the configured num as maxItems, normalized to the actor 10..1000 range', async () => {
-    const cases: Array<[number, number]> = [[1, 10], [25, 25], [9999, 1000]]
+  it('sends the configured num as max_results, normalized to the Lens 50..400 range', async () => {
+    const cases: Array<[number, number]> = [[1, 50], [80, 80], [9999, 400]]
     for (const [i, [configured, expected]] of cases.entries()) {
       setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', num: configured })
       fetchMock
         .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
         .mockResolvedValueOnce(jsonResponse([]))
-      await searchTaobaoByKeyword('X-1')
-      expect(JSON.parse(fetchMock.mock.calls[2 * i][1].body).maxItems).toBe(expected)
+      await searchLensVisualMatches(COVER_URL)
+      expect(JSON.parse(fetchMock.mock.calls[2 * i][1].body).max_results).toBe(expected)
     }
   })
 
   it('normalizes a slash-form actor id', async () => {
-    setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', taobaoActor: 'me/my-actor' })
+    setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', lensActor: 'me/my-actor' })
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([]))
 
-    await searchTaobaoByKeyword('X-1')
+    await searchLensVisualMatches(COVER_URL)
 
     expect(fetchMock.mock.calls[0][0]).toContain('/acts/me~my-actor/runs')
   })
 
   it('migrates a saved broken actor id before starting the run', async () => {
-    setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', taobaoActor: 'dev00~taobao-reverse-image-search' })
+    setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', lensActor: 'dev00~taobao-reverse-image-search' })
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([]))
 
-    await searchTaobaoByKeyword('X-1')
+    await searchLensVisualMatches(COVER_URL)
 
-    expect(fetchMock.mock.calls[0][0]).toContain('/acts/zen-studio~taobao-search-scraper/runs')
+    expect(fetchMock.mock.calls[0][0]).toContain('/acts/johnvc~google-lens-api/runs')
   })
 
   it('refuses to make a paid request without a token', async () => {
     deleteSetting('apify')
 
-    await expect(searchTaobaoByKeyword('BASE64'))
+    await expect(searchLensVisualMatches(COVER_URL))
       .rejects.toMatchObject({ name: 'ApifyClientError', code: 'missing_token' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('maps 401 and 429 to friendly errors', async () => {
     fetchMock.mockResolvedValueOnce(new Response('unauthorized', { status: 401 }))
-    await expect(searchTaobaoByKeyword('x')).rejects.toThrow(/Token 无效/)
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toThrow(/Token 无效/)
 
     fetchMock.mockResolvedValueOnce(new Response('slow down', { status: 429 }))
-    await expect(searchTaobaoByKeyword('x')).rejects.toThrow(/过于频繁/)
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toThrow(/过于频繁/)
   })
 
   it('reports 401 as a bad token but never blames the token for a 403', async () => {
@@ -245,7 +248,7 @@ describe('searchTaobaoByKeyword', () => {
       }
     }, 403))
 
-    const err = await searchTaobaoByKeyword('x').catch(e => e) as ApifyClientError
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
     expect(err).toBeInstanceOf(ApifyClientError)
     expect(err.code).toBe('http')
     expect(err.message).toContain('完整权限')
@@ -260,7 +263,7 @@ describe('searchTaobaoByKeyword', () => {
       error: { type: 'full-permission-actor-not-approved', message: 'approve me' }
     }, 403))
 
-    await expect(searchTaobaoByKeyword('x'))
+    await expect(searchLensVisualMatches(COVER_URL))
       .rejects.toThrow(/console\.apify\.com\/actors\/\?approvePermissions=true/)
   })
 
@@ -269,7 +272,7 @@ describe('searchTaobaoByKeyword', () => {
       error: { type: 'insufficient-permissions', message: 'Actor is not rented' }
     }, 403))
 
-    const err = await searchTaobaoByKeyword('x').catch(e => e) as ApifyClientError
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
     expect(err.message).toContain('没有运行权限')
     expect(err.message).toContain('Actor is not rented')
     expect(err.message).not.toContain('Token 无效')
@@ -280,13 +283,13 @@ describe('searchTaobaoByKeyword', () => {
       error: { type: 'invalid-input', message: 'keyword is required' }
     }, 400))
 
-    await expect(searchTaobaoByKeyword('x'))
+    await expect(searchLensVisualMatches(COVER_URL))
       .rejects.toThrow(/keyword is required/)
   })
 
   it('keeps plain-text error bodies as a fallback', async () => {
     fetchMock.mockResolvedValueOnce(new Response('bad gateway', { status: 502 }))
-    await expect(searchTaobaoByKeyword('x')).rejects.toThrow(/Apify API 502: bad gateway/)
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toThrow(/Apify API 502: bad gateway/)
   })
 
   it('retries a transient fetch failed on the run-status poll', async () => {
@@ -296,7 +299,7 @@ describe('searchTaobaoByKeyword', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 88, productUrl: 'https://item.taobao.com/1', imageUrl: 'https://img/1.jpg' }]))
 
-    const listings = await searchTaobaoByKeyword('x')
+    const listings = await searchLensVisualMatches(COVER_URL)
 
     expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(listings).toHaveLength(1)
@@ -309,7 +312,7 @@ describe('searchTaobaoByKeyword', () => {
       .mockRejectedValueOnce(fetchFailedError('UND_ERR_SOCKET'))
       .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 50 }]))
 
-    expect(await searchTaobaoByKeyword('x')).toHaveLength(1)
+    expect(await searchLensVisualMatches(COVER_URL)).toHaveLength(1)
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
@@ -320,14 +323,14 @@ describe('searchTaobaoByKeyword', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 88 }]))
 
-    expect(await searchTaobaoByKeyword('x')).toHaveLength(1)
+    expect(await searchLensVisualMatches(COVER_URL)).toHaveLength(1)
     expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 
   it('never retries the run-start POST and reports the underlying cause', async () => {
     fetchMock.mockRejectedValueOnce(fetchFailedError('ENOTFOUND'))
 
-    const err = await searchTaobaoByKeyword('x').catch(e => e) as ApifyClientError
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(err.code).toBe('network')
     expect(err.message).toContain('网络连接失败')
@@ -339,7 +342,7 @@ describe('searchTaobaoByKeyword', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'RUNNING' } }))
       .mockRejectedValue(fetchFailedError('ECONNRESET'))
 
-    const err = await searchTaobaoByKeyword('x').catch(e => e) as ApifyClientError
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
     expect(err.code).toBe('network')
     expect(err.message).toContain('ECONNRESET')
     // 1 POST + 3 GET attempts, no more.
@@ -348,19 +351,19 @@ describe('searchTaobaoByKeyword', () => {
 
   it('reports a non-ok status with its code', async () => {
     fetchMock.mockResolvedValueOnce(new Response('boom', { status: 500 }))
-    await expect(searchTaobaoByKeyword('x')).rejects.toMatchObject({ code: 'http' })
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'http' })
   })
 
   it('reports invalid JSON responses', async () => {
     fetchMock.mockResolvedValueOnce(new Response('not json', { status: 200 }))
-    await expect(searchTaobaoByKeyword('x')).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'invalid_response' })
   })
 
   it('returns an empty list for a SUCCEEDED run with an empty dataset', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([]))
-    expect(await searchTaobaoByKeyword('x')).toEqual([])
+    expect(await searchLensVisualMatches(COVER_URL)).toEqual([])
   })
 
   it('throws when the run FAILED', async () => {
@@ -368,7 +371,7 @@ describe('searchTaobaoByKeyword', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'RUNNING' } }))
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'FAILED', statusMessage: 'captcha' } }))
 
-    await expect(searchTaobaoByKeyword('x')).rejects.toThrow(/运行失败/)
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toThrow(/运行失败/)
   })
 
   it('surfaces the actor ERRORS/SUMMARY records on a FAILED run', async () => {
@@ -378,7 +381,7 @@ describe('searchTaobaoByKeyword', () => {
       .mockResolvedValueOnce(jsonResponse([{ code: 'fatkun_rate_limited', message: 'upstream refused' }]))
       .mockResolvedValueOnce(jsonResponse({ status: 'FAILED' }))
 
-    const err = await searchTaobaoByKeyword('x').catch(e => e) as ApifyClientError
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
     expect(err.code).toBe('run_failed')
     expect(err.message).toContain('All photo search failed')
     expect(err.message).toContain('fatkun_rate_limited')
@@ -392,7 +395,7 @@ describe('searchTaobaoByKeyword', () => {
       .mockResolvedValueOnce(new Response('not found', { status: 404 }))
       .mockResolvedValueOnce(new Response('not found', { status: 404 }))
 
-    const err = await searchTaobaoByKeyword('x').catch(e => e) as ApifyClientError
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
     expect(err.message).toContain('All photo search failed')
     expect(err.message).toContain('Apify Console')
   })
@@ -402,7 +405,7 @@ describe('searchTaobaoByKeyword', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse({ success: false, error: 'Missing required field: imageUrl', code: 'invalid_parameters' }))
 
-    const err = await searchTaobaoByKeyword('x').catch(e => e) as ApifyClientError
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
     expect(err.code).toBe('run_failed')
     expect(err.message).toContain('Missing required field: imageUrl')
     expect(err.message).toContain('invalid_parameters')
@@ -413,7 +416,7 @@ describe('searchTaobaoByKeyword', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([{ status: 'FAILED', message: 'All photo search failed; see ERRORS' }]))
 
-    const err = await searchTaobaoByKeyword('x').catch(e => e) as ApifyClientError
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
     expect(err.code).toBe('run_failed')
     expect(err.message).toContain('All photo search failed')
   })
@@ -424,18 +427,18 @@ describe('searchTaobaoByKeyword', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'TIMED-OUT' } }))
       .mockResolvedValueOnce(jsonResponse([]))
 
-    await expect(searchTaobaoByKeyword('x')).rejects.toMatchObject({ code: 'run_failed' })
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'run_failed' })
   })
 
   it('rejects a run response without an id/dataset', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ data: {} }))
-    await expect(searchTaobaoByKeyword('x')).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'invalid_response' })
   })
 
   it('does not start a run when the batch is already cancelled', async () => {
     const controller = new AbortController()
     controller.abort()
-    await expect(searchTaobaoByKeyword('x', controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(searchLensVisualMatches(COVER_URL, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

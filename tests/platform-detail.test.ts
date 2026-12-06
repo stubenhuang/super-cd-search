@@ -73,7 +73,8 @@ describe('getPlatformTabs', () => {
 describe('visibleColumns', () => {
   it('equals the curated Feishu detail columns for the platform', () => {
     expect(visibleColumns('discogs')).toEqual(PLATFORM_TABLE_FIELDS.discogs)
-    expect(visibleColumns('taobao')).toEqual(['title', 'priceCNY', 'url', 'coverUrl'])
+    expect(visibleColumns('taobao')).toEqual(PLATFORM_TABLE_FIELDS.taobao)
+    expect(visibleColumns('taobao')).toContain('dhashDistance')
   })
 
   it('shows the 智能搜索 union columns with site/confidence identity', () => {

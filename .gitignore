@@ -36,6 +36,7 @@ artifacts/
 !package.json
 !package-lock.json
 !tsconfig.json
+!tests/fixtures/**/*.json
 
 # Development scripts
 ralph/
