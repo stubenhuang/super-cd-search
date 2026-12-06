@@ -32,7 +32,6 @@ describe('settings', () => {
       proxyHost: undefined,
       proxyPort: undefined,
       llm: DEFAULT_SMART_SEARCH_SETTINGS,
-      smartSearchCookies: {},
       apify: DEFAULT_APIFY_SETTINGS,
       feishu: DEFAULT_FEISHU_SETTINGS,
       searchPlatforms: DEFAULT_SEARCH_PLATFORMS,
@@ -70,19 +69,6 @@ describe('settings', () => {
     expect(getSettings().discogsToken).toBe('token-123')
   })
 
-  it('normalizes encrypted smart-search cookies on read and write', () => {
-    setSetting('smartSearchCookies', {
-      'www.suruga-ya.jp': { cf_clearance: 'clearance-value' },
-      'unknown.example': { token: 'nope' }
-    })
-    const expected = { 'www.suruga-ya.jp': { cf_clearance: 'clearance-value' } }
-    expect(getSetting('smartSearchCookies')).toEqual(expected)
-    expect(getSettings().smartSearchCookies).toEqual(expected)
-    updateSettings({ smartSearchCookies: { 'jp.mercari.com': { country_code: 'JP', foo: 'bar' } } })
-    expect(getSetting('smartSearchCookies')).toEqual({ 'jp.mercari.com': { foo: 'bar' } })
-    expect(PUBLIC_SETTING_KEYS.has('smartSearchCookies')).toBe(true)
-  })
-
   it('round-trips LAN settings without exposing the access token in getSettings', () => {
     setSetting('lanEnabled', true)
     setSetting('lanHost', '192.168.1.5')
@@ -117,18 +103,14 @@ describe('settings', () => {
 
   it('round-trips smart-search settings and normalizes the site list', () => {
     const smart = {
-      apiBaseUrl: 'https://api.example.com/v1',
       apiKey: 'k',
-      model: 'm',
       sites: ['cdjapan', 'kojima', 'kojima', 'retired'] as unknown as SmartSearchSite[]
     }
 
     setSetting('llm', smart)
 
     expect(getSetting('llm')).toEqual({
-      apiBaseUrl: 'https://api.example.com/v1',
       apiKey: 'k',
-      model: 'm',
       sites: ['kojima', 'cdjapan']
     })
     expect(getSettings().llm?.sites).toEqual(['kojima', 'cdjapan'])
@@ -153,12 +135,11 @@ describe('settings', () => {
     setSetting('llm', legacy as never)
 
     expect(getSetting('llm')).toEqual({
-      apiBaseUrl: 'https://api.example.com/v1',
       apiKey: 'k',
-      model: 'm',
       sites: ['cdjapan']
     })
     expect(getSettings().llm).toEqual(getSetting('llm'))
+    expect(Object.keys(getSetting('llm') ?? {})).toEqual(['apiKey', 'sites'])
   })
 
   it('round-trips Apify settings and merges defaults for partial values', () => {

@@ -43,6 +43,19 @@ describe('browser abort helpers', () => {
     expect(page.evaluate).toHaveBeenCalled()
   })
 
+  it('swallows a late rejection of an orphaned navigation', async () => {
+    let rejectNavigation: (err: Error) => void = () => {}
+    const goto = vi.fn(() => new Promise((_resolve, reject) => { rejectNavigation = reject }))
+    const controller = new AbortController()
+    const navigation = gotoWithAbort(pageWithGoto(goto), 'https://example.com', { timeout: 100 }, controller.signal)
+    const assertion = expect(navigation).rejects.toMatchObject({ name: 'AbortError' })
+    controller.abort()
+    await assertion
+    rejectNavigation(new Error('Attempted to use detached Frame'))
+    await Promise.resolve()
+    expect(goto).toHaveBeenCalledTimes(1)
+  })
+
   it('supports normal and cancelled delays', async () => {
     vi.useFakeTimers()
     try {

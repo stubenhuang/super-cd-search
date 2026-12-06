@@ -5,16 +5,12 @@ import type { SmartSearchSettings, SmartSearchSite } from './types'
  * platforms: the channel aggregates them into one `smartSearch` QueryResult.
  */
 export const SMART_SEARCH_SITES = [
-  'kojima', 'cdjapan', 'surugaya', 'yahoo', 'yahoo_closed', 'mercari'
+  'kojima', 'cdjapan'
 ] as const
 
 export const SMART_SEARCH_SITE_LABELS: Record<SmartSearchSite, string> = {
   kojima: 'Kojima Rokuon',
-  cdjapan: 'CDJapan',
-  surugaya: '駿河屋',
-  yahoo: 'Yahoo! オークション（进行中）',
-  yahoo_closed: 'Yahoo! オークション（已结束）',
-  mercari: 'メルカリ'
+  cdjapan: 'CDJapan'
 }
 
 /** Sites the legacy `platformEnabled` shape knew about; newer sites stay opt-in. */
@@ -27,10 +23,13 @@ export function isHighConfidence(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= HIGH_CONFIDENCE_THRESHOLD && value <= 1
 }
 
+/** Fixed Tencent Cloud TokenHub (Guangzhou) OpenAI-compatible chat endpoint. */
+export const SMART_SEARCH_LLM_ENDPOINT = 'https://tokenhub.tencentmaas.com/v1/chat/completions'
+/** Fixed model: its default deep-thinking mode is disabled in LLMClient. */
+export const SMART_SEARCH_LLM_MODEL = 'hy4-flash'
+
 export const DEFAULT_SMART_SEARCH_SETTINGS: SmartSearchSettings = {
-  apiBaseUrl: 'https://api.openai.com/v1',
   apiKey: '',
-  model: 'gpt-4o-mini',
   sites: []
 }
 
@@ -44,7 +43,8 @@ function normalizeSites(value: unknown): SmartSearchSite[] {
 
 /**
  * Shape of the old `llm` setting, kept only for read-time compatibility.
- * It is never written back; the settings panel saves the new shape.
+ * It is never written back; the settings panel saves the new shape. The
+ * endpoint/model fields are ignored now that both are fixed in code.
  */
 interface LegacyLlmSettings {
   enabled?: boolean
@@ -54,8 +54,8 @@ interface LegacyLlmSettings {
   platformEnabled?: Partial<Record<SmartSearchSite, boolean>>
 }
 
-function str(value: unknown, fallback: string): string {
-  return typeof value === 'string' && value.trim() ? value : fallback
+function str(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value : ''
 }
 
 /**
@@ -69,9 +69,7 @@ export function resolveSmartSearchSettings(raw?: unknown): SmartSearchSettings {
     : null)
 
   const base: SmartSearchSettings = {
-    apiBaseUrl: str(record?.apiBaseUrl, DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl),
-    apiKey: str(record?.apiKey, ''),
-    model: str(record?.model, DEFAULT_SMART_SEARCH_SETTINGS.model),
+    apiKey: str(record?.apiKey),
     sites: []
   }
 
@@ -93,13 +91,9 @@ export function resolveSmartSearchSettings(raw?: unknown): SmartSearchSettings {
   return base
 }
 
-/** OpenAI-compatible endpoint is usable: base URL, key and model are all set. */
+/** The fixed endpoint is usable once its API key is set. */
 export function isSmartSearchApiConfigured(settings?: SmartSearchSettings | null): boolean {
-  return !!(
-    settings?.apiBaseUrl?.trim() &&
-    settings.apiKey?.trim() &&
-    settings.model?.trim()
-  )
+  return !!settings?.apiKey?.trim()
 }
 
 /** At least one fetchable web source is selected. */

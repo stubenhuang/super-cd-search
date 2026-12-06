@@ -1,6 +1,8 @@
 import { vi } from 'vitest'
 import { clearAllCaches } from '../../src/main/queries/cache'
-import { SMART_SEARCH_SITE_LABELS, SMART_SEARCH_SITES } from '../../src/shared/smart-search'
+import { SMART_SEARCH_SITE_LABELS } from '../../src/shared/smart-search'
+
+const ALL_CONFIG_SITES = Object.keys(SMART_SEARCH_SITE_LABELS) as SmartSearchSite[]
 import type { LLMClient } from '../../src/main/llm/client'
 import type { SmartSearchSettings, SmartSearchSite } from '../../src/shared/types'
 
@@ -27,9 +29,7 @@ export const mocks = {
 }
 
 export const fullLlmSettings: SmartSearchSettings = {
-  apiBaseUrl: 'https://api.example.com/v1',
   apiKey: 'key',
-  model: 'model',
   sites: ['kojima', 'cdjapan']
 }
 
@@ -37,39 +37,26 @@ export const COVER_URL = 'https://st.example.com/cover.jpg'
 
 const BASE_URLS: Record<SmartSearchSite, string> = {
   kojima: 'https://kojimarokuon.com',
-  cdjapan: 'https://www.cdjapan.co.jp',
-  surugaya: 'https://www.suruga-ya.jp',
-  yahoo: 'https://auctions.yahoo.co.jp',
-  yahoo_closed: 'https://auctions.yahoo.co.jp',
-  mercari: 'https://jp.mercari.com'
+  cdjapan: 'https://www.cdjapan.co.jp'
 }
 
 export const PRODUCT_URLS: Record<SmartSearchSite, string> = {
   kojima: 'https://kojimarokuon.com/products/test-album',
-  cdjapan: 'https://www.cdjapan.co.jp/product/X-1',
-  surugaya: 'https://www.suruga-ya.jp/product/detail/120020028?tenpo_cd=400342',
-  yahoo: 'https://auctions.yahoo.co.jp/jp/auction/g1172857254',
-  yahoo_closed: 'https://auctions.yahoo.co.jp/jp/auction/g1172857255',
-  mercari: 'https://jp.mercari.com/item/m42541185442'
+  cdjapan: 'https://www.cdjapan.co.jp/product/X-1'
 }
 
 export const SEARCH_URLS: Record<SmartSearchSite, string> = {
   kojima: 'https://kojimarokuon.com/search/?q=X-1',
-  cdjapan: 'https://www.cdjapan.co.jp/searchuni?q=X-1',
-  surugaya: 'https://www.suruga-ya.jp/search?category=&search_word=X-1',
-  yahoo: 'https://auctions.yahoo.co.jp/search/search?p=X-1',
-  yahoo_closed: 'https://auctions.yahoo.co.jp/closedsearch/closedsearch?p=X-1',
-  mercari: 'https://jp.mercari.com/search?keyword=X-1'
+  cdjapan: 'https://www.cdjapan.co.jp/searchuni?q=X-1'
 }
 
 /** Which web site a fetched URL belongs to (search page or product page). */
 export function siteForUrl(url: string): SmartSearchSite | null {
-  // Yahoo's two sites share a host; their product URLs are unique per site.
-  const byProduct = SMART_SEARCH_SITES.find(site => url === PRODUCT_URLS[site])
+  const byProduct = ALL_CONFIG_SITES.find(site => url === PRODUCT_URLS[site])
   if (byProduct) return byProduct
-  const bySearch = SMART_SEARCH_SITES.find(site => url === SEARCH_URLS[site])
+  const bySearch = ALL_CONFIG_SITES.find(site => url === SEARCH_URLS[site])
   if (bySearch) return bySearch
-  return SMART_SEARCH_SITES.find(site => url.startsWith(BASE_URLS[site])) ?? null
+  return ALL_CONFIG_SITES.find(site => url.startsWith(BASE_URLS[site])) ?? null
 }
 
 /** A realistic-sized page: the pipeline rejects skeletons under 1200 chars. */
@@ -112,7 +99,7 @@ export function detailJson(overrides: Record<string, unknown> = {}): string {
 
 /** The site label the prompt was built for (search and detail prompts both have one). */
 export function promptSite(prompt: string): SmartSearchSite | null {
-  return SMART_SEARCH_SITES.find(site => prompt.includes(`Site: ${SMART_SEARCH_SITE_LABELS[site]}`)) ?? null
+  return ALL_CONFIG_SITES.find(site => prompt.includes(`Site: ${SMART_SEARCH_SITE_LABELS[site]}`)) ?? null
 }
 
 export function isDetailPrompt(prompt: string): boolean {
@@ -156,6 +143,7 @@ export function applyQueryDefaults(site: SmartSearchSite = 'cdjapan', settings: 
     goto: mocks.mockGoto,
     setExtraHTTPHeaders: mocks.mockSetExtraHTTPHeaders,
     waitForNetworkIdle: mocks.mockWaitForNetworkIdle,
+    evaluate: vi.fn().mockResolvedValue(undefined),
     content: mocks.mockContent
   }
   mocks.mockAcquire.mockResolvedValue({ browser: {}, page })

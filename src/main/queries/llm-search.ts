@@ -19,7 +19,7 @@ export const SITE_SEARCH_HARD_TIMEOUT_MS = 90000
 const MIN_HTML_CHARS = 1200
 /** Never let one legacy-site LLM request hold the channel past its deadline. */
 export const SEARCH_LLM_TIMEOUT_MS = 2200
-/** Give the HTTP fast paths a head start over the two Chrome-rendered sites. */
+/** Give the structured HTTP sites a head start over the two Chrome-rendered sites. */
 const LEGACY_START_DELAY_MS = 100
 
 /**
@@ -62,10 +62,8 @@ async function buildLegacySearchContent(
 }
 
 /**
- * Pipeline for one 智能搜索 web site:
- * - structured jp-market sources return a deterministic catalog-number card
- *   match (their scrapers already produce normalized cards);
- * - the two legacy HTML sites go through cleaned HTML → LLM → whitelist.
+ * Pipeline for one 智能搜索 web site: cleaned HTML → deterministic
+ * catalog-number extraction, falling back to a bounded LLM call → whitelist.
  *
  * Failures throw so the channel can isolate this site; an explicit `found:false`
  * or a low-confidence card simply yields a non-candidate extraction.
@@ -81,26 +79,6 @@ export async function runLlmSiteSearch(
   const startedAt = Date.now()
 
   return withTimeout(async (runSignal) => {
-    if (config.structuredSource) {
-      // Lazy import keeps Playwright/Cheerio out of the legacy two-site tests.
-      const { loadStructuredSearchResult } = await import('../jp-market/search-page')
-      const { extraction } = await loadStructuredSearchResult({
-        source: config.structuredSource,
-        catalogNumber,
-        productLinkPattern: config.productLinkPattern,
-        signal: runSignal
-      })
-      logger.debug(config.tag, 'structured search extraction done', {
-        catalogNumber,
-        found: extraction.found,
-        confidence: extraction.confidence,
-        hasName: !!extraction.name,
-        hasLink: !!extraction.link,
-        durationMs: Date.now() - startedAt
-      })
-      return extraction
-    }
-
     await abortableDelay(LEGACY_START_DELAY_MS, runSignal)
     const { content, htmlChars } = await buildLegacySearchContent(config, catalogNumber, searchUrl, runSignal)
     const direct = legacySiteExtraction({

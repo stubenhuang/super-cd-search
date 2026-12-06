@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_SMART_SEARCH_SETTINGS,
+  SMART_SEARCH_LLM_ENDPOINT,
+  SMART_SEARCH_LLM_MODEL,
   SMART_SEARCH_SITES,
   LEGACY_SMART_SEARCH_SITES,
   isSmartSearchApiConfigured,
@@ -9,12 +11,10 @@ import {
 } from '../src/shared/smart-search'
 import type { SmartSearchSettings } from '../src/shared/types'
 
-/** New `llm` shape: an OpenAI-compatible endpoint plus the sites it may fetch. */
+/** New `llm` shape: an API key plus the sites it may fetch. */
 function smartSettings(overrides: Partial<SmartSearchSettings> = {}): SmartSearchSettings {
   return {
-    apiBaseUrl: 'https://api.example.com/v1',
     apiKey: 'sk-test',
-    model: 'gpt-test',
     sites: ['kojima', 'cdjapan'],
     ...overrides
   }
@@ -36,10 +36,9 @@ describe('智能搜索配置门槛（原 isLlmConfigured 的替代）', () => {
     expect(resolveSmartSearchSettings(null)).toEqual(DEFAULT_SMART_SEARCH_SETTINGS)
   })
 
-  it('rejects an endpoint with any missing field', () => {
+  it('rejects a blank API key', () => {
     expect(isSmartSearchApiConfigured(smartSettings({ apiKey: '' }))).toBe(false)
-    expect(isSmartSearchApiConfigured(smartSettings({ apiBaseUrl: '' }))).toBe(false)
-    expect(isSmartSearchApiConfigured(smartSettings({ model: '   ' }))).toBe(false)
+    expect(isSmartSearchApiConfigured(smartSettings({ apiKey: '   ' }))).toBe(false)
   })
 
   it('rejects a usable endpoint with no fetchable web source', () => {
@@ -57,9 +56,7 @@ describe('智能搜索设置解析：新/旧形状规范化', () => {
       model: 'gpt-test',
       sites: ['cdjapan', 'kojima', 'cdjapan', 'unknown']
     })).toEqual({
-      apiBaseUrl: 'https://api.example.com/v1',
       apiKey: 'sk-test',
-      model: 'gpt-test',
       sites: ['kojima', 'cdjapan']
     })
   })
@@ -87,11 +84,11 @@ describe('智能搜索设置解析：新/旧形状规范化', () => {
     expect(isSmartSearchSitesConfigured(resolveSmartSearchSettings({ enabled: false }))).toBe(false)
   })
 
-  it('uses sane endpoint defaults but still requires an API key', () => {
+  it('uses fixed endpoint/model constants but still requires an API key', () => {
     const resolved = resolveSmartSearchSettings({ apiBaseUrl: '  ', model: '' })
-    expect(resolved.apiBaseUrl).toBe(DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl)
-    expect(resolved.model).toBe(DEFAULT_SMART_SEARCH_SETTINGS.model)
-    expect(resolved.apiKey).toBe('')
+    expect(resolved).toEqual(DEFAULT_SMART_SEARCH_SETTINGS)
+    expect(SMART_SEARCH_LLM_ENDPOINT).toBe('https://tokenhub.tencentmaas.com/v1/chat/completions')
+    expect(SMART_SEARCH_LLM_MODEL).toBe('hy4-flash')
     expect(isSmartSearchApiConfigured(resolved)).toBe(false)
   })
 })

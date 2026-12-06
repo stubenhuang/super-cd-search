@@ -27,8 +27,8 @@ const zh = {
   'searchSources.paidHint': '需要在「淘宝 / 闲鱼 (Apify)」中配置 Token，按次计费',
   'searchSources.gated': '需配置+代理',
   'searchSources.badge.credentials': '需 API 凭据',
-  'searchSources.reason.smartConfig': '需在「设置 → 智能搜索配置」中填齐 API Base URL、API Key、Model',
-  'searchSources.reason.smartSite': '需在「设置 → 智能搜索配置」中勾选至少一个拉取网页',
+  'searchSources.reason.smartConfig': '需在「设置 → 智能搜索配置」中填写腾讯云 TokenHub 广州站 API Key',
+  'searchSources.reason.smartSite': '需在「设置 → 智能搜索配置」中勾选至少一个拉取网页（旧版 Yahoo / メルカリ / 駿河屋 勾选已下线，请重新勾选）',
   'searchSources.reason.proxy': '需在「设置 → 代理」中启用并填写 SOCKS 代理地址与端口',
   'searchSources.reason.discogsToken': '需在「设置 → API 凭证」中填写 Discogs API Token，才能选择该搜索源',
   'searchSources.reason.ebayCredentials': '需在「设置 → API 凭证」中填写 eBay Client ID 与 Client Secret，才能选择该搜索源',
@@ -42,7 +42,7 @@ const zh = {
   'error.maxCatalog': `最多允许 ${MAX_SEARCH_INPUT_CATALOGS} 个目录号`,
   'mobile.addedToast': '已从手机添加编号：{catalogNumber}',
   'error.noPlatforms': '请先在搜索页至少勾选一个搜索源',
-  'error.noAvailablePlatforms': '当前勾选的搜索源均不可用，请先在「设置」中配置对应 API 凭证、智能搜索接口 / 网页勾选与代理',
+  'error.noAvailablePlatforms': '当前勾选的搜索源均不可用，请先在「设置」中配置对应 API 凭证、智能搜索 API Key / 网页勾选与代理',
   'error.queryFailed': '查询失败',
 
   // Progress / results
@@ -197,19 +197,11 @@ const zh = {
   'cache.clearFailed': '清空缓存失败',
 
   // LLM
-  'llm.desc': '「智能搜索」渠道使用 OpenAI 兼容接口解析被勾选网页的搜索结果，并拉取高置信结果的商品详情页。6 个网页中，后 4 个日本二手站用已验证的 HTTP/Playwright 抓取方案，仍交给同一个 LLM 挑选结果。',
-  'llm.apiBaseUrl': 'API Base URL',
-  'llm.apiBaseUrlHint': '可填服务商根地址或 /v1 地址（如 https://api.deepseek.com）；也可直接填完整的 .../chat/completions 地址',
+  'llm.desc': '「智能搜索」渠道固定使用腾讯云 TokenHub 广州站与 hy4-flash 解析被勾选网页的搜索结果，并拉取高置信结果的商品详情页。现有 2 个可勾选网页，都先渲染 HTML 后清洗，再交给同一个 LLM 挑选结果。',
   'llm.apiKey': 'API Key',
-  'llm.model': 'Model',
+  'llm.endpointHint': '固定端点与模型，仅需填入 API Key；广州站与新加坡站 Key 不互通，且需先在控制台开通 hy4-flash 模型服务（未开通返回 402）',
   'llm.platformSelection': '拉取网页',
-  'llm.smartSourcesHint': '勾选的网页会被「智能搜索」渠道查询；接口未填齐、一个网页都没勾或代理未配时，该渠道在搜索页置灰不可用。LLM API 原生直连，代理同时用于 Puppeteer 网页抓取、HTTP 快路径与 Playwright 浏览器；新增的 4 个日本二手站默认不勾选。',
-  'llm.cookiesLabel': '网站 Cookie（駿河屋）',
-  'llm.cookiesPlaceholder': '粘贴 cf_clearance=...; __cf_bm=... 或 {"cf_clearance":"..."}',
-  'llm.cookiesHint': '从本机浏览器通过 Cloudflare 验证后复制；cookie 加密保存并纳入设置备份，与固定 UA（Chrome/159.0.0.0）及代理出口 IP 绑定。梅尔卡里所需的 country_code=JP 自动注入。应用不会绕过验证，被拦时该网页记为失败并给出提示。',
-  'llm.cookiesConfigured': '已配置的 Cookie 名',
-  'llm.cookiesEmpty': '尚未配置 Cookie',
-  'llm.cookiesClear': '清除已保存的 Cookie',
+  'llm.smartSourcesHint': '勾选的网页会被「智能搜索」渠道查询；未填 API Key、一个网页都没勾或代理未配时，该渠道在搜索页置灰不可用。LLM API 原生直连且已关闭深度思考，代理用于 Puppeteer 网页抓取与 HTTP 快路径；旧版 Yahoo / メルカリ / 駿河屋 勾选已下线，需重新勾选现有网页。',
 
   // Apify search sources
   'apify.desc': '淘宝与闲鱼都是「文字源跑完后」才执行的按次计费 Apify 渠道，请先在搜索页的「搜索源」下拉中勾选并填写 Apify API Token。淘宝取文字源结果的第一张公网封面图，交给 Lens visual_matches 做视觉匹配，再筛出淘宝/天猫镜像站结果、解析商品 ID、下载 alicdn 主图与封面做本地感知哈希定版；只有同版商品才会作为结果，价格留空、仅返回标题/主图/商品链接。闲鱼仍会把封面下载成 base64 传给图搜 Actor，取第一条 item 的图片作为结果卡片封面。',

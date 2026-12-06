@@ -43,8 +43,6 @@ export interface ExtractSiteDetailsOptions {
   knownDetails: CDDetails
   client: LLMClient
   signal?: AbortSignal
-  /** Use the shared Playwright browser/cookies for cookie-bound/SPA sites. */
-  detailFetch?: 'jpMarket'
 }
 
 /**
@@ -68,9 +66,7 @@ export async function extractSiteDetails(options: ExtractSiteDetailsOptions): Pr
     return merged
   }
 
-  const html = options.detailFetch === 'jpMarket'
-    ? await (await import('../jp-market/detail')).fetchJpMarketDetailHtml({ site, link, signal })
-    : (await fetchPageHtml({ url: link, headers: { ...JA_ACCEPT_LANGUAGE }, signal, poolKey: site })).html
+  const html = (await fetchPageHtml({ url: link, headers: { ...JA_ACCEPT_LANGUAGE }, signal, poolKey: site })).html
   const content = compressHtml(html, link)
   const prompt = buildDetailFillPrompt(site, catalogNumber, content, missing, merged)
   const response = await client.chat([{ role: 'user', content: prompt }], { signal })

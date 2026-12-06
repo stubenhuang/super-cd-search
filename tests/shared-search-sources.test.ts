@@ -15,9 +15,7 @@ import { SMART_SEARCH_SITES } from '../src/shared/smart-search'
 import type { Platform, SmartSearchSettings } from '../src/shared/types'
 
 const llm: SmartSearchSettings = {
-  apiBaseUrl: 'https://api.example.com/v1',
   apiKey: 'key',
-  model: 'model',
   sites: ['kojima', 'cdjapan']
 }
 
@@ -32,10 +30,8 @@ const openGate: GateSettings = {
 }
 
 describe('smart-search web sites', () => {
-  it('holds the six Japanese sources in canonical order, outside PLATFORMS', () => {
-    expect([...SMART_SEARCH_SITES]).toEqual([
-      'kojima', 'cdjapan', 'surugaya', 'yahoo', 'yahoo_closed', 'mercari'
-    ])
+  it('holds the two selectable sources in canonical order, outside PLATFORMS', () => {
+    expect([...SMART_SEARCH_SITES]).toEqual(['kojima', 'cdjapan'])
     expect(PLATFORMS.filter(p => SMART_SEARCH_SITES.includes(p as never))).toEqual([])
     expect(isCredentialSearchPlatform('smartSearch')).toBe(false)
   })
@@ -82,12 +78,15 @@ describe('gate predicates', () => {
     expect(isProxyConfigured({ ...openGate, proxyPort: undefined })).toBe(false)
   })
 
-  it('requires every part of the smart-search API wiring', () => {
+  it('requires only the smart-search API key', () => {
     expect(searchSourceUnavailableReason('smartSearch', openGate)).toBeNull()
     expect(isSearchSourceAvailable('smartSearch', { ...openGate, llm: undefined })).toBe(false)
+    expect(isSearchSourceAvailable('smartSearch', { ...openGate, llm: { ...llm, apiKey: '' } })).toBe(false)
     expect(isSearchSourceAvailable('smartSearch', { ...openGate, llm: { ...llm, apiKey: '  ' } })).toBe(false)
-    expect(isSearchSourceAvailable('smartSearch', { ...openGate, llm: { ...llm, apiBaseUrl: '' } })).toBe(false)
-    expect(isSearchSourceAvailable('smartSearch', { ...openGate, llm: { ...llm, model: '' } })).toBe(false)
+    // Legacy endpoint/model fields left in storage must not affect the gate.
+    expect(isSearchSourceAvailable('smartSearch', { ...openGate, llm: {
+      ...llm, apiBaseUrl: '', model: ''
+    } as never })).toBe(true)
   })
 
   it('requires at least one selected smart-search site', () => {

@@ -2,7 +2,14 @@ import type { SmartSearchSite } from '../../shared/types'
 import { SMART_SEARCH_SITE_LABELS } from '../../shared/smart-search'
 import type { SearchPageContent } from '../parser/search-html'
 import { normalizeSearchExtraction, type LlmSearchExtraction } from './search-result'
-import { normalizeCatalogNumber } from './structured-result'
+
+/**
+ * NFKC + uppercase + alnum-only makes a page title and the requested catalog
+ * number comparable without loosening the match into a fuzzy guess.
+ */
+export function normalizeCatalogNumber(value: string): string {
+  return value.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
 
 export interface LegacyExtractionOptions {
   site: SmartSearchSite

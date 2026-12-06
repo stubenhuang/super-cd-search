@@ -31,7 +31,7 @@ if (process.env.SETTINGS_ENCRYPTION_KEY) {
 }
 
 const CORE = ['discogsToken', 'ebayClientId', 'ebayClientSecret', 'llm', 'feishu', 'apify', 'proxyEnabled']
-const OPTIONAL = ['listingAccounts', 'conditionHistory', 'smartSearchCookies', 'lanToken']
+const OPTIONAL = ['listingAccounts', 'conditionHistory', 'lanToken']
 const CREDENTIAL_KEYS = [...CORE, ...OPTIONAL]
 
 function decrypt(raw) {

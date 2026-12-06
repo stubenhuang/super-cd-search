@@ -6,8 +6,7 @@ import { hostname, userInfo } from 'os'
 import electronStore from 'electron-store'
 import type { Settings, SmartSearchSettings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
 import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, BARCODE_PROVIDERS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
-import { DEFAULT_SMART_SEARCH_SETTINGS, resolveSmartSearchSettings } from '../../shared/smart-search'
-import { normalizeSmartSearchCookies } from '../../shared/smart-search-cookies'
+import { resolveSmartSearchSettings } from '../../shared/smart-search'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { normalizeListingAccounts } from '../../shared/listing'
@@ -36,19 +35,16 @@ const schema = {
   autoUpdateEnabled: { type: 'boolean' as const, default: true },
   /** Seller accounts for the 上架 page; no credentials are stored here. */
   listingAccounts: { type: 'array' as const, default: [] },
-  /** Stored under the legacy `llm` key; read-time normalization handles old shapes. */
+  /** Stored under the legacy `llm` key; read-time normalization handles old shapes.
+   * Endpoint and model are fixed in code, so only key + sites are stored. */
   llm: {
     type: 'object' as const,
     properties: {
-      apiBaseUrl: { type: 'string' as const, default: DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl },
       apiKey: { type: 'string' as const, default: '' },
-      model: { type: 'string' as const, default: DEFAULT_SMART_SEARCH_SETTINGS.model },
       sites: { type: 'array' as const, default: [] }
     },
     default: {}
   },
-  /** Host-scoped cookies for the jp-market web sources; normalized on read/write. */
-  smartSearchCookies: { type: 'object' as const, default: {} },
   apify: {
     type: 'object' as const,
     properties: {
@@ -256,7 +252,6 @@ export function getSettings(): Settings {
     proxyHost: store.get('proxyHost') as string || undefined,
     proxyPort: store.get('proxyPort') as number || undefined,
     llm: resolveSmartSearchSettings(store.get('llm')),
-    smartSearchCookies: normalizeSmartSearchCookies(store.get('smartSearchCookies')),
     apify: resolveApifySettings(store.get('apify') as ApifySettings | undefined),
     feishu: { ...DEFAULT_FEISHU_SETTINGS, ...(store.get('feishu') as FeishuSettings | undefined) },
     // Drop platform ids from older versions that no longer exist (e.g. the
@@ -284,20 +279,16 @@ export function getSetting<K extends keyof Settings>(key: K): Settings[K] | unde
   // The 智能搜索 config lives under the legacy `llm` key: every reader gets the
   // same normalized shape (including older `enabled`/`platformEnabled` files).
   if (key === 'llm') return resolveSmartSearchSettings(store.get('llm')) as Settings[K]
-  if (key === 'smartSearchCookies') return normalizeSmartSearchCookies(store.get(key)) as Settings[K]
   return store.get(key) as Settings[K] | undefined
 }
 
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
-  store.set(key, key === 'smartSearchCookies' ? normalizeSmartSearchCookies(value) : value)
+  store.set(key, value)
 }
 
 /** Persist a settings form in one store write, avoiding partially saved UI state. */
 export function updateSettings(values: Partial<Settings>): void {
-  const normalized = values.smartSearchCookies === undefined
-    ? values
-    : { ...values, smartSearchCookies: normalizeSmartSearchCookies(values.smartSearchCookies) }
-  store.set(normalized)
+  store.set(values)
 }
 
 /**
@@ -307,7 +298,7 @@ export function updateSettings(values: Partial<Settings>): void {
  */
 export const PUBLIC_SETTING_KEYS = new Set<keyof Settings>([
   'discogsToken', 'ebayClientId', 'ebayClientSecret',
-  'proxyEnabled', 'proxyHost', 'proxyPort', 'llm', 'smartSearchCookies', 'apify', 'feishu',
+  'proxyEnabled', 'proxyHost', 'proxyPort', 'llm', 'apify', 'feishu',
   'searchPlatforms', 'displayCurrency',
   'lanEnabled', 'lanHost', 'lanPort',
   'barcodeProviders', 'lastExportDirectory', 'autoUpdateEnabled', 'listingAccounts'

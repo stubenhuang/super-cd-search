@@ -739,31 +739,27 @@ try {
   check('关于分区保留自动检查更新开关',
     (await window.locator('.st-section-content .st-toggle-title', { hasText: '自动检查更新' }).count()) === 1)
 
-  // 6b-5. 智能搜索配置 has no opt-in / auto-generate switch: just the three
-  //       OpenAI-compatible API inputs, six fetchable web sites and cookies.
+  // 6b-5. 智能搜索配置 has no opt-in / auto-generate switch: one API key input,
+  //       two fetchable web sites. Endpoint/model are fixed in code.
   const smartNav = window.locator('.settings-nav-item', { hasText: '智能搜索配置' })
   check('设置导航出现「智能搜索配置」分区', (await smartNav.count()) === 1)
   await smartNav.click()
   await window.waitForTimeout(200)
-  const smartApiFields = ['smart-search-api-base-url', 'smart-search-api-key', 'smart-search-model']
+  const smartApiFields = ['smart-search-api-key']
   const smartSiteFields = [
-    'smart-search-kojima', 'smart-search-cdjapan', 'smart-search-surugaya',
-    'smart-search-yahoo', 'smart-search-yahoo_closed', 'smart-search-mercari'
+    'smart-search-kojima', 'smart-search-cdjapan'
   ]
   const smartApiCounts = await Promise.all(smartApiFields.map(field => window.locator(`[data-field="${field}"]`).count()))
   const smartSiteCounts = await Promise.all(smartSiteFields.map(field => window.locator(`[data-field="${field}"]`).count()))
   const smartSiteChecked = await Promise.all(smartSiteFields.map(field => window.locator(`[data-field="${field}"]`).isChecked()))
   const smartSectionText = await window.locator('.st-section-content').innerText()
-  check('智能搜索配置勾选项与接口字段',
+  check('智能搜索配置勾选项与 API Key 字段',
     smartApiCounts.every(count => count === 1) && smartSiteCounts.every(count => count === 1) &&
       smartSectionText.includes('拉取网页') &&
-      smartSectionText.includes('Kojima Rokuon') && smartSectionText.includes('CDJapan') &&
-      smartSectionText.includes('駿河屋') && smartSectionText.includes('Yahoo! オークション') &&
-      smartSectionText.includes('メルカリ'),
+      smartSectionText.includes('Kojima Rokuon') && smartSectionText.includes('CDJapan'),
     JSON.stringify({ smartApiCounts, smartSiteCounts, smartSectionText: smartSectionText.slice(0, 160) }))
-  check('新增四个网页源默认不勾选且提供 Cookie 输入',
-    smartSiteChecked.every(checked => !checked) &&
-      (await window.locator('[data-field="smart-search-cookies"]').count()) === 1,
+  check('两个网页源默认不勾选',
+    smartSiteChecked.every(checked => !checked),
     JSON.stringify({ smartSiteChecked }))
   check('智能搜索配置没有启用 / 自动生成开关',
     (await window.locator('[data-field="llm-auto-generate"]').count()) === 0 &&
@@ -830,12 +826,8 @@ try {
   // 6c-2. Fill placeholder config in the ISOLATED profile only (the userData
   //       self-check above already passed). The renderer snapshots gate settings
   //       on mount, so every state change needs a reload. The 智能搜索 config
-  //       uses the new `llm` shape: 3 API inputs + selected sites.
-  const smartApiConfig = {
-    apiBaseUrl: 'http://127.0.0.1:9/v1',
-    apiKey: 'smoke-only',
-    model: 'smoke-only'
-  }
+  //       uses the new `llm` shape: API key + selected sites.
+  const smartApiConfig = { apiKey: 'smoke-only' }
   const reloadWithSettings = async values => {
     await window.evaluate(payload => window.electronAPI.updateSettings(payload), values)
     await window.reload()
@@ -866,8 +858,8 @@ try {
     (await window.locator('.search-source-gated', { hasText: '需配置+代理' }).count()) === 1)
   check('配置凭据后不再有「需 API 凭据」标记',
     (await window.locator('.search-source-gated', { hasText: '需 API 凭据' }).count()) === 0)
-  check('接口未填齐时智能搜索置灰原因为填齐接口三项',
-    ((await smartGateReason()) ?? '').includes('填齐 API Base URL'), (await smartGateReason()) ?? '')
+  check('未填 API Key 时智能搜索置灰原因指向 API Key',
+    ((await smartGateReason()) ?? '').includes('API Key'), (await smartGateReason()) ?? '')
   await window.locator('.search-source-trigger').click()
   await window.waitForTimeout(200)
 

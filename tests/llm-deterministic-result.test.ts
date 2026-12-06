@@ -1,9 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { legacySiteExtraction } from '../src/main/llm/legacy-result'
-import { normalizeCatalogNumber, rankStructuredItems } from '../src/main/llm/structured-result'
+import { normalizeCatalogNumber } from '../src/main/llm/legacy-result'
 import { LLM_SEARCH_SOURCE_CONFIGS } from '../src/main/queries/llm-search-sources'
 import type { SearchPageContent } from '../src/main/parser/search-html'
-import type { ProductItem } from '../src/main/jp-market/types'
 
 const config = LLM_SEARCH_SOURCE_CONFIGS.cdjapan
 const link = 'https://www.cdjapan.co.jp/product/SICP-6480'
@@ -51,19 +50,5 @@ describe('legacySiteExtraction', () => {
   it('rejects short/invalid catalog inputs', () => {
     expect(normalizeCatalogNumber('ＡＢ－１２')).toBe('AB12')
     expect(extraction('<h3>■SICP-6480■</h3>', [link], 'X')).toMatchObject({ found: false })
-  })
-})
-
-describe('rankStructuredItems', () => {
-  const item = (title: string): ProductItem => ({
-    source: 'yahoo', id: title, title, price: 1000, currency: 'JPY',
-    url: 'https://auctions.yahoo.co.jp/jp/auction/abc', imageUrl: null,
-    condition: null, seller: null, bidCount: null, buyNowPrice: null,
-    endTime: null, status: null, extra: {}
-  })
-
-  it('puts exact catalog matches first without reordering the rest', () => {
-    const ranked = rankStructuredItems([item('unrelated'), item('★COCX-12345★'), item('another')], 'COCX-12345')
-    expect(ranked.map(i => i.title)).toEqual(['★COCX-12345★', 'unrelated', 'another'])
   })
 })

@@ -18,12 +18,6 @@ const GROUP_QUOTAS: Record<string, number> = {
   [DEFAULT_GROUP]: DEFAULT_QUOTA,
   kojima: 2,
   cdjapan: 2,
-  // Structured sites use their own shared Playwright browser; these slots are
-  // only a defensive fallback for a Puppeteer detail-page fetch.
-  surugaya: 1,
-  yahoo: 1,
-  yahoo_closed: 1,
-  mercari: 1
 }
 
 function quotaFor(key: string): number {
@@ -57,6 +51,11 @@ interface AcquiredInstance {
   fingerprint: Fingerprint
 }
 
+export interface ReleaseOptions {
+  /** Drop the page (and its browser) instead of reusing it. */
+  discard?: boolean
+}
+
 interface PoolWaiter {
   resolve: (instance: AcquiredInstance) => void
   reject: (error: Error) => void
@@ -79,6 +78,20 @@ class BrowserPool {
   private groups = new Map<string, PoolGroup>()
   /** Global: `closeAll()` invalidates launches from every group at once. */
   private generation = 0
+  /** Egress identity; Chrome instances cannot switch proxy after launch. */
+  private proxySignature = readSocksProxy()?.server ?? 'direct'
+
+  /** Drop instances launched under a different proxy before reusing a slot. */
+  private syncProxy(): void {
+    const next = readSocksProxy()?.server ?? 'direct'
+    if (next === this.proxySignature) return
+    this.proxySignature = next
+    for (const group of this.groups.values()) {
+      for (const instance of [...group.instances]) {
+        this.retireInstance(group, instance, 'proxy settings changed')
+      }
+    }
+  }
 
   private getGroup(key: string): PoolGroup {
     let group = this.groups.get(key)
@@ -89,10 +102,46 @@ class BrowserPool {
     return group
   }
 
+  private isHealthy(instance: BrowserInstance): boolean {
+    try {
+      if (instance.browser.connected === false) return false
+      const page = instance.page
+      if (!page || page.isClosed()) return false
+      const frame = page.mainFrame()
+      return frame?.detached !== true && frame?.isDetached?.() !== true
+    } catch {
+      return false
+    }
+  }
+
+  /** Retire a broken instance and let queued waiters launch a fresh one. */
+  private retireInstance(group: PoolGroup, instance: BrowserInstance, reason: string): void {
+    const index = group.instances.indexOf(instance)
+    if (index >= 0) group.instances.splice(index, 1)
+    instance.inUse = false
+    const page = instance.page
+    instance.page = null
+    logger.warn('browser.pool', 'retiring browser instance', {
+      key: group.key, reason, activeInstances: group.instances.length
+    })
+    void page?.close().catch(() => {})
+    void instance.browser.close().catch(() => {})
+    this.fillAvailableCapacity(group)
+  }
+
   async acquire(signal?: AbortSignal, key: string = DEFAULT_GROUP): Promise<AcquiredInstance> {
     if (signal?.aborted) throw this.abortError()
+    this.syncProxy()
     const group = this.getGroup(key)
-    const available = group.instances.find(i => !i.inUse)
+
+    // A cancelled navigation can detach the main frame of a cached page; skip
+    // broken instances instead of handing them out again.
+    let available: BrowserInstance | undefined
+    while ((available = group.instances.find(i => !i.inUse))) {
+      if (this.isHealthy(available)) break
+      this.retireInstance(group, available, 'unhealthy page or browser')
+      if (signal?.aborted) throw this.abortError()
+    }
 
     if (available) {
       logger.debug('browser.pool', 'reusing available instance', { key, activeInstances: group.instances.length, queueLength: group.waitQueue.length })
@@ -158,28 +207,40 @@ class BrowserPool {
     })
   }
 
-  async release(browser: Browser, page: Page): Promise<void> {
+  async release(browser: Browser, page: Page, options?: ReleaseOptions): Promise<void> {
     // Reuse the page instead of closing it: creating/destroying a page on every
     // lookup is wasted Chromium IPC. Only page-level state that persists across
     // navigations (extra HTTP headers) needs resetting.
-    await this.resetPage(page)
-
     let key: string | undefined
     let instance: BrowserInstance | undefined
-    for (const [groupKey, group] of this.groups) {
-      const found = group.instances.find(i => i.browser === browser)
+    let group: PoolGroup | undefined
+    for (const [groupKey, candidate] of this.groups) {
+      const found = candidate.instances.find(i => i.browser === browser)
       if (found) {
         key = groupKey
+        group = candidate
         instance = found
         break
       }
     }
-    if (!instance || !key) {
+    if (!instance || !group || !key) {
       logger.debug('browser.pool', 'release for unknown instance', { groupCount: this.groups.size })
       return
     }
 
-    const group = this.groups.get(key)!
+    // A cancelled navigation may still be in flight, so its page must not be
+    // reused. Never throw here: fetchPageHtml releases from a `finally`.
+    try {
+      if (options?.discard || !this.isHealthy(instance) || page !== instance.page) {
+        this.retireInstance(group, instance, options?.discard ? 'discarded after cancellation' : 'unhealthy on release')
+        return
+      }
+      await this.resetPage(page)
+    } catch {
+      this.retireInstance(group, instance, 'page reset failed')
+      return
+    }
+
     instance.inUse = false
 
     if (group.waitQueue.length > 0) {
@@ -196,7 +257,7 @@ class BrowserPool {
 
   /**
    * Launch one idle Chrome per site group at startup. A cold Chrome launch used
-   * to compete with the HTTP fast paths for the first query's 4.5s budget.
+   * to compete with the HTTP searches for the first query's channel deadline.
    * Fire-and-forget: an unavailable Chrome must never delay app readiness.
    */
   warmup(keys: readonly string[]): void {
@@ -213,7 +274,7 @@ class BrowserPool {
     const waiters = groups.flatMap(group => group.waitQueue)
     logger.debug('browser.pool', 'closing all browser instances', { activeInstances: instances.length, groupCount: groups.length })
     this.generation++
-    await Promise.all(instances.map(i => i.browser.close()))
+    await Promise.all(instances.map(i => i.browser.close().catch(() => {})))
     waiters.forEach(w => {
       this.removeAbortListener(w)
       w.reject(new Error('Browser pool closed'))

@@ -4,12 +4,12 @@
 
 ## 功能特性
 
-- **5 个搜索渠道**：Discogs（官方 API）、eBay（官方 Browse API）、「智能搜索」（内部 6 个网页：Kojima Rokuon / CDJapan / 駿河屋 / Yahoo! オークション进行中与已结束 / メルカリ，页面内容 + OpenAI 兼容 LLM 解析）、闲鱼（以图搜物）与淘宝（封面图 → Lens 视觉匹配 → 本地感知哈希定版）；后两者通过 Apify 云端 Actor、按次计费。搜索页「搜索源」多选下拉决定查哪些渠道，默认只勾 Discogs + eBay
-- **智能搜索流水线**：前 2 个网页渲染 HTML 后清洗；后 4 个日本二手站用已验证的抓取方案（Yahoo `__NEXT_DATA__` HTTP 快路径、Mercari 捕获 `entities:search` 响应、駿河屋 HTTP + Cloudflare cookie / Playwright）归一化成同样的卡片内容。每个勾选网页的内容交给 LLM 挑出置信度最高的 1 个结果，仅 `confidence ≥ 0.7` 才拉该商品详情页补字段，低置信结果直接丢弃；多网页结果聚合成**一条** `smartSearch` 结果（价格取跨网页上下界、详情逐字段聚合），各网页明细按 `PLATFORM_TABLE_FIELDS.smartSearch` 的并集列（含 `site`、`confidence`）在结果行详情面板的「智能搜索」tab 展示。每个网页**独立并行**跑完「搜索页解析 → 置信度判定 → 详情页补字段」全链路，互不等待、不共享累积详情，最后才聚合
+- **5 个搜索渠道**：Discogs（官方 API）、eBay（官方 Browse API）、「智能搜索」（内部 2 个网页：Kojima Rokuon / CDJapan，页面内容 + 固定腾讯云 TokenHub 广州站的 `hy4-flash` 解析）、闲鱼（以图搜物）与淘宝（封面图 → Lens 视觉匹配 → 本地感知哈希定版）；后两者通过 Apify 云端 Actor、按次计费。搜索页「搜索源」多选下拉决定查哪些渠道，默认只勾 Discogs + eBay
+- **智能搜索流水线**：2 个网页渲染 HTML 后清洗归一化成同样的卡片内容。
 - **详情聚合**：详情页汇总所有来源，有效字段最多的来源优先，其余来源补缺，尽量拼出完整元数据
-- **准入门槛与置灰**：Discogs 需 API Token、eBay 需 OAuth Client ID + Secret；「智能搜索」需同时满足「接口三项填齐 / 至少一个拉取网页被勾选 / 代理已配」。条件不满足时下拉里对应渠道置灰并标「需 API 凭据」或「需配置+代理」（悬停看具体设置位置），已勾选记录保留、补齐条件后自动恢复，主进程在批量搜索入口也会强制过滤；LLM API 原生直连，不走 SOCKS 代理（代理只用于网页抓取）
+- **准入门槛与置灰**：Discogs 需 API Token、eBay 需 OAuth Client ID + Secret；「智能搜索」需同时满足「API Key 已填 / 至少一个拉取网页被勾选 / 代理已配」。条件不满足时下拉里对应渠道置灰并标「需 API 凭据」或「需配置+代理」（悬停看具体设置位置），已勾选记录保留、补齐条件后自动恢复，主进程在批量搜索入口也会强制过滤；LLM API 原生直连，不走 SOCKS 代理（代理只用于网页抓取）
 - **批量处理**：同时搜索多个目录号
-- **并行加速**：同一目录号的多渠道并行查询；智能搜索前 2 个 HTML 网页各有独立 Chrome 实例组（各 2 个实例、互不抢槽位），后 4 个结构化网页共用一组 Playwright 浏览器（最多 2 个 context，按站点隔离 cookie），官方 API / Apify 渠道按域名智能限速（`throttledFetch`，不占用浏览器池）。批量搜索仍以 3 个目录号并发，同一网页组的实例被多个目录号共享时仍可能排队
+- **并行加速**：同一目录号的多渠道并行查询；智能搜索 2 个 HTML 网页各有独立 Chrome 实例组（各 2 个实例、互不抢槽位），官方 API / Apify 渠道按域名智能限速（`throttledFetch`，不占用浏览器池）。批量搜索仍以 3 个目录号并发，同一网页组的实例被多个目录号共享时仍可能排队
 - **缓存加速**：查询结果（含智能搜索的勾选站点签名 context）与智能搜索商品详情页（按站点 + 商品 URL）缓存 1 天、跨会话磁盘持久化，可在设置 →「关于」中一键清空；SOCKS 代理连接复用、封面缩略图懒加载
 - **价格对比**：跨平台比较价格
 - **币种切换**：价格支持美元（USD）与人民币（CNY）显示切换
@@ -29,12 +29,11 @@
 |------|------|------|
 | Discogs | 官方 API | 需配置 API Token；未配置时该渠道置灰「需 API 凭据」不可选，无网页抓取回退 |
 | eBay | 官方 Browse API | 需配置 OAuth Client ID / Secret；未配置时该渠道置灰「需 API 凭据」不可选，无网页抓取回退 |
-| 智能搜索 | 页面 HTML / 结构化抓取 + OpenAI 兼容 LLM 解析 | 一个渠道、内部 6 个可勾选网页：Kojima Rokuon、CDJapan、駿河屋、Yahoo! オークション（进行中 / 已结束）、メルカリ（后 4 个默认不勾）。前两者用 Puppeteer 渲染 HTML，后 4 个用 `src/main/jp-market/` 的 HTTP 快路径 / Playwright / XHR 捕获产出统一商品卡片。每个网页由 LLM 选置信度最高的 1 个结果，`confidence ≥ 0.7` 才拉详情页补字段，低置信丢弃；每个网页独立并行跑完整链路，最后聚合成一条结果，各网页明细（含 `site`、`confidence`）在详情面板「智能搜索」tab 展示。需「设置 → 智能搜索配置」填齐接口三项并至少勾一个网页，且在「设置 → 代理」启用并填写 SOCKS 代理；不满足时该渠道置灰「需配置+代理」。LLM API 原生直连不走代理，代理同时用于 Puppeteer 池、HTTP 快路径与 Playwright 浏览器 |
-| 駿河屋 / Yahoo! オークション / メルカリ | 智能搜索的子网页（非独立渠道） | 駿河屋遇 Cloudflare 验证时可在「设置 → 智能搜索配置 → 网站 Cookie」填 `cf_clearance` / `__cf_bm`（加密保存、纳入设置备份，与固定 UA 及代理出口 IP 绑定），不绕过验证；Mercari 自动注入 `country_code=JP`。应用复用系统 Chrome（`CHROME_PATH` 可指定），不打包 Chromium |
+| 智能搜索 | 页面 HTML 抓取 + 腾讯云 TokenHub `hy4-flash` 解析 | 一个渠道、内部 2 个可勾选网页：Kojima Rokuon、CDJapan，都用 Puppeteer 渲染 HTML。每个网页由 LLM 选置信度最高的 1 个结果，`confidence ≥ 0.7` 才拉详情页补字段，低置信丢弃；每个网页独立并行跑完整链路，最后聚合成一条结果，各网页明细（含 `site`、`confidence`）在详情面板「智能搜索」tab 展示。需「设置 → 智能搜索配置」填写 API Key 并至少勾一个网页，且在「设置 → 代理」启用并填写 SOCKS 代理；不满足时该渠道置灰「需配置+代理」。LLM API 原生直连不走代理，代理用于 Puppeteer 池与 HTTP 快路径 |
 | 闲鱼 | 以图搜物（Apify） | 需配置 Apify Token 并在搜索页「搜索源」下拉中勾选；取文字搜索结果封面图反查二手商品，价格换算为 USD |
 | 淘宝 | 以图定版（Lens + 本地 dHash） | 取文字源结果的第一张公网封面图，经 Lens `visual_matches` 筛淘宝/天猫镜像站、解析 item ID、下载 alicdn 主图与封面做感知哈希比对；**价格留空，仅返回标题 / 主图 / 商品链接**；需配置 Apify Token 并在搜索页「搜索源」下拉中勾选，默认关闭、按次计费 |
 
-这 6 个网页都是「智能搜索配置」里的「拉取网页」勾选项，不是独立搜索渠道；旧 Kojima / CDJapan 渠道的历史勾选会折成「智能搜索」。
+这 2 个网页都是「智能搜索配置」里的「拉取网页」勾选项，不是独立搜索渠道；旧 Kojima / CDJapan 渠道的历史勾选会折成「智能搜索」。旧版 Yahoo / メルカリ / 駿河屋 等勾选已下线，相关抓取代码与配置也已删除。
 
 ## 上架页
 
@@ -94,7 +93,7 @@ npm run verify:ui
 
 ### 搜索源 URL 验证
 
-「智能搜索」渠道 6 个网页的 URL、请求头与等待配置集中在 `src/main/queries/llm-search-sources.ts`。下面的工具默认用与应用同款的无头 Chrome（stealth、请求拦截、Accept-Language、network idle 等待）验证前 2 个 HTML 网页的 URL；加 `--structured` 则复用应用自己的 `src/main/jp-market/` 抓取层验证后 4 个结构化网页（HTTP 快路径 / `__NEXT_DATA__` / XHR 捕获），默认用验收编号 `UICD-6234` 和 `SICP-6480`：
+「智能搜索」渠道 2 个网页的 URL、请求头与等待配置集中在 `src/main/queries/llm-search-sources.ts`。下面的工具用与应用同款的无头 Chrome（stealth、请求拦截、Accept-Language、network idle 等待）验证这 2 个 HTML 网页的 URL：
 
 ```bash
 # 直连；每站每个编号输出 status / html 长度 / 目录号命中 / 是否被 WAF 挡
@@ -102,12 +101,10 @@ npm run verify:search-urls
 # 走应用配置的 SOCKS 代理（或指定其它编号 / 只测一个渠道 / 输出 JSON）
 npm run verify:search-urls -- --proxy=127.0.0.1:1080
 node scripts/verify-search-urls.mjs --only=cdjapan --json
-# 结构化网页；可带 --cookies='cf_clearance=...; __cf_bm=...'
-npm run verify:search-urls -- --structured --only=surugaya --proxy=127.0.0.1:1080
-node scripts/verify-search-urls.mjs --structured --json
+node scripts/verify-search-urls.mjs --json
 ```
 
-HTML 网页的 PASS 判据：HTTP 200、页面非 WAF/限流/错误页、正文 ≥1200 字符且页面中出现该目录号；结构化网页的 PASS 判据是抓取成功并解析出归一化卡片（0 条也是有效结果，駿河屋正常空结果页返回 404）。工具会输出本机出口地区（`egress region`）；日本零售商会对部分海外 / 数据中心 IP 返回 403 / 429 / 500 或挂起 TLS，`FAIL` 通常意味着当前出口被该站封锁而非 URL 写错。注意「设置里开了代理」不等于换了出口：若代理节点解析回本机公网 IP，所有端口仍是同一个被封出口，需要在设置里换成可访问日本站的节点。加 `--reader` 会用公开的 Jina Reader 服务端通道对失败 URL 做一次对照诊断（只发公开 URL，不发送应用数据），用来区分「URL 无效」与「本机出口被封」。换用可访问的网络或代理后重跑即可。应用侧对这类错误页会重试一次，再失败则记为不缓存的 `error`（不会把错误页误当成 `not_found` 缓存一天）。
+HTML 网页的 PASS 判据：HTTP 200、页面非 WAF/限流/错误页、正文 ≥1200 字符且页面中出现该目录号。工具会输出本机出口地区（`egress region`）；日本零售商会对部分海外 / 数据中心 IP 返回 403 / 429 / 500 或挂起 TLS，`FAIL` 通常意味着当前出口被该站封锁而非 URL 写错。注意「设置里开了代理」不等于换了出口：若代理节点解析回本机公网 IP，所有端口仍是同一个被封出口，需要在设置里换成可访问日本站的节点。加 `--reader` 会用公开的 Jina Reader 服务端通道对失败 URL 做一次对照诊断（只发公开 URL，不发送应用数据），用来区分「URL 无效」与「本机出口被封」。换用可访问的网络或代理后重跑即可。应用侧对这类错误页会重试一次，再失败则记为不缓存的 `error`（不会把错误页误当成 `not_found` 缓存一天）。
 
 ### 构建与打包
 
@@ -136,8 +133,7 @@ HTML 网页的 PASS 判据：HTTP 200、页面非 WAF/限流/错误页、正文 
 搜索页左侧的「搜索源」多选下拉决定每次查询哪些平台；目录号输入框下方、搜索源上方的「默认库存位置」输入框会在点「搜索」时把当前值快照给这一批商品（会话内有效、不持久化、不写入设置备份），打开「入库」弹窗时预填并覆盖飞书里已有的库存位置，留空则不预填。设置面板中配置 API 凭证与其他选项：
 
 - **搜索源（Search Sources）**：搜索页的多选下拉，列出全部 5 个渠道，勾选哪些就查哪些（默认仅 Discogs + eBay）。闲鱼 / 淘宝为按次计费的 Apify 渠道，默认不勾选；**Discogs 需要 API Token、eBay 需要 OAuth Client ID + Secret**，两者只走官方 API，缺凭据（或 API 失败）都不会退回网页抓取；「智能搜索」的准入门槛见下一条。条件不满足时下拉里对应项置灰并标注原因徽标（「需 API 凭据」/「需配置+代理」；鼠标悬停可看到具体设置位置，如「设置 → 智能搜索配置」「设置 → 代理」），已勾选的记录会保留，补齐条件后自动恢复；主进程在批量搜索入口也会强制过滤，手机端触发的搜索同样适用。勾选结果会自动保存并纳入设置备份，重启后保持（导入旧设置备份时，旧 Kojima / CDJapan 勾选会折成「智能搜索」）；一个都不勾（或全被过滤）时无法发起搜索
-- **智能搜索配置（设置分区，内部 key 仍为 `llm`）**：3 个 OpenAI 兼容接口输入（API Base URL / API Key / Model）、「拉取网页」6 个勾选框与「网站 Cookie」输入框，**没有启用总开关、也没有「搜索后自动智能生成」开关**；配置形状为 `{ apiBaseUrl, apiKey, model, sites }`，读取时兼容旧形状（旧 `enabled` / `platformEnabled` 只折算原有 Kojima / CDJapan 两站，新增 4 站默认不勾）。该渠道要可选 / 生效必须同时满足三条件：接口三项填齐、至少勾一个网页、在「设置 → 代理」启用并填好 SOCKS 代理地址与端口；对应置灰原因分别为 `smart_no_api`、`smart_no_sites`、`proxy_disabled`。LLM API 请求为原生直连，不走 SOCKS 代理（代理同时用于 Puppeteer 池、HTTP 快路径与 Playwright 浏览器）。运行时每个勾选网页的搜索页内容交给 LLM 选置信度最高的 1 个商品结果，`confidence ≥ 0.7` 才拉详情页补全字段，低于阈值直接丢弃；多网页聚合成一条 `smartSearch` 结果，各网页明细在结果行详情面板的「智能搜索」tab 按并集列（`site` / `confidence` / `name` / `price` 等）展示，每个网页一行；6 站链路并行执行，各自只带本网页搜索卡片的详情，不共享累积状态
-- **网站 Cookie（设置分区，内部 key `smartSearchCookies`）**：按域名加密保存的 cookie，纳入设置备份；界面只回显已配置的 cookie 名。駿河屋遇到 Cloudflare 验证时，把本机浏览器通过验证后的 `cf_clearance` / `__cf_bm` 以 `name=value; ...` 或 JSON 粘贴进来（留空表示保留、可显式清除）；cookie 与固定 UA / 当前代理出口 IP 绑定，应用不绕过验证，被拦时该网页记为失败并给提示。Mercari 的 `country_code=JP` 由应用自动注入，无需配置
+- **智能搜索配置（设置分区，内部 key 仍为 `llm`）**：1 个 API Key 输入（端点固定 `https://tokenhub.tencentmaas.com/v1/chat/completions`、模型固定 `hy4-flash`，见 `src/shared/smart-search.ts`）、「拉取网页」2 个勾选框，**没有启用总开关、也没有「搜索后自动智能生成」开关**；配置形状为 `{ apiKey, sites }`，读取时兼容旧形状（旧 `enabled` / `platformEnabled` 只折算原有 Kojima / CDJapan 两站，旧 `apiBaseUrl` / `model` 被忽略，旧版 Yahoo / メルカリ / 駿河屋 勾选已下线）。该渠道要可选 / 生效必须同时满足三条件：API Key 已填、至少勾一个网页、在「设置 → 代理」启用并填好 SOCKS 代理地址与端口；对应置灰原因分别为 `smart_no_api`、`smart_no_sites`、`proxy_disabled`。广州站与新加坡站 API Key 不互通，且需先在控制台开通 `hy4-flash` 模型服务（未开通返回 402）。LLM API 请求为原生直连，不走 SOCKS 代理（代理用于 Puppeteer 池与 HTTP 快路径）；请求固定发 `thinking: {"type":"disabled"}` 关闭深度思考、`response_format: {"type":"json_object"}` 只出 JSON、默认 `max_tokens=1024`，`temperature=0`。运行时每个勾选网页的搜索页内容交给 LLM 选置信度最高的 1 个商品结果，`confidence ≥ 0.7` 才拉详情页补全字段，低于阈值直接丢弃；多网页聚合成一条 `smartSearch` 结果，各网页明细在结果行详情面板的「智能搜索」tab 按并集列（`site` / `confidence` / `name` / `price` 等）展示，每个网页一行；2 站链路并行执行，各自只带本网页搜索卡片的详情，不共享累积状态
 - **局域网连接（LAN Connection）**：点击首页顶部的手机图标打开独立面板；启用后在本机启动一个只绑定局域网 IPv4 地址的 HTTP 服务（公网 IP 会被拒绝），并提供含随机访问令牌的二维码。手机扫码即可打开连接页面，在「搜索」页可拍照识别 CD 条码（通过供应商链反查目录号并加入桌面搜索框），也可直接编辑与电脑端双向同步的搜索框并远程触发电脑端执行搜索、实时查看进度与入库结果。条码解析供应商的顺序/启停仍在「设置 → 条码解析供应商」中配置
 - **Discogs API Token**：Discogs 个人访问令牌（必填，否则 Discogs 搜索源不可选；手机扫码反查目录号也依赖它）
 - **eBay Client ID**：eBay 开发者门户 OAuth 客户端 ID（必填）
