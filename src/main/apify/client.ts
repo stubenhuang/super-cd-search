@@ -2,6 +2,8 @@ import type { ApifySettings } from '../../shared/types'
 import { resolveApifySettings } from '../../shared/apify'
 import { getSetting } from '../settings'
 import { createAbortError, throwIfAborted, abortableDelay, withTimeout } from '../browser/abort'
+import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
+import { normalizeLensRows, type LensRow } from './lens-rows'
 import { logger } from '../logger'
 
 const APIFY_API_BASE = 'https://api.apify.com/v2'
@@ -14,7 +16,8 @@ const XIANYU_DETAIL_LEVEL = 'summary'
 /** Rank visual matches by similarity so the first item is the closest match. */
 const XIANYU_SORT_BY = 'relevance'
 
-const ACTOR_LABELS = { taobao: '淘宝', xianyu: '闲鱼' } as const
+const ACTOR_LABELS = { lens: '淘宝 Lens 图搜', xianyu: '闲鱼' } as const
+type ActorLogTag = keyof typeof ACTOR_LABELS
 
 /** A single listing returned by either image-search actor, normalized. */
 export interface ApifyListing {
@@ -352,19 +355,23 @@ interface ActorRun {
 }
 
 /**
- * Both Apify sources (Taobao keyword search, Xianyu image search) run longer
- * than the synchronous endpoint allows: start a run, poll its status, then read
- * the default dataset. The whole chain is bounded by one wall-clock timeout and
- * stays abortable so cancelling a batch stops both polling and billing.
+ * Both Apify sources (Lens visual matches for Taobao, Xianyu image search) run
+ * longer than the synchronous endpoint allows: start a run, poll its status,
+ * then read the default dataset. The whole chain is bounded by one wall-clock
+ * timeout and stays abortable so cancelling a batch stops further polling.
+ *
+ * `normalize` lets each actor keep its own row shape while sharing the paid-run
+ * scaffold (POST /runs is never retried, GETs are, diagnostics stay visible).
  */
-async function runActorQuery(
+async function runActorQuery<T>(
   settings: ApifySettings,
   token: string,
   actorId: string,
   input: Record<string, unknown>,
-  logTag: keyof typeof ACTOR_LABELS,
+  logTag: ActorLogTag,
+  normalize: (raw: unknown) => T[],
   signal?: AbortSignal
-): Promise<ApifyListing[]> {
+): Promise<T[]> {
   const label = ACTOR_LABELS[logTag]
   const actorPathSegment = actorPath(actorId)
 
@@ -410,9 +417,9 @@ async function runActorQuery(
       }
       // TIMED-OUT / ABORTED runs can still hold partial rows; surface them.
       const raw = await apifyFetch<unknown>(itemsPath, token, { method: 'GET', signal: runSignal })
-      const listings = normalizeListings(raw)
-      logger.debug('apify', `${logTag} run complete`, { runId, status, count: listings.length })
-      if (listings.length === 0) {
+      const rows = normalize(raw)
+      logger.debug('apify', `${logTag} run complete`, { runId, status, count: rows.length })
+      if (rows.length === 0) {
         const datasetDiag = datasetDiagnostics(raw)
         // Zero products plus any diagnostic row means the actor reported why —
         // surface it instead of silently showing "not found".
@@ -427,7 +434,7 @@ async function runActorQuery(
           )
         }
       }
-      return listings
+      return rows
     },
     settings.timeoutMs,
     `${label}查询超过 ${Math.round(settings.timeoutMs / 1000)} 秒未完成，请稍后重试`,
@@ -436,22 +443,24 @@ async function runActorQuery(
 }
 
 /**
- * Taobao/Tmall keyword search via zen-studio~taobao-search-scraper. `num` is
- * normalized to the actor's 10..1000 range by resolveApifySettings, so the
- * configured value is sent as maxItems as-is. Detail enrichment and reviews
- * stay off to keep the run cheap.
+ * Lens `visual_matches` for the Taobao chain. `image_url` must be a public URL
+ * (the phase-one cover already is); `num` is normalized to 50..400 by
+ * resolveApifySettings, matching the actor's per-image billing minimum.
  */
-export async function searchTaobaoByKeyword(keyword: string, signal?: AbortSignal): Promise<ApifyListing[]> {
+export async function searchLensVisualMatches(imageUrl: string, signal?: AbortSignal): Promise<LensRow[]> {
   const settings = apifySettings()
+  if (!isSafeExternalUrl(imageUrl) || isPrivateNetworkUrl(imageUrl)) {
+    throw new ApifyClientError('封面图地址不可用于 Lens 图搜', 'invalid_response')
+  }
   const token = requireToken(settings)
-  logger.debug('apify', 'taobao keyword search start', { actor: settings.taobaoActor, keyword })
-  return runActorQuery(settings, token, settings.taobaoActor, {
-    keyword,
-    maxItems: settings.num,
-    sort: 'relevance',
-    enrichWithDetails: false,
-    fetchReviews: false
-  }, 'taobao', signal)
+  let host = ''
+  try { host = new URL(imageUrl).hostname } catch { /* guarded above */ }
+  logger.debug('apify', 'lens visual search start', { actor: settings.lensActor, host })
+  return runActorQuery(settings, token, settings.lensActor, {
+    image_url: imageUrl,
+    search_type: 'visual_matches',
+    max_results: settings.num
+  }, 'lens', normalizeLensRows, signal)
 }
 
 /** Xianyu (Goofish) visual search; the first item is the closest match. */
@@ -463,5 +472,5 @@ export async function searchXianyuByImage(imageBase64: string, signal?: AbortSig
     maxItems: settings.maxItems,
     detailLevel: XIANYU_DETAIL_LEVEL,
     sortBy: XIANYU_SORT_BY
-  }, 'xianyu', signal)
+  }, 'xianyu', normalizeListings, signal)
 }

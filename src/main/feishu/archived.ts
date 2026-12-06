@@ -158,13 +158,23 @@ export function mergeResults(
 }
 
 /**
- * Only `found` results are reused permanently. not_found/error stay
- * re-queryable through the ordinary 1-day local cache.
+ * A Taobao result from the retired keyword era has a price range and/or a
+ * non-canonical item link. Reusing it would permanently skip the Lens chain,
+ * so only identity-only results pointing at `item.taobao.com` are reusable.
  */
+function isReusableTaobaoResult(result: QueryResult): boolean {
+  if (result.platform !== 'taobao') return true
+  return result.priceMin === null && result.priceMax === null &&
+    /^https:\/\/item\.taobao\.com\/item\.htm\?id=\d{9,15}$/.test(result.link ?? '')
+}
+
+/** Only `found` results (of the current shape) are reused permanently. */
 export function foundByPlatform(results: readonly QueryResult[]): Map<Platform, QueryResult> {
   const map = new Map<Platform, QueryResult>()
   for (const result of results) {
-    if (result.status === 'found' && !map.has(result.platform)) map.set(result.platform, result)
+    if (result.status === 'found' && isReusableTaobaoResult(result) && !map.has(result.platform)) {
+      map.set(result.platform, result)
+    }
   }
   return map
 }

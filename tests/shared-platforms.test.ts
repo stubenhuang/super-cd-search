@@ -3,6 +3,7 @@ import {
   PLATFORMS,
   PLATFORM_LABELS,
   DEFAULT_SEARCH_PLATFORMS,
+  IMAGE_PLATFORMS,
   platformLabel
 } from '../src/shared/platforms'
 import type { Platform } from '../src/shared/types'
@@ -33,6 +34,13 @@ describe('PLATFORMS', () => {
     expect(PLATFORMS).not.toContain('kojima')
     expect(PLATFORMS).not.toContain('cdjapan')
     expect(PLATFORM_LABELS.smartSearch).toBe('智能搜索')
+  })
+})
+
+describe('IMAGE_PLATFORMS', () => {
+  it('runs both cover-driven sources in phase two, in canonical order', () => {
+    expect(IMAGE_PLATFORMS).toEqual(['xianyu', 'taobao'])
+    expect(PLATFORMS.filter(p => IMAGE_PLATFORMS.includes(p))).toEqual(IMAGE_PLATFORMS)
   })
 })
 

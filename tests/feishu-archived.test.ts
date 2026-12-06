@@ -176,6 +176,16 @@ describe('foundByPlatform', () => {
     expect([...map.keys()]).toEqual(['discogs', 'ebay'])
     expect(map.get('discogs')?.name).toBe('First')
   })
+
+  it('does not reuse a keyword-era Taobao result, but keeps identity-only Lens results', () => {
+    const legacy = result('taobao', 'found', { priceMin: 10, priceMax: 20, link: 'https://example/a' })
+    expect(foundByPlatform([legacy]).has('taobao')).toBe(false)
+    expect(foundByPlatform([result('taobao', 'found', { priceMin: null, priceMax: null }) ]).has('taobao')).toBe(false)
+    const current = result('taobao', 'found', {
+      priceMin: null, priceMax: null, link: 'https://item.taobao.com/item.htm?id=662037619770'
+    })
+    expect(foundByPlatform([current]).get('taobao')).toEqual(current)
+  })
 })
 
 describe('loadArchivedFoundResults', () => {
