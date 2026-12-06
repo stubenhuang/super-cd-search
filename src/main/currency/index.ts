@@ -17,7 +17,7 @@ async function fetchExchangeRates(): Promise<ExchangeRates | null> {
   try {
     // Use free API that doesn't require key
     logger.debug('currency', 'fetching exchange rates')
-    const response = await fetch('https://open.er-api.com/v6/latest/USD', {
+    const response = await fetch('https://api.frankfurter.dev/v1/latest?base=USD', {
       signal: AbortSignal.timeout(2500)
     })
     if (!response.ok) {
@@ -112,7 +112,7 @@ const FALLBACK_RATES: ExchangeRates = {
 /**
  * Query-critical path: use a fresh cached rate when available, but never wait
  * more than `waitMs` for the rate API. The app prewarms rates at startup, so in
- * practice this is an instant cache read; a slow `open.er-api.com` must not eat
+ * practice this is an instant cache read; a slow exchange rate API must not eat
  * into the 智能搜索 deadline.
  */
 async function getExchangeRatesWithin(waitMs: number): Promise<ExchangeRates | null> {

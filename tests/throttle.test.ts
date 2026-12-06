@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ipcMain } from 'electron'
+import { ipcMain, session } from 'electron'
 import {
   throttledFetch,
   getThrottleStatus,
-  registerThrottleIpc,
-  destroyProxyAgents
+  registerThrottleIpc
 } from '../src/main/throttle'
 
 const { mockGetSetting } = vi.hoisted(() => ({
@@ -15,19 +14,39 @@ vi.mock('../src/main/settings', () => ({
   getSetting: mockGetSetting
 }))
 
+// `proxyFetch` uses the isolated in-memory session, not Node's global fetch.
+const proxySessionStub = session.fromPartition('app-proxy', { cache: false })
+const sessionFetchMock = proxySessionStub.fetch as unknown as ReturnType<typeof vi.fn>
+
 let fetchMock: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
   vi.useFakeTimers()
-  fetchMock = vi.fn()
-  vi.stubGlobal('fetch', fetchMock)
+  fetchMock = sessionFetchMock
+  fetchMock.mockReset()
+  vi.mocked(proxySessionStub.setProxy).mockClear()
+  vi.mocked(proxySessionStub.closeAllConnections).mockClear()
   mockGetSetting.mockReturnValue(undefined)
 })
 
 afterEach(() => {
   vi.useRealTimers()
-  vi.unstubAllGlobals()
 })
+
+/** Fresh module instance so the proxy signature cache starts empty. */
+async function freshThrottledFetch() {
+  vi.resetModules()
+  return (await import('../src/main/throttle')).throttledFetch
+}
+
+function enableProxy(port = 1080) {
+  mockGetSetting.mockImplementation((key: string) => {
+    if (key === 'proxyEnabled') return true
+    if (key === 'proxyHost') return '127.0.0.1'
+    if (key === 'proxyPort') return port
+    return undefined
+  })
+}
 
 describe('throttledFetch', () => {
   it('performs a plain fetch after the domain delay', async () => {
@@ -188,65 +207,63 @@ describe('throttledFetch', () => {
     await assertion
   })
 
-  it('uses a SOCKS proxy agent when proxy settings are enabled', async () => {
-    mockGetSetting.mockImplementation((key: string) => {
-      if (key === 'proxyEnabled') return true
-      if (key === 'proxyHost') return '127.0.0.1'
-      if (key === 'proxyPort') return 1080
-      return undefined
-    })
+  it('applies the SOCKS proxy to the session before fetching', async () => {
+    const freshFetch = await freshThrottledFetch()
+    enableProxy()
     fetchMock.mockResolvedValue(new Response('ok', { status: 200 }))
 
-    const promise = throttledFetch('proxy.test', 'https://proxy.test/1')
+    const promise = freshFetch('proxy.test', 'https://proxy.test/1')
     await vi.advanceTimersByTimeAsync(10000)
     await promise
 
+    expect(proxySessionStub.setProxy).toHaveBeenCalledWith({
+      mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:1080'
+    })
+    expect((proxySessionStub.setProxy as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0])
+      .toBeLessThan(fetchMock.mock.invocationCallOrder[0])
     const [, options] = fetchMock.mock.calls[0]
-    expect(options.agent).toBeDefined()
+    expect(options.signal).toBeDefined()
+    // Node's `fetch` used to receive an `agent` option that undici silently ignored.
+    expect(options.agent).toBeUndefined()
   })
 
-  it('reuses the same SOCKS proxy agent across requests', async () => {
-    destroyProxyAgents()
-    mockGetSetting.mockImplementation((key: string) => {
-      if (key === 'proxyEnabled') return true
-      if (key === 'proxyHost') return '127.0.0.1'
-      if (key === 'proxyPort') return 1080
-      return undefined
-    })
+  it('does not reapply an unchanged proxy signature across requests', async () => {
+    const freshFetch = await freshThrottledFetch()
+    enableProxy(1081)
     fetchMock.mockResolvedValue(new Response('ok', { status: 200 }))
 
-    const first = throttledFetch('reuse.test', 'https://reuse.test/1')
+    const first = freshFetch('reuse.test', 'https://reuse.test/1')
     await vi.advanceTimersByTimeAsync(10000)
     await first
 
-    const second = throttledFetch('reuse.test', 'https://reuse.test/2')
+    const second = freshFetch('reuse.test', 'https://reuse.test/2')
     await vi.advanceTimersByTimeAsync(10000)
     await second
 
-    const agent1 = fetchMock.mock.calls[0][1].agent
-    const agent2 = fetchMock.mock.calls[1][1].agent
-    expect(agent1).toBe(agent2)
+    expect(proxySessionStub.setProxy).toHaveBeenCalledTimes(1)
+    expect(proxySessionStub.closeAllConnections).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  it('destroys pooled proxy agents', async () => {
-    destroyProxyAgents()
-    mockGetSetting.mockImplementation((key: string) => {
-      if (key === 'proxyEnabled') return true
-      if (key === 'proxyHost') return '127.0.0.1'
-      if (key === 'proxyPort') return 1080
-      return undefined
-    })
+  it('clears the session proxy when the setting is disabled', async () => {
+    const freshFetch = await freshThrottledFetch()
+    enableProxy()
     fetchMock.mockResolvedValue(new Response('ok', { status: 200 }))
 
-    const promise = throttledFetch('destroy.test', 'https://destroy.test/1')
+    const first = freshFetch('clear.test', 'https://clear.test/1')
     await vi.advanceTimersByTimeAsync(10000)
-    await promise
-    const agent = fetchMock.mock.calls[0][1].agent
-    const destroySpy = vi.spyOn(agent, 'destroy')
+    await first
 
-    destroyProxyAgents()
+    mockGetSetting.mockReturnValue(undefined)
+    const second = freshFetch('clear.test', 'https://clear.test/2')
+    await vi.advanceTimersByTimeAsync(10000)
+    await second
 
-    expect(destroySpy).toHaveBeenCalled()
+    expect(proxySessionStub.closeAllConnections).toHaveBeenCalledTimes(1)
+    expect(proxySessionStub.setProxy).toHaveBeenLastCalledWith({})
+    expect(proxySessionStub.setProxy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'direct' })
+    )
   })
 })
 

@@ -8,13 +8,18 @@ import {
   parseVersion
 } from '../src/shared/updater'
 
-const { autoUpdater, emit } = vi.hoisted(() => {
+const { autoUpdater, emit, mockGetSetting } = vi.hoisted(() => {
   const listeners: Record<string, (arg?: unknown) => void> = {}
+  const mockGetSetting = vi.fn((key: string) => key === 'autoUpdateEnabled' ? true : undefined)
   const autoUpdater = {
     autoDownload: true,
     autoInstallOnAppQuit: true,
     allowDowngrade: true,
     logger: null as unknown,
+    netSession: {
+      setProxy: vi.fn(async () => {}),
+      closeAllConnections: vi.fn(async () => {})
+    },
     on: vi.fn((event: string, cb: (arg?: unknown) => void) => {
       listeners[event] = cb
     }),
@@ -24,6 +29,7 @@ const { autoUpdater, emit } = vi.hoisted(() => {
   }
   return {
     autoUpdater,
+    mockGetSetting,
     emit: (event: string, arg?: unknown) => {
       listeners[event]?.(arg)
     }
@@ -35,7 +41,7 @@ vi.mock('../src/main/logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
 vi.mock('../src/main/settings', () => ({
-  getSetting: vi.fn(() => true)
+  getSetting: mockGetSetting
 }))
 
 async function loadUpdater() {
@@ -91,6 +97,9 @@ describe('main updater', () => {
     delete process.env.PORTABLE_EXECUTABLE_APP_FILENAME
     autoUpdater.checkForUpdates.mockResolvedValue({ updateInfo: { version: '1.0.1' } })
     autoUpdater.downloadUpdate.mockResolvedValue([])
+    autoUpdater.netSession.setProxy.mockReset().mockResolvedValue(undefined)
+    autoUpdater.netSession.closeAllConnections.mockReset().mockResolvedValue(undefined)
+    mockGetSetting.mockImplementation((key: string) => key === 'autoUpdateEnabled' ? true : undefined)
   })
 
   afterEach(async () => {
@@ -105,6 +114,7 @@ describe('main updater', () => {
     await checkForUpdates(true)
     expect(getUpdateState().status).toBe('unsupported')
     expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled()
+    expect(autoUpdater.netSession.setProxy).not.toHaveBeenCalled()
   })
 
   it('reports unsupported for the Windows portable build', async () => {
@@ -188,5 +198,73 @@ describe('main updater', () => {
     emit('update-downloaded', { version: '1.0.1' })
     installUpdate()
     expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(false, true)
+  })
+
+  function enableProxy(port = 1080) {
+    mockGetSetting.mockImplementation((key: string) => {
+      if (key === 'autoUpdateEnabled') return true
+      if (key === 'proxyEnabled') return true
+      if (key === 'proxyHost') return '127.0.0.1'
+      if (key === 'proxyPort') return port
+      return undefined
+    })
+  }
+
+  it('applies the SOCKS proxy before checking for updates', async () => {
+    enableProxy()
+    const { initUpdater, checkForUpdates, getUpdateState } = await loadUpdater()
+    initUpdater()
+
+    await checkForUpdates(true)
+
+    expect(autoUpdater.netSession.setProxy).toHaveBeenCalledWith({
+      mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:1080'
+    })
+    expect(autoUpdater.netSession.setProxy.mock.invocationCallOrder[0])
+      .toBeLessThan(autoUpdater.checkForUpdates.mock.invocationCallOrder[0])
+    expect(getUpdateState().status).not.toBe('error')
+  })
+
+  it('applies the proxy before downloading an update', async () => {
+    enableProxy(1081)
+    const { initUpdater, downloadUpdate } = await loadUpdater()
+    initUpdater()
+
+    await downloadUpdate()
+
+    expect(autoUpdater.netSession.setProxy).toHaveBeenCalledWith({
+      mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:1081'
+    })
+    expect(autoUpdater.netSession.setProxy.mock.invocationCallOrder[0])
+      .toBeLessThan(autoUpdater.downloadUpdate.mock.invocationCallOrder[0])
+  })
+
+  it('clears the proxy config when the setting is disabled', async () => {
+    enableProxy(1082)
+    let updater = await loadUpdater()
+    updater.initUpdater()
+    await updater.checkForUpdates(true)
+
+    mockGetSetting.mockImplementation((key: string) => key === 'autoUpdateEnabled' ? true : undefined)
+    updater = await loadUpdater()
+    updater.initUpdater()
+    await updater.downloadUpdate()
+
+    expect(autoUpdater.netSession.setProxy).toHaveBeenLastCalledWith({})
+    expect(autoUpdater.netSession.setProxy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'direct' })
+    )
+  })
+
+  it('surfaces a proxy config failure instead of silently checking directly', async () => {
+    autoUpdater.netSession.setProxy.mockRejectedValueOnce(new Error('proxy refused'))
+    const { initUpdater, checkForUpdates, getUpdateState } = await loadUpdater()
+    initUpdater()
+
+    await checkForUpdates(true)
+
+    expect(getUpdateState().status).toBe('error')
+    expect(getUpdateState().error).toContain('SOCKS 代理配置失败')
+    expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled()
   })
 })

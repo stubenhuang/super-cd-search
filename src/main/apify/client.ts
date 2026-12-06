@@ -5,6 +5,7 @@ import { createAbortError, throwIfAborted, abortableDelay, withTimeout } from '.
 import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
 import { normalizeLensRows, type LensRow } from './lens-rows'
 import { logger } from '../logger'
+import { proxyFetch } from '../network/proxy-session'
 
 const APIFY_API_BASE = 'https://api.apify.com/v2'
 const REQUEST_TIMEOUT_MS = 60_000
@@ -79,24 +80,49 @@ function parseApifyError(text: string): { type: string | null; message: string |
 }
 
 /**
- * undici reports transport-level failures as `TypeError: fetch failed`, with
- * the real reason (ECONNRESET / UND_ERR_SOCKET / ENOTFOUND / ...) in `cause`.
- * Returning null means "not a retryable transport error".
+ * Transport-level failures arrive in several shapes: Chromium's `ses.fetch`
+ * rejects with `net::ERR_*` or a code-bearing error, while undici / Node
+ * Response streams report `TypeError: fetch failed` / `TypeError: terminated`
+ * with the real reason (ECONNRESET / UND_ERR_SOCKET / ENOTFOUND / ...) in
+ * `cause`. Returning null means "not a retryable transport error".
  */
-function networkCause(err: unknown): string | null {
-  if (!(err instanceof TypeError) || !/fetch failed/i.test(err.message)) return null
-  const cause = (err as Error & { cause?: unknown }).cause as
-    | (Error & { code?: string; errors?: unknown[] })
-    | undefined
-  if (!cause) return 'fetch failed'
-  if (cause.code) return `${cause.code}: ${cause.message}`
-  if (Array.isArray(cause.errors)) {
-    const codes = cause.errors
+const RETRYABLE_ERROR_CODE = /^(UND_ERR_|ERR_|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EPROXY)/
+
+interface CodedError extends Error {
+  code?: string
+  cause?: unknown
+}
+
+function causeDetail(cause: unknown): string | null {
+  if (!cause) return null
+  const detail = cause as Error & { code?: string; errors?: unknown[] }
+  if (detail.code) return `${detail.code}: ${detail.message}`
+  if (Array.isArray(detail.errors)) {
+    const codes = detail.errors
       .map(item => (item as NodeJS.ErrnoException | undefined)?.code)
       .filter((code): code is string => Boolean(code))
     if (codes.length) return codes.join(', ')
   }
-  return (cause.message || String(cause)).slice(0, 120)
+  return (detail.message || String(detail)).slice(0, 120)
+}
+
+function networkCause(err: unknown): string | null {
+  if (!(err instanceof Error)) return null
+  // Cancellation / timeouts are handled before transport-error classification.
+  if (err.name === 'AbortError' || err.name === 'TimeoutError') return null
+  // An API error body may quote a `net::ERR_*` string; never retry those.
+  if (err instanceof ApifyClientError) return null
+  const coded = err as CodedError
+  if (typeof coded.code === 'string' && RETRYABLE_ERROR_CODE.test(coded.code)) {
+    return `${coded.code}: ${err.message}`
+  }
+  if (err.message.includes('net::ERR_')) return err.message.slice(0, 120)
+  if (err instanceof TypeError && /fetch failed|terminated/i.test(err.message)) {
+    return causeDetail(coded.cause) ?? err.message
+  }
+  // Non-TypeError wrappers (Chromium / streams) may carry the reason in cause.
+  const detail = causeDetail(coded.cause)
+  return detail && RETRYABLE_ERROR_CODE.test(detail) ? detail : null
 }
 
 /**
@@ -114,7 +140,7 @@ async function apifyFetchOnce<T>(path: string, token: string, options: ApifyFetc
 
   try {
     throwIfAborted(signal)
-    const response = await fetch(`${APIFY_API_BASE}${path}`, {
+    const response = await proxyFetch(`${APIFY_API_BASE}${path}`, {
       method,
       headers: {
         'Content-Type': 'application/json',

@@ -25,6 +25,14 @@ describe('currency', () => {
     expect(await convertToUSD(42.5, 'USD')).toBe(42.5)
   })
 
+  it('fetches rates from the fast Frankfurter endpoint with a timeout', async () => {
+    const fetchMock = mockRatesFetch()
+    const { convertToUSD } = await loadCurrency()
+    await convertToUSD(100, 'JPY')
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.frankfurter.dev/v1/latest?base=USD')
+    expect(fetchMock.mock.calls[0][1].signal).toBeDefined()
+  })
+
   it('convertToUSD converts using fetched exchange rates', async () => {
     mockRatesFetch()
     const { convertToUSD } = await loadCurrency()
