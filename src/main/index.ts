@@ -16,7 +16,7 @@ import { registerUpdaterIpc } from './ipc/updater'
 import { initUpdater, disposeUpdater } from './updater'
 import { initLogger, getLogLevel, logger, type LogLevel } from './logger'
 import { browserPool } from './browser'
-import { closeJpBrowser } from './jp-market/runtime'
+import { closeJpBrowser, getJpBrowser } from './jp-market/runtime'
 import { registerThrottleIpc, destroyProxyAgents } from './throttle'
 import { registerLanIpc } from './ipc/lan'
 import { applyLanServer, closeLanServer } from './lan'
@@ -25,6 +25,7 @@ import { prewarmExchangeRates } from './currency'
 import { isAllowedRendererNavigation, isSafeExternalUrl } from './security/urls'
 import { TITLE_BAR_OVERLAY_COLORS, TITLE_BAR_OVERLAY_HEIGHT } from '../shared/theme'
 import { errorMessage } from '../shared/utils'
+import { getSetting } from './settings'
 
 const VITE_DEV_SERVER_URL = process.env['VITE_DEV_SERVER_URL']
 
@@ -108,6 +109,15 @@ app.whenReady().then(async () => {
   initCachePersistence(app.getPath('userData'))
   initListingTabsStore(app.getPath('userData'))
   prewarmExchangeRates()
+  // Warm the 智能搜索 browser slots while the UI is loading, so the first
+  // catalog lookup starts its HTTP fast paths without several Chrome launches
+  // competing for the same deadline. Only warm what the user actually selected.
+  const smartSites = getSetting('llm')?.sites ?? []
+  const legacyPoolKeys = ['kojima', 'cdjapan'].filter(key => (smartSites as readonly string[]).includes(key))
+  if (legacyPoolKeys.length > 0) browserPool.warmup(legacyPoolKeys)
+  if (smartSites.some(site => site === 'surugaya' || site === 'yahoo' || site === 'yahoo_closed' || site === 'mercari')) {
+    void getJpBrowser().catch(() => {})
+  }
   registerSettingsIpc()
   registerListingIpc()
   registerOrchestratorIpc()

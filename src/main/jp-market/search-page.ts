@@ -1,4 +1,4 @@
-import type { JpMarketSourceId } from '../../shared/types'
+import type { JpMarketSourceId, SmartSearchSite } from '../../shared/types'
 import { normalizeCoverUrl } from '../../shared/utils'
 import {
   collectUrls, numberedSection, MAX_BODY_CHARS, MAX_IMAGE_URLS, MAX_LINK_URLS,
@@ -6,6 +6,8 @@ import {
 } from '../parser/search-html'
 import { abortableDelay, throwIfAborted } from '../browser/abort'
 import { logger } from '../logger'
+import { rankStructuredItems, structuredSiteExtraction } from '../llm/structured-result'
+import type { LlmSearchExtraction } from '../llm/search-result'
 import { runJpMarketScraper } from './scrape'
 import { JP_ITEM_LIMIT, type JpPageResult, type ProductItem } from './types'
 
@@ -67,10 +69,12 @@ function cardLine(item: ProductItem, index: number, linkIndex: number, imageInde
  */
 export function structuredSearchPageContent(options: StructuredContentOptions): SearchPageContent {
   const { result, pageUrl, productLinkPattern } = options
-  const linkUrls = collectUrls(result.items.map(item => item.url), pageUrl, MAX_LINK_URLS, productLinkPattern)
+  // Matching cards must survive the URL caps; rank them before collecting URLs.
+  const ranked = rankStructuredItems(result.items, options.catalogNumber)
+  const linkUrls = collectUrls(ranked.map(item => item.url), pageUrl, MAX_LINK_URLS, productLinkPattern)
   // Only render cards whose link survived the whitelist/cap, and only list
   // their covers, so cards, [LINK URLS] and [IMAGE URLS] stay aligned.
-  const visibleItems = result.items.filter(item => linkUrls.includes(item.url))
+  const visibleItems = ranked.filter(item => linkUrls.includes(item.url))
   const coverUrls = visibleItems.map(item => normalizeCoverUrl(pageUrl, item.imageUrl))
   const imageUrls = collectUrls(coverUrls, pageUrl, MAX_IMAGE_URLS)
 
@@ -95,12 +99,20 @@ export function structuredFailureMessage(result: JpPageResult): string {
   return `${result.source} ${result.error ?? 'search page unavailable'}${result.hint ? ` (${result.hint})` : ''}`
 }
 
-async function once(options: {
+export interface StructuredSearchOptions {
   source: JpMarketSourceId
   catalogNumber: string
   productLinkPattern: RegExp
   signal: AbortSignal
-}): Promise<SearchPageContent> {
+}
+
+export interface StructuredSearchResult {
+  content: SearchPageContent
+  /** Deterministic card match; replaces the LLM call for structured sites. */
+  extraction: LlmSearchExtraction
+}
+
+async function once(options: StructuredSearchOptions): Promise<StructuredSearchResult> {
   const result = await runJpMarketScraper(options.source, {
     keyword: options.catalogNumber,
     signal: options.signal,
@@ -120,16 +132,21 @@ async function once(options: {
     imageUrls: content.imageUrls.length,
     linkUrls: content.linkUrls.length
   })
-  return content
+  return {
+    content,
+    extraction: structuredSiteExtraction({
+      site: options.source as SmartSearchSite,
+      result,
+      content,
+      catalogNumber: options.catalogNumber,
+      searchUrl: result.url,
+      productLinkPattern: options.productLinkPattern
+    })
+  }
 }
 
-/** Fetch one structured site's content, retrying a challenge page once. */
-export async function loadStructuredSearchContent(options: {
-  source: JpMarketSourceId
-  catalogNumber: string
-  productLinkPattern: RegExp
-  signal: AbortSignal
-}): Promise<SearchPageContent> {
+/** Fetch one structured site's content + extraction, retrying a challenge once. */
+export async function loadStructuredSearchResult(options: StructuredSearchOptions): Promise<StructuredSearchResult> {
   for (let attempt = 0; attempt < 2; attempt++) {
     throwIfAborted(options.signal)
     try {
@@ -137,11 +154,16 @@ export async function loadStructuredSearchContent(options: {
     } catch (err) {
       if (attempt === 0 && err instanceof StructuredSourceError && err.blocked) {
         logger.warn('jp-market.search', 'search page blocked', { source: options.source, attempt: 1 })
-        await abortableDelay(1000, options.signal)
+        await abortableDelay(300, options.signal)
         continue
       }
       throw err
     }
   }
   throw new StructuredSourceError('structured search exhausted retries', true)
+}
+
+/** Legacy wrapper used by verification scripts and tests. */
+export async function loadStructuredSearchContent(options: StructuredSearchOptions): Promise<SearchPageContent> {
+  return (await loadStructuredSearchResult(options)).content
 }

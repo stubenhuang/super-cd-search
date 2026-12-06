@@ -4,6 +4,7 @@ import { findChromeExecutable } from './chrome-path'
 import { generateFingerprint, type Fingerprint } from './fingerprint'
 import { readSocksProxy } from '../settings/proxy'
 import { logger } from '../logger'
+import { errorMessage } from '../../shared/utils'
 
 const DEFAULT_GROUP = 'default'
 const DEFAULT_QUOTA = 3
@@ -190,6 +191,19 @@ class BrowserPool {
       }
     } else {
       logger.debug('browser.pool', 'instance released', { key, activeInstances: group.instances.length, queueLength: group.waitQueue.length })
+    }
+  }
+
+  /**
+   * Launch one idle Chrome per site group at startup. A cold Chrome launch used
+   * to compete with the HTTP fast paths for the first query's 4.5s budget.
+   * Fire-and-forget: an unavailable Chrome must never delay app readiness.
+   */
+  warmup(keys: readonly string[]): void {
+    for (const key of keys) {
+      void this.acquire(undefined, key)
+        .then(async ({ browser, page }) => { await this.release(browser, page) })
+        .catch(err => logger.warn('browser.pool', 'warmup failed', { key, error: errorMessage(err) }))
     }
   }
 

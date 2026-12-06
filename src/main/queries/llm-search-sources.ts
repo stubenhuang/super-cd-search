@@ -17,22 +17,27 @@ export interface LlmSearchSourceConfig {
   structuredSource?: JpMarketSourceId
   /** Detail pages of these sites need the shared Playwright browser/cookies. */
   detailFetch?: 'jpMarket'
+  /** HTTP fast-lane: normally answers within the channel's 4.6s budget. */
+  fastLane?: boolean
 }
 
 const NO_HEADERS: Record<string, string> = {}
 
 const settle: LlmSearchSourceConfig['wait'] = async (_page, signal) => {
-  await abortableDelay(300, signal)
+  // domcontentloaded is enough for the cleaned DOM; a fixed 300ms sleep used to
+  // sit in the critical path of every legacy site.
+  await abortableDelay(30, signal)
 }
 
 /**
- * CDJapan's unified search injects results through XHR, so wait for the network
- * to go quiet before reading the DOM. Plain `a[href*="/product/"]` is not a
- * usable signal: navigation links such as /product/recent/ match immediately.
+ * CDJapan's unified search injects results through XHR, so wait briefly for the
+ * network to go quiet before reading the DOM. Plain `a[href*="/product/"]` is
+ * not a usable signal: navigation links such as /product/recent/ match
+ * immediately. The channel deadline caps the whole wait.
  */
 const cdjapanWait: LlmSearchSourceConfig['wait'] = async (page, signal) => {
-  await page.waitForNetworkIdle({ idleTime: 500, timeout: 6000 }).catch(() => undefined)
-  await abortableDelay(300, signal)
+  await page.waitForNetworkIdle({ idleTime: 300, timeout: 1500 }).catch(() => undefined)
+  await abortableDelay(30, signal)
 }
 
 const enc = (value: string) => encodeURIComponent(value)
@@ -74,7 +79,8 @@ export const LLM_SEARCH_SOURCE_CONFIGS: Record<SmartSearchSite, LlmSearchSourceC
     headers: { ...JA_ACCEPT_LANGUAGE },
     productLinkPattern: /^https:\/\/auctions\.yahoo\.co\.jp\/jp\/auction\/[A-Za-z0-9]+/,
     structuredSource: 'yahoo',
-    detailFetch: 'jpMarket'
+    detailFetch: 'jpMarket',
+    fastLane: true
   },
   yahoo_closed: {
     site: 'yahoo_closed',
@@ -84,7 +90,8 @@ export const LLM_SEARCH_SOURCE_CONFIGS: Record<SmartSearchSite, LlmSearchSourceC
     headers: { ...JA_ACCEPT_LANGUAGE },
     productLinkPattern: /^https:\/\/auctions\.yahoo\.co\.jp\/jp\/auction\/[A-Za-z0-9]+/,
     structuredSource: 'yahoo_closed',
-    detailFetch: 'jpMarket'
+    detailFetch: 'jpMarket',
+    fastLane: true
   },
   mercari: {
     site: 'mercari',

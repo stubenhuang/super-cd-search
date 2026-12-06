@@ -6,9 +6,11 @@ export interface ChatMessage {
 export interface ChatOptions {
   temperature?: number
   maxTokens?: number
+  /** Caller-owned ceiling for this request; overrides DEFAULT_TIMEOUT. */
+  timeoutMs?: number
   /**
    * Caller-owned cancellation signal. Distinct from the client's internal
-   * 60s timeout: when this aborts, the failure is reported as a cancellation
+   * timeout: when this aborts, the failure is reported as a cancellation
    * rather than a timeout.
    */
   signal?: AbortSignal

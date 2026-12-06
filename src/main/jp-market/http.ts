@@ -39,6 +39,14 @@ export interface FetchHtmlResult {
   finalUrl: string
 }
 
+export interface FetchHtmlOptions {
+  signal: AbortSignal
+  timeout?: number
+  cookies?: Record<string, string>
+  retries?: number
+  queueKey?: string
+}
+
 /**
  * HTTP fast path through the app's own per-domain throttle (SOCKS proxy
  * agent + 429 backoff + abortable timeout). Only thrown errors are retried;
@@ -47,9 +55,9 @@ export interface FetchHtmlResult {
  */
 export async function fetchHtml(
   url: string,
-  opts: { timeout?: number; cookies?: Record<string, string>; signal: AbortSignal; retries?: number }
+  opts: FetchHtmlOptions
 ): Promise<FetchHtmlResult> {
-  const { timeout = JP_HTTP_TIMEOUT_MS, cookies, signal, retries = 1 } = opts
+  const { timeout = JP_HTTP_TIMEOUT_MS, cookies, signal, retries = 1, queueKey } = opts
   let lastError: unknown
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -57,7 +65,7 @@ export async function fetchHtml(
         headers: browserHeaders(cookies),
         redirect: 'follow',
         signal
-      }, { minDelay: 1000, maxDelay: 2000, timeoutMs: timeout })
+      }, { minDelay: 100, maxDelay: 250, timeoutMs: timeout, queueKey })
       return { html: await res.text(), status: res.status, finalUrl: res.url }
     } catch (err) {
       lastError = err

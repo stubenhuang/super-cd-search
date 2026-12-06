@@ -92,7 +92,7 @@ export class LLMClient {
     }
 
     const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT)
+    const timeoutId = setTimeout(() => controller.abort(), options?.timeoutMs ?? DEFAULT_TIMEOUT)
 
     // The internal timeout and a caller's cancellation share one signal, so an
     // abort can come from either side. They are told apart in the catch below.

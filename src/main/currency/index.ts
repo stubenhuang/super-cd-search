@@ -17,7 +17,9 @@ async function fetchExchangeRates(): Promise<ExchangeRates | null> {
   try {
     // Use free API that doesn't require key
     logger.debug('currency', 'fetching exchange rates')
-    const response = await fetch('https://open.er-api.com/v6/latest/USD')
+    const response = await fetch('https://open.er-api.com/v6/latest/USD', {
+      signal: AbortSignal.timeout(2500)
+    })
     if (!response.ok) {
       logger.warn('currency', 'exchange rate API returned non-ok', { status: response.status })
       return null
@@ -107,15 +109,30 @@ const FALLBACK_RATES: ExchangeRates = {
   updatedAt: Date.now()
 }
 
-export async function convertToUSDWithFallback(amount: number, fromCurrency: Currency): Promise<number> {
-  const result = await convertToUSD(amount, fromCurrency)
-  if (result !== null) return result
+/**
+ * Query-critical path: use a fresh cached rate when available, but never wait
+ * more than `waitMs` for the rate API. The app prewarms rates at startup, so in
+ * practice this is an instant cache read; a slow `open.er-api.com` must not eat
+ * into the 智能搜索 deadline.
+ */
+async function getExchangeRatesWithin(waitMs: number): Promise<ExchangeRates | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const capped = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), waitMs) })
+  try {
+    return await Promise.race([getExchangeRates(), capped])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
-  // Use fallback rates if API fails
-  logger.debug('currency', 'using fallback exchange rate', { amount, fromCurrency })
+export async function convertToUSDWithFallback(amount: number, fromCurrency: Currency): Promise<number> {
   if (fromCurrency === 'USD') return amount
-  const rate = FALLBACK_RATES[fromCurrency]
+  const rates = await getExchangeRatesWithin(300)
+  const rate = rates?.[fromCurrency] ?? FALLBACK_RATES[fromCurrency]
   if (!rate) return amount
+  logger.debug('currency', 'using exchange rate', {
+    amount, fromCurrency, source: rates ? 'api' : 'fallback'
+  })
   return Math.round(amount * rate * 100) / 100
 }
 

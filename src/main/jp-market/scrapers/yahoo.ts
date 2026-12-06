@@ -14,7 +14,13 @@ export async function scrapeYahoo(
   const url = searchUrl(source, options.keyword)
   const limit = options.limit ?? JP_ITEM_LIMIT
   try {
-    let res = await fetchHtml(url, { cookies: options.cookies, signal: options.signal })
+    // The two Yahoo pages are independent sources: give each its own throttle
+    // queue so the second one never waits for the first one's 4-5s round trip.
+    let res = await fetchHtml(url, {
+      cookies: options.cookies,
+      signal: options.signal,
+      queueKey: `${new URL(url).hostname}/${source}`
+    })
     let html = res.html
     let via = 'http + __NEXT_DATA__'
 

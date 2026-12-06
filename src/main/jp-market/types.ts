@@ -44,10 +44,10 @@ export interface JpScrapeOptions {
   limit?: number
 }
 
-export const JP_HTTP_TIMEOUT_MS = 20000
-export const JP_BROWSER_TIMEOUT_MS = 25000
-export const JP_TURNSTILE_WAIT_MS = 8000
+export const JP_HTTP_TIMEOUT_MS = 6000
+export const JP_BROWSER_TIMEOUT_MS = 6000
+export const JP_TURNSTILE_WAIT_MS = 1500
 export const JP_MERCARI_QUIET_MS = 2500
 export const JP_DETAIL_TIMEOUT_MS = 20000
 export const JP_ITEM_LIMIT = 50
-export const JP_MAX_CONTEXTS = 2
+export const JP_MAX_CONTEXTS = 4
