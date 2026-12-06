@@ -29,15 +29,13 @@ import { LLM_SEARCH_SOURCE_CONFIGS } from './llm-search-sources'
  * cancelled through a derived AbortSignal, so a slow browser/WAF page can never
  * hold the batch (and the next catalog number) hostage.
  */
-export const SMART_SEARCH_DEADLINE_MS = 4800
+export const SMART_SEARCH_DEADLINE_MS = 20000
 /** Kept as the public "hard ceiling" name used by the timeout tests/consumers. */
 export const SMART_SEARCH_HARD_TIMEOUT_MS = SMART_SEARCH_DEADLINE_MS
 /** Detail pages need a second fetch + LLM call; skip them without slack. */
 const DETAIL_MIN_BUDGET_MS = 700
 /** Card data is published first; enrichment never blocks the channel. */
 const DETAIL_TIMEOUT_MS = 600
-/** Grace for browser-rendered sites after all HTTP fast-lane sites settled. */
-const FAST_LANE_GRACE_MS = 250
 
 /**
  * Cache namespace = selected-site signature, plus a hash of the egress/cookie
@@ -170,29 +168,12 @@ async function runSmartSearchChain(
   const failures: string[] = []
   let pending = sites.length
   let completedOk = 0
-  // Sites that normally answer over plain HTTP. Once they have all settled,
-  // waiting on a Chrome-rendered page would waste the rest of the deadline.
-  const fastLane = sites.filter(site =>
-    !!LLM_SEARCH_SOURCE_CONFIGS[site].fastLane
-  ).length
-  let fastLanePending = fastLane
   let finish!: () => void
   const allDone = new Promise<void>(resolve => { finish = resolve })
-  let fastLaneDone: Promise<void> | null = null
-  let resolveFastLane: (() => void) | null = null
-  if (fastLane > 0 && fastLane < sites.length) {
-    fastLaneDone = new Promise<void>(resolve => { resolveFastLane = resolve })
-  }
   let timer: ReturnType<typeof setTimeout> | undefined
-  let graceTimer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<void>(resolve => {
     timer = setTimeout(resolve, SMART_SEARCH_DEADLINE_MS)
   })
-  const grace = fastLaneDone
-    ? fastLaneDone.then(() => new Promise<void>(resolve => {
-      graceTimer = setTimeout(resolve, FAST_LANE_GRACE_MS)
-    }))
-    : null
   let onExternalAbort: (() => void) | undefined
   const cancelled = new Promise<never>((_resolve, reject) => {
     if (signal?.aborted) { reject(createAbortError()); return }
@@ -202,7 +183,6 @@ async function runSmartSearchChain(
 
   for (let index = 0; index < sites.length; index++) {
     const site = sites[index]
-    const isFastLane = !!LLM_SEARCH_SOURCE_CONFIGS[site].fastLane
     // Never reject: a late site failure must not become an unhandled rejection
     // after the channel has already returned.
     void runSiteChain(
@@ -216,28 +196,21 @@ async function runSmartSearchChain(
       })
       .finally(() => {
         pending--
-        if (isFastLane) {
-          fastLanePending--
-          if (fastLanePending === 0) resolveFastLane?.()
-        }
         if (pending === 0) finish()
       })
   }
 
   try {
-    // Whichever finishes first: all sites, the fast lane (plus a short grace),
-    // the hard deadline, or an external cancellation.
+    // Whichever finishes first: all sites, the hard deadline, or an external cancellation.
     await Promise.race([
       allDone,
       deadline,
-      cancelled,
-      ...(grace ? [grace] : [])
+      cancelled
     ])
     // An external cancellation wins over a completed deadline.
     throwIfAborted(signal)
   } finally {
     if (timer) clearTimeout(timer)
-    if (graceTimer) clearTimeout(graceTimer)
     if (onExternalAbort) signal?.removeEventListener('abort', onExternalAbort)
     signal?.removeEventListener('abort', forwardAbort)
     controller.abort()
@@ -261,7 +234,7 @@ async function runSmartSearchChain(
     // timeout must not turn this into an error.
     if (completedOk > 0 && timedOut) return notFound('smartSearch')
     // Nothing finished at all: a deadline hit, not a verified no-match. A
-    // slow-lane failure message would only obscure that fact.
+    // late site failure message would only obscure that fact.
     if (timedOut && completedOk === 0) throw new Error('Smart search timed out')
     if (failures.length > 0) {
       throw new Error(`Smart search sites failed: ${failures.join('; ')}`)

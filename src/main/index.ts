@@ -110,8 +110,8 @@ app.whenReady().then(async () => {
   initListingTabsStore(app.getPath('userData'))
   prewarmExchangeRates()
   // Warm the 智能搜索 browser slots while the UI is loading, so the first
-  // catalog lookup starts its HTTP fast paths without several Chrome launches
-  // competing for the same deadline. Only warm what the user actually selected.
+  // catalog lookup starts its HTTP lookups without several Chrome launches
+  // competing for the channel deadline. Only warm what the user actually selected.
   const smartSites = getSetting('llm')?.sites ?? []
   const legacyPoolKeys = ['kojima', 'cdjapan'].filter(key => (smartSites as readonly string[]).includes(key))
   if (legacyPoolKeys.length > 0) browserPool.warmup(legacyPoolKeys)

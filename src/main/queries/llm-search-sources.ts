@@ -17,8 +17,6 @@ export interface LlmSearchSourceConfig {
   structuredSource?: JpMarketSourceId
   /** Detail pages of these sites need the shared Playwright browser/cookies. */
   detailFetch?: 'jpMarket'
-  /** HTTP fast-lane: normally answers within the channel's 4.6s budget. */
-  fastLane?: boolean
 }
 
 const NO_HEADERS: Record<string, string> = {}
@@ -79,8 +77,7 @@ export const LLM_SEARCH_SOURCE_CONFIGS: Record<SmartSearchSite, LlmSearchSourceC
     headers: { ...JA_ACCEPT_LANGUAGE },
     productLinkPattern: /^https:\/\/auctions\.yahoo\.co\.jp\/jp\/auction\/[A-Za-z0-9]+/,
     structuredSource: 'yahoo',
-    detailFetch: 'jpMarket',
-    fastLane: true
+    detailFetch: 'jpMarket'
   },
   yahoo_closed: {
     site: 'yahoo_closed',
@@ -90,8 +87,7 @@ export const LLM_SEARCH_SOURCE_CONFIGS: Record<SmartSearchSite, LlmSearchSourceC
     headers: { ...JA_ACCEPT_LANGUAGE },
     productLinkPattern: /^https:\/\/auctions\.yahoo\.co\.jp\/jp\/auction\/[A-Za-z0-9]+/,
     structuredSource: 'yahoo_closed',
-    detailFetch: 'jpMarket',
-    fastLane: true
+    detailFetch: 'jpMarket'
   },
   mercari: {
     site: 'mercari',

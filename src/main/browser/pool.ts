@@ -196,7 +196,7 @@ class BrowserPool {
 
   /**
    * Launch one idle Chrome per site group at startup. A cold Chrome launch used
-   * to compete with the HTTP fast paths for the first query's 4.5s budget.
+   * to compete with the HTTP searches for the first query's channel deadline.
    * Fire-and-forget: an unavailable Chrome must never delay app readiness.
    */
   warmup(keys: readonly string[]): void {

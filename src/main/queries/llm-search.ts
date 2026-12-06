@@ -19,7 +19,7 @@ export const SITE_SEARCH_HARD_TIMEOUT_MS = 90000
 const MIN_HTML_CHARS = 1200
 /** Never let one legacy-site LLM request hold the channel past its deadline. */
 export const SEARCH_LLM_TIMEOUT_MS = 2200
-/** Give the HTTP fast paths a head start over the two Chrome-rendered sites. */
+/** Give the structured HTTP sites a head start over the two Chrome-rendered sites. */
 const LEGACY_START_DELAY_MS = 100
 
 /**
