@@ -81,3 +81,18 @@ Super CD Search 面向 **CD 卖家**：按目录号批量查询多平台 CD 信�
 2. 只读复制全部 `settings*` 到安全目录（如 `/tmp/...`），逐个用当前机器密钥尝试解密，选字段最全的一份（含 `discogsToken` / `feishu` / `apify` / `llm` / `listingAccounts`）。
 3. 让用户**完全退出应用**（否则运行中的实例会用内存里的默认配置覆盖恢复结果）；写回前备份当前 `settings.json`，用当前密钥重新加密、做解密往返自检，再覆盖写回；不删除任何原始文件。
 4. 恢复后提醒用户立刻用「导出设置备份」存一份带密码的备份。
+
+## 配置安全补充：2026-12-06 再次清空复盘与硬性门禁
+
+**本次事故**：11:46 有一次应用启动（`logs/super-cd-20261206.log` 可见 `application ready`），当时的 1953 字节 `settings.json` 被另存为 `settings.json.unrecoverable-1796528774760`，随后被重置成 897 字节默认值。该备份用当前机器密钥及常见派生/算法变体都解不开，说明**写入方与启动方的加密密钥上下文不一致**（`SETTINGS_ENCRYPTION_KEY` 覆盖、不同宿主 env 注入是最可能原因）。已从最新可解密、字段最全的 `settings.json.unrecoverable-1796486828435` 恢复，全部原始文件保留。
+
+**新增强制规则（与上方 1–5 同时生效）**：
+
+6. **调试/agent 会话默认不启动真实应用**：未经用户明确要求，禁止 `npm run dev` / `electron-vite preview` / `npm run pack` 产物 / 双击已安装 App / 任何指向真实 userData 的 Electron。要跑主进程逻辑，优先用 Vitest 的 `tests/setup.ts` mock，或像 `scripts/bench-smart-search.mjs` 那样用 esbuild + `electron` / `electron-store` stub 的纯 Node 脚本（不读、不写真实配置）。
+7. **启动前查环境**：`env | grep -iE 'encrypt|settings|electron'`；只要 `SETTINGS_ENCRYPTION_KEY` 存在，**禁止**启动使用真实 userData 的实例（先用 `unset` 再启动）。任何启动 Electron 子进程的脚本，`childEnv` 必须同时显式 `delete childEnv.ELECTRON_RUN_AS_NODE` 和 `delete childEnv.SETTINGS_ENCRYPTION_KEY`；只记录"剥离了哪些变量名"，不要记录变量值。`tests/setup.ts` 里的 `SETTINGS_ENCRYPTION_KEY = 'a'.repeat(32)` 只在 Vitest 进程内有效，绝不能在 shell 里 `export` 同名变量启动应用/冒烟。
+8. **启动前后各做一次只读体检**：`npm run check:settings`（或 `node scripts/check-settings-health.mjs --json`）。比对 `fileSha256` 与 `present` 字段；若从 `healthy` 变 `unhealthy`、哈希变化、或 `missingCore` 非空，立即中止一切写配置动作并进入恢复流程。该脚本只输出键名 / 长度 / 是否存在 / 文件哈希，环境变量会改密钥时直接以退出码 2 拒绝判断。
+9. **写配置动作要有门禁**：`updateSettings` / `setListingAccounts` / 设置面板保存等只在体检 `healthy` 且隔离自检通过后发生；冒烟脚本仍须满足上方规则 2、3（`--user-data-dir` 前置 + `app.getPath('userData')` 校验）。
+10. **排查与恢复脚本放在 `/tmp`，不进仓库、不进 git**：只读复制 `settings*`；输出只给结构；禁止把明文凭据（含密钥、token、cookie）写进 `/tmp` 文件、日志或对话。恢复写回必须由用户明确要求，且按上方流程 1–4 执行（应用完全退出、备份当前、当前密钥重新加密、解密往返自检、不删原件）。
+11. **无法解密的文件一律保留**：不要删 `settings*.unrecoverable-*` / `before-restore-*`；若最新备份解不开，选**最新可解密且字段最全**的一份恢复，并保留解不开的备份（可能含更多字段，将来密钥上下文明确后还能再取）。不要为了"解开"而暴力改密钥后直接覆盖真实配置。
+
+**恢复后的第一件事**：提醒用户在应用里用「导出设置备份」生成带密码的备份文件，之后每次配置变更都重新导出一份。

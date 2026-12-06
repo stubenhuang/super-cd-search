@@ -48,6 +48,7 @@
  *   2  usage/precondition problem (no build output)
  */
 import { _electron as electron } from 'playwright-core'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -60,6 +61,7 @@ const PROFILE = join(REPO_ROOT, 'artifacts', 'ui-profile')
 const ISOLATED_HOME = join(REPO_ROOT, 'artifacts', 'ui-home')
 const CONSOLE_LOG = join(ARTIFACTS, 'console.log')
 const CACHE_FILE = join(PROFILE, 'search-cache.json')
+const HEALTH_CHECK = join(REPO_ROOT, 'scripts', 'check-settings-health.mjs')
 
 /** Catalog number whose query result is seeded into the search cache. */
 const SEEDED_CATALOG = 'SICP-6480'
@@ -76,6 +78,30 @@ const CONSOLE_ERROR_ALLOWLIST = [
   // reports as a console error. Benign, and emitted on every app start.
   "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element."
 ]
+
+/**
+ * Read-only structural snapshot of the user's REAL encrypted settings. The
+ * health-check deliberately refuses to judge when SETTINGS_ENCRYPTION_KEY is
+ * set, so strip it for the check process (the launched app gets the same
+ * stripped environment below). Never print its values, only keys/lengths/hash.
+ */
+function settingsHealth() {
+  const env = { ...process.env }
+  delete env.SETTINGS_ENCRYPTION_KEY
+  try {
+    return JSON.parse(execFileSync(process.execPath, [HEALTH_CHECK, '--json'], {
+      env, encoding: 'utf8', timeout: 15000
+    }))
+  } catch (error) {
+    throw new Error(`真实配置体检失败，已中止冒烟（不要继续启动 Electron）: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+const healthBefore = settingsHealth()
+if (healthBefore.status !== 'healthy') {
+  console.error(`${TAG} 真实配置不健康 (${healthBefore.status})；先按 AGENTS.md 恢复流程处理再跑冒烟`)
+  process.exit(2)
+}
 
 if (!existsSync(ENTRY)) {
   console.error(`${TAG} no build output at out/main/index.js — run "npm run build" first`)
@@ -330,8 +356,14 @@ async function enableLan(window, port) {
 // Electron hosts (e.g. WorkBuddy) export ELECTRON_RUN_AS_NODE=1 for their
 // child processes. Inherited here it makes the smoke-test Electron behave like
 // plain Node and reject Playwright's --remote-debugging-port flag.
+// Hosts may also inject SETTINGS_ENCRYPTION_KEY: inheriting it changes the AES
+// key used to encrypt settings.json. A config written under that override is
+// unreadable by a normally launched app, whose migrateSettingsFile() then
+// preserves the original and lets electron-store reset everything to defaults.
+// Only these two modifications are allowed; never pass a custom key.
 const childEnv = { ...process.env, HOME: ISOLATED_HOME }
 delete childEnv.ELECTRON_RUN_AS_NODE
+delete childEnv.SETTINGS_ENCRYPTION_KEY
 
 let app = null
 let exitCode = 0
@@ -1721,6 +1753,20 @@ try {
     } catch {
       logLines.push('[verify-ui] app.close() failed')
     }
+  }
+
+  // A smoke run must never alter the real encrypted config: same hash and
+  // same credential-key set as the pre-launch snapshot.
+  let healthAfter = null
+  try {
+    healthAfter = settingsHealth()
+    check('真实配置未被冒烟改动',
+      healthAfter.status === 'healthy' &&
+        healthAfter.fileSha256 === healthBefore.fileSha256 &&
+        healthBefore.present.every(key => healthAfter.present.includes(key)),
+      `before=${healthBefore.fileSha256} after=${healthAfter.fileSha256} missing=${healthBefore.present.filter(key => !healthAfter.present.includes(key)).join(',')}`)
+  } catch (error) {
+    check('真实配置未被冒烟改动', false, error instanceof Error ? error.message : String(error))
   }
 
   const failed = results.filter(result => !result.ok)
