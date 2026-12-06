@@ -5,12 +5,15 @@ import {
   type FeishuRecordFields
 } from '../../shared/feishu'
 import { errorMessage } from '../../shared/utils'
-import { downloadImage, extForMimeType } from '../image'
+import { extForMimeType, loadOriginalImage } from '../image'
 import { logger } from '../logger'
 import { FeishuClientError, uploadMedia } from './client'
+import {
+  COVER_MAX_SIDE,
+  replaceImageExtension,
+  squareCoverImage
+} from './cover-square'
 
-/** 800px JPEG thumbnails are plenty for a Bitable cell and stay well under 20 MB. */
-const IMAGE_SIZE = 800
 /** upload_all allows 5 QPS and forbids concurrent uploads; pace a little under that. */
 const UPLOAD_INTERVAL_MS = 220
 const MAX_UPLOAD_RETRIES = 2
@@ -136,7 +139,17 @@ async function uploadWithRetry(
   return null
 }
 
-/** Download one cover, upload it once per app+URL, and return its file_token. */
+/**
+ * Covers are 1:1 before they enter Feishu: cap the longest side at 800, then
+ * pad the shorter side with white (see cover-square.ts). A decode failure must
+ * never block 入库, so fall back to the original bytes and mime type.
+ */
+function squareForUpload(bytes: Buffer, mimeType: string): { bytes: Buffer; mimeType: string } {
+  const squared = squareCoverImage(bytes, COVER_MAX_SIDE)
+  return squared ? { bytes: squared.bytes, mimeType: squared.mimeType } : { bytes, mimeType }
+}
+
+/** Download one cover, square it, upload it once per app+URL, and return its file_token. */
 async function resolveFileToken(
   ctx: ImageSyncContext,
   url: string,
@@ -149,22 +162,21 @@ async function resolveFileToken(
     fileTokenCache.delete(key)
   }
 
-  // The third argument blocks private-network URLs (SSRF). downloadImage also
-  // handles anti-hotlink Referer, alicdn TLS, redirects, an 8 MB cap and caching.
-  let downloaded: Awaited<ReturnType<typeof downloadImage>>
+  // The second argument blocks private-network URLs (SSRF). loadOriginalImage
+  // also handles anti-hotlink Referer, alicdn TLS, redirects, an 8 MB cap and
+  // the shared disk cache of original bytes. Only the upload bytes are squared;
+  // downloadImage/processImage stay untouched for UI thumbnails.
+  let original: Awaited<ReturnType<typeof loadOriginalImage>>
   try {
-    downloaded = await downloadImage(url, IMAGE_SIZE, false)
+    original = await loadOriginalImage(url, false)
   } catch (err) {
     logger.warn('feishu.image', 'cover download threw', { url, error: errorMessage(err) })
     return null
   }
-  if (!downloaded) {
+  if (!original) {
     logger.warn('feishu.image', 'cover download returned no image', { url })
     return null
   }
-
-  const bytes = Buffer.from(downloaded.base64, 'base64')
-  if (bytes.length === 0) return null
 
   if (ctx.uploads >= ctx.maxUploads || sessionUploads >= SESSION_UPLOAD_MAX) {
     logger.warn('feishu.image', 'image upload cap reached, skipping remaining covers', {
@@ -174,11 +186,13 @@ async function resolveFileToken(
     return null
   }
 
-  const fileName = `cover_${createHash('sha1').update(url).digest('hex').slice(0, 16)}.${extForMimeType(downloaded.mimeType)}`
+  const upload = squareForUpload(original.buffer, original.mimeType)
+  if (upload.bytes.length === 0) return null
+  const fileName = `cover_${createHash('sha1').update(url).digest('hex').slice(0, 16)}.${extForMimeType(upload.mimeType)}`
   const token = await uploadWithRetry(ctx, {
     fileName,
-    bytes,
-    mimeType: downloaded.mimeType,
+    bytes: upload.bytes,
+    mimeType: upload.mimeType,
     parentNode: ctx.settings.appToken,
     extra: JSON.stringify({ drive_route_token: ctx.settings.appToken })
   }, signal)
@@ -234,7 +248,7 @@ export interface LocalImageBytes {
 
 /**
  * Same as decideImageValue, but for bytes the user picked locally: there is no
- * URL to download, so the session-cached buffer goes straight to uploadMedia.
+ * URL to download, so the session-cached buffer is squared and then uploaded.
  * A non-attachment column cannot hold a local image (and there is no URL to
  * fall back to), so the field is left untouched with a one-time warning.
  */
@@ -262,10 +276,16 @@ export async function decideLocalImageValue(
   }
 
   try {
+    const upload = squareForUpload(image.bytes, image.mimeType)
+    // Successful squaring always produces JPEG; keep the extension in sync
+    // with the bytes and mime type (cover.png / photo.webp -> *.jpg).
+    const fileName = upload.mimeType === image.mimeType
+      ? image.fileName
+      : replaceImageExtension(image.fileName, extForMimeType(upload.mimeType))
     const token = await uploadWithRetry(ctx, {
-      fileName: image.fileName,
-      bytes: image.bytes,
-      mimeType: image.mimeType,
+      fileName,
+      bytes: upload.bytes,
+      mimeType: upload.mimeType,
       parentNode: ctx.settings.appToken,
       extra: JSON.stringify({ drive_route_token: ctx.settings.appToken })
     }, signal)
