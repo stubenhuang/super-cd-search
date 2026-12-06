@@ -3,6 +3,7 @@ import { launchBrowser, jpChromeExecutable, newContext, newPage, abortJpContext 
 import { getJpBrowser, closeJpBrowser, acquireJpBrowserSlot } from '../src/main/jp-market/runtime'
 import { runJpMarketScraper } from '../src/main/jp-market/scrape'
 import { verificationCookies } from '../src/main/jp-market/verify-entry'
+import { JP_MAX_CONTEXTS } from '../src/main/jp-market/types'
 
 const mocks = vi.hoisted(() => ({
   launch: vi.fn(),
@@ -106,17 +107,18 @@ describe('jp-market runtime', () => {
     release()
   })
 
-  it('bounds concurrent contexts to two slots', async () => {    const release1 = await acquireJpBrowserSlot()
-    const release2 = await acquireJpBrowserSlot()
+  it('bounds concurrent contexts to the configured slot count', async () => {
+    const releases = []
+    for (let i = 0; i < JP_MAX_CONTEXTS; i++) releases.push(await acquireJpBrowserSlot())
     let acquired = false
     const pending = acquireJpBrowserSlot().then((release) => { acquired = true; return release })
     await Promise.resolve()
     expect(acquired).toBe(false)
-    release1()
-    const release3 = await pending
+    releases[0]()
+    const releaseNext = await pending
     expect(acquired).toBe(true)
-    release2()
-    release3()
+    for (const release of releases.slice(1)) release()
+    releaseNext()
   })
 })
 

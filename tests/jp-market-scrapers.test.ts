@@ -107,11 +107,11 @@ describe('scrapeSurugaya', () => {
     mocks.page.content
       .mockResolvedValueOnce('<title>Just a moment...</title>')
       .mockResolvedValue(valid)
-    const result = await scrapeSurugaya({ keyword: 'COCX-12345', cookies: {}, signal })
+    const result = await scrapeSurugaya({ keyword: 'COCX-12345', cookies: { cf_clearance: 'abc' }, signal })
     expect(result).toMatchObject({ ok: true, totalResults: 0, via: 'browser + Cloudflare Turnstile' })
   })
 
-  it('returns a cloudflare failure with a settings hint when challenged', async () => {    let now = 0
+  it('fails fast on a challenge when no cf_clearance cookie is configured', async () => {    let now = 0
     vi.spyOn(Date, 'now').mockImplementation(() => (now += 10000))
     mocks.fetchHtml.mockResolvedValue({ html: '<title>Just a moment...</title>', status: 403, finalUrl: '' })
     mocks.page.content.mockResolvedValue('<title>Just a moment...</title>')
@@ -120,7 +120,7 @@ describe('scrapeSurugaya', () => {
     expect(result.blocked).toBe('cloudflare')
     expect(result.hint).toContain('设置 → 智能搜索配置')
     expect(result.items).toEqual([])
-    expect(mocks.context.close).toHaveBeenCalled()
+    expect(mocks.newContext).not.toHaveBeenCalled()
   })
 })
 

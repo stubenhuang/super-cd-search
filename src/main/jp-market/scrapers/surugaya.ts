@@ -39,6 +39,13 @@ export async function scrapeSurugaya(options: JpScrapeOptions): Promise<JpPageRe
 
   try {
     throwIfAborted(options.signal)
+    // Without a pasted cf_clearance the Turnstile loop cannot clear, and its
+    // browser page competes with the HTTP fast lane for the 智能搜索 deadline.
+    if (!options.cookies?.cf_clearance) {
+      return failure('surugaya', url, started, `HTTP ${status}：Cloudflare 验证未通过`, {
+        blocked: 'cloudflare', via, hint: HINT
+      })
+    }
     const release = await acquireJpBrowserSlot(options.signal)
     try {
       const browser = await getJpBrowser()

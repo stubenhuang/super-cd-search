@@ -284,3 +284,20 @@ describe('registerThrottleIpc', () => {
     expect(call![1]()).toEqual({ domains: {} })
   })
 })
+
+describe('queueKey', () => {
+  it('lets two pages of one host run concurrently when they opt into separate queues', async () => {
+    const resolvers: Array<(response: Response) => void> = []
+    fetchMock.mockImplementation(() => new Promise(resolve => resolvers.push(resolve)))
+
+    const one = throttledFetch('shared.test', 'https://shared.test/one', undefined,
+      { minDelay: 0, maxDelay: 0, queueKey: 'shared.test/one' })
+    const two = throttledFetch('shared.test', 'https://shared.test/two', undefined,
+      { minDelay: 0, maxDelay: 0, queueKey: 'shared.test/two' })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    resolvers.forEach(resolve => resolve(new Response('ok', { status: 200 })))
+    await Promise.all([one, two])
+  })
+})

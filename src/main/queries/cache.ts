@@ -24,6 +24,8 @@ interface CacheEntry<V> {
 export interface TtlCache<K, V> {
   get(key: K): V | undefined
   set(key: K, value: V): void
+  /** Drop one entry (e.g. a partial result that must not be reused). */
+  delete(key: K): void
   /** Insert preserving the original fetch time; used when restoring from disk. */
   seed(key: K, value: V, fetchedAt: number): void
   /** Return all live entries in insertion (recency) order, for serialization. */
@@ -72,6 +74,9 @@ export function createTtlCache<K, V>(ttlMs: number, maxSize = 500): TtlCache<K, 
         if (oldest !== undefined) store.delete(oldest)
       }
     },
+    delete(key: K) {
+      store.delete(key)
+    },
     seed(key, value, fetchedAt) {
       store.delete(key)
       store.set(key, { value, fetchedAt })
@@ -101,7 +106,7 @@ const DETAIL_CACHE_MAX = 1000
  * previously cached results incomplete. Old entries are ignored and get
  * dropped on the next disk write.
  */
-export const QUERY_CACHE_VERSION = 8
+export const QUERY_CACHE_VERSION = 9
 const QUERY_CACHE_KEY_PREFIX = `v${QUERY_CACHE_VERSION}:`
 
 const queryResultCache = createTtlCache<string, QueryResult>(CACHE_TTL, QUERY_CACHE_MAX)
@@ -122,8 +127,7 @@ export function getCachedQueryResult(platform: Platform, catalogNumber: string, 
   return cached
 }
 
-/** Store a successful query result (found / not_found) for later reuse. */
-export function cacheQueryResult(catalogNumber: string, result: QueryResult, context = 'default'): void {
+/** Store a successful query result (found / not_found) for later reuse. */export function cacheQueryResult(catalogNumber: string, result: QueryResult, context = 'default'): void {
   // Errors and challenge results are never cached, so a transient failure or an
   // expired login session is retried on the next run.
   if (result.status === 'error' || result.status === 'challenge') {
@@ -133,6 +137,15 @@ export function cacheQueryResult(catalogNumber: string, result: QueryResult, con
   queryResultCache.set(queryCacheKey(result.platform, catalogNumber, context), result)
   logger.debug('cache', 'query result cached', { platform: result.platform, catalogNumber: catalogNumber.toUpperCase() })
   schedulePersist()
+}
+
+/**
+ * Remove one freshly written entry. A deadline-bounded smart-search answer may
+ * cover only some of its selected sites; caching it for a day would hide the
+ * unchecked sites from every later run.
+ */
+export function invalidateQueryResult(platform: Platform, catalogNumber: string, context = 'default'): void {
+  queryResultCache.delete(queryCacheKey(platform, catalogNumber, context))
 }
 
 /**

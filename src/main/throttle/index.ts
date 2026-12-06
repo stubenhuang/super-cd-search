@@ -63,6 +63,12 @@ export interface ThrottleOptions {
   maxDelay?: number
   /** Abort the request if it does not settle within this many milliseconds. */
   timeoutMs?: number
+  /**
+   * Queue identity. Two 智能搜索 pages on the same host may opt into separate
+   * queues so they race each other instead of serializing; the real hostname
+   * still drives logging, proxy agents and 429 backoff.
+   */
+  queueKey?: string
 }
 
 function getDomainState(domain: string): DomainState {
@@ -78,8 +84,8 @@ function getRandomDelay(minDelay: number, maxDelay: number): number {
   return minDelay + Math.random() * (maxDelay - minDelay)
 }
 
-function processQueue(domain: string): void {
-  const state = domainStates.get(domain)
+function processQueue(key: string): void {
+  const state = domainStates.get(key)
   if (!state || state.active || state.timer || state.pending.length === 0) return
 
   const next = state.pending[0]
@@ -93,7 +99,7 @@ function processQueue(domain: string): void {
     // A request may have become active through another completion path while
     // this timer was pending. Never release two requests for the same domain.
     if (state.active) {
-      processQueue(domain)
+      processQueue(key)
       return
     }
     const entry = state.pending.shift()
@@ -112,9 +118,10 @@ export async function throttledFetch(
 ): Promise<Response> {
   const minDelay = throttle?.minDelay ?? MIN_DELAY
   const maxDelay = throttle?.maxDelay ?? MAX_DELAY
+  const queueKey = throttle?.queueKey ?? domain
 
   return new Promise<Response>((resolve, reject) => {
-    const state = getDomainState(domain)
+    const state = getDomainState(queueKey)
     const externalSignal = options?.signal
     if (externalSignal?.aborted) {
       const error = new Error('Aborted')
@@ -155,7 +162,7 @@ export async function throttledFetch(
             reject(new Error(
               `Rate limited by ${domain} after ${MAX_RETRIES} retries. Manual intervention needed.`
             ))
-            processQueue(domain)
+            processQueue(queueKey)
             return
           }
 
@@ -169,7 +176,7 @@ export async function throttledFetch(
             const error = new Error('Aborted')
             error.name = 'AbortError'
             reject(error)
-            processQueue(domain)
+            processQueue(queueKey)
           }
           externalSignal?.addEventListener('abort', abortBackoff, { once: true })
           retryTimer = setTimeout(async () => {
@@ -196,7 +203,7 @@ export async function throttledFetch(
         state.lastRequestTime = Date.now()
         logger.debug('throttle', 'request complete', { domain, url, status: response.status })
         resolve(response)
-        processQueue(domain)
+        processQueue(queueKey)
       } catch (err) {
         clearTimeout(timeout)
         externalSignal?.removeEventListener('abort', abortFromCaller)
@@ -204,7 +211,7 @@ export async function throttledFetch(
         state.lastRequestTime = Date.now()
         logger.warn('throttle', 'request failed', { domain, url, error: errorMessage(err) })
         reject(err)
-        processQueue(domain)
+        processQueue(queueKey)
       }
     }
 
@@ -216,7 +223,7 @@ export async function throttledFetch(
         const error = new Error('Aborted')
         error.name = 'AbortError'
         reject(error)
-        processQueue(domain)
+        processQueue(queueKey)
       }
     }
     externalSignal?.addEventListener('abort', abortWhileQueued, { once: true })
@@ -226,7 +233,7 @@ export async function throttledFetch(
       run()
     }
     state.pending.push(queued)
-    processQueue(domain)
+    processQueue(queueKey)
   })
 }
 

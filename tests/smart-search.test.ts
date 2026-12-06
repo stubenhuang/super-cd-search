@@ -6,6 +6,7 @@ import {
 
 vi.mock('../src/main/settings', () => ({ getSetting: mocks.mockGetSetting, getSettings: mocks.mockGetSettings }))
 vi.mock('../src/main/browser/fetch-html', () => ({ fetchPageHtml: mocks.mockFetchPageHtml }))
+vi.mock('../src/main/llm/legacy-result', () => ({ legacySiteExtraction: () => null }))
 vi.mock('../src/main/browser/pool', () => ({ browserPool: { acquire: mocks.mockAcquire, release: mocks.mockRelease } }))
 vi.mock('../src/main/llm/client', () => ({ LLMClient: class { chat = mocks.mockChat } }))
 vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mocks.mockConvert }))
@@ -232,7 +233,7 @@ describe('querySmartSearch cancellation and timeouts', () => {
     expect(getCachedQueryResult('smartSearch', 'X-1', CONTEXT)).toBeNull()
   })
 
-  it('turns the whole-chain timeout into an uncached error result', async () => {
+  it('publishes card results without waiting for a hanging detail fill', async () => {
     vi.useFakeTimers()
     // Search extractions finish quickly; the per-site detail step hangs.
     mocks.mockChat.mockImplementation(async (messages: Array<{ content: string }>) => {
@@ -245,8 +246,21 @@ describe('querySmartSearch cancellation and timeouts', () => {
     await vi.advanceTimersByTimeAsync(SMART_SEARCH_HARD_TIMEOUT_MS + 1000)
     const result = await promise
 
-    expect(result).toMatchObject({ platform: 'smartSearch', status: 'error' })
-    expect(result.error).toContain('Smart search timed out')
+    expect(result).toMatchObject({ platform: 'smartSearch', status: 'found' })
+    expect(result.rawItems).toHaveLength(2)
+    // Both site chains settled, so the full answer is cacheable.
+    expect(getCachedQueryResult('smartSearch', 'X-1', CONTEXT)).toEqual(result)
+  })
+  it('cancels pending site chains immediately without waiting for the deadline', async () => {
+    vi.useFakeTimers()
+    mocks.mockFetchPageHtml.mockImplementation(() => new Promise(() => {}))
+    const controller = new AbortController()
+
+    const promise = querySmartSearch('X-1', controller.signal)
+    const assertion = expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    await Promise.resolve()
+    controller.abort()
+    await assertion
     expect(getCachedQueryResult('smartSearch', 'X-1', CONTEXT)).toBeNull()
   })
 })

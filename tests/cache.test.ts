@@ -6,6 +6,7 @@ import {
   createTtlCache,
   getCachedQueryResult,
   cacheQueryResult,
+  invalidateQueryResult,
   getCachedProductData,
   cacheProductData,
   clearAllCaches,
@@ -266,7 +267,7 @@ describe('disk persistence', () => {
   })
 
   it('ignores query results written by an older cache version', () => {
-    expect(QUERY_CACHE_VERSION).toBe(8)
+    expect(QUERY_CACHE_VERSION).toBe(9)
     const file = join(dir, 'search-cache.json')
     writeFileSync(file, JSON.stringify({
       queryResults: {
@@ -343,5 +344,17 @@ describe('disk persistence', () => {
   it('clearSearchCache tolerates a missing cache file', () => {
     initCachePersistence(dir)
     expect(() => clearSearchCache()).not.toThrow()
+  })
+})
+
+describe('invalidateQueryResult', () => {
+  it('drops only the named platform/catalog/context entry', () => {
+    clearAllCaches()
+    const seeded = found('smartSearch', 'Partial')
+    cacheQueryResult('X-1', seeded, 'a+b')
+    cacheQueryResult('X-1', seeded, 'a')
+    invalidateQueryResult('smartSearch', 'X-1', 'a+b')
+    expect(getCachedQueryResult('smartSearch', 'X-1', 'a+b')).toBeNull()
+    expect(getCachedQueryResult('smartSearch', 'X-1', 'a')).toEqual(seeded)
   })
 })

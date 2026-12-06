@@ -3,6 +3,7 @@ import {
   mocks, applyQueryDefaults, llmJson, cannedHtml, PRODUCT_URLS, SEARCH_URLS, mockClient
 } from './helpers/llm-query-harness'
 
+vi.mock('../src/main/llm/legacy-result', () => ({ legacySiteExtraction: () => null }))
 vi.mock('../src/main/browser/pool', () => ({ browserPool: { acquire: mocks.mockAcquire, release: mocks.mockRelease } }))
 vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mocks.mockConvert }))
 
