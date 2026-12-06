@@ -1,4 +1,3 @@
-import { createHash } from 'crypto'
 import type { QueryResult, SmartSearchSite, SmartSearchSettings } from '../../shared/types'
 import {
   HIGH_CONFIDENCE_THRESHOLD,
@@ -8,8 +7,6 @@ import {
 } from '../../shared/smart-search'
 import { emptyCDDetails, fillMissingDetails, hasAllDetailFields } from '../../shared/details'
 import { errorMessage } from '../../shared/utils'
-import { normalizeSmartSearchCookies } from '../../shared/smart-search-cookies'
-import { readSocksProxyAddress } from '../settings/proxy'
 import { getSetting } from '../settings'
 import { logger } from '../logger'
 import { LLMClient } from '../llm/client'
@@ -22,7 +19,6 @@ import { invalidateQueryResult } from './cache'
 import { notFound } from './types'
 import { runLlmSiteSearch } from './llm-search'
 import { LLM_SEARCH_SOURCE_CONFIGS } from './llm-search-sources'
-
 /**
  * Whole-channel deadline: every site starts at once and the channel returns
  * with whatever high-confidence cards have arrived. Sites still running are
@@ -37,22 +33,9 @@ const DETAIL_MIN_BUDGET_MS = 700
 /** Card data is published first; enrichment never blocks the channel. */
 const DETAIL_TIMEOUT_MS = 600
 
-/**
- * Cache namespace = selected-site signature, plus a hash of the egress/cookie
- * state when a structured site is involved. Changing the proxy or pasting a
- * cf_clearance must invalidate results fetched under the old network identity;
- * hashing keeps credentials out of cache keys and logs.
- */
+/** Cache namespace = the selected-site signature, in canonical order. */
 export function smartSearchCacheContext(sites: readonly SmartSearchSite[]): string {
-  const base = sites.join('+')
-  if (!sites.some(site => LLM_SEARCH_SOURCE_CONFIGS[site].structuredSource)) return base
-  const proxy = readSocksProxyAddress()
-  const cookies = normalizeSmartSearchCookies(getSetting('smartSearchCookies'))
-  const digest = createHash('sha256')
-    .update(`${proxy?.host ?? ''}:${proxy?.port ?? ''}|${JSON.stringify(cookies)}`)
-    .digest('hex')
-    .slice(0, 10)
-  return `${base}|jp:${digest}`
+  return sites.join('+')
 }
 
 /**
@@ -134,8 +117,7 @@ async function runSiteChain(
         link: candidate.link!,
         knownDetails: known,
         client,
-        signal: detailSignal,
-        detailFetch: config.detailFetch
+        signal: detailSignal
       }),
       Math.min(DETAIL_TIMEOUT_MS, budget),
       'site detail timed out',

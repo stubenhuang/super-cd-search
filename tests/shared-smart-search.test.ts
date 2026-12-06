@@ -20,15 +20,13 @@ const configured: SmartSearchSettings = {
 }
 
 describe('smart-search constants', () => {
-  it('lists the internal web sites in canonical order with labels', () => {
-    expect(SMART_SEARCH_SITES).toEqual([
-      'kojima', 'cdjapan', 'surugaya', 'yahoo', 'yahoo_closed', 'mercari'
-    ])
-    expect(Object.keys(SMART_SEARCH_SITE_LABELS)).toEqual([...SMART_SEARCH_SITES])
+  it('lists the selectable web sites in canonical order with labels', () => {
+    expect(SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan'])
+    for (const site of SMART_SEARCH_SITES) {
+      expect(SMART_SEARCH_SITE_LABELS[site]).toBeTypeOf('string')
+    }
     expect(SMART_SEARCH_SITE_LABELS.kojima).toBe('Kojima Rokuon')
     expect(SMART_SEARCH_SITE_LABELS.cdjapan).toBe('CDJapan')
-    expect(SMART_SEARCH_SITE_LABELS.surugaya).toBe('駿河屋')
-    expect(SMART_SEARCH_SITE_LABELS.yahoo).not.toBe(SMART_SEARCH_SITE_LABELS.yahoo_closed)
     expect(LEGACY_SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan'])
   })
 
@@ -103,8 +101,8 @@ describe('resolveSmartSearchSettings', () => {
     }).sites).toEqual(['kojima', 'cdjapan'])
     expect(resolveSmartSearchSettings({
       ...configured,
-      sites: ['mercari', 'surugaya', 'yahoo_closed', 'yahoo', 'kojima', 'surugaya']
-    }).sites).toEqual(['kojima', 'surugaya', 'yahoo', 'yahoo_closed', 'mercari'])
+      sites: ['surugaya', 'kojima', 'cdjapan', 'yahoo', 'mercari']
+    }).sites).toEqual(['kojima', 'cdjapan'])
   })
 
   it('accepts an empty site array as an explicitly disabled channel', () => {

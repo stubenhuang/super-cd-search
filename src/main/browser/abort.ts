@@ -52,7 +52,30 @@ export async function gotoWithAbort(
   })
 
   try {
-    await Promise.race([page.goto(url, options), aborted])
+    // Keep a handle so a late rejection of an orphaned navigation cannot become
+    // an unhandled rejection. Waiting for it would break the channel deadline;
+    // fetchPageHtml discards this page from the pool on cancellation instead.
+    const navigation = page.goto(url, options)
+    void navigation.catch(() => {})
+    await Promise.race([navigation, aborted])
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort)
+  }
+}
+
+/** Race an abortable wait so a cancellation stops it without leaving orphans. */
+export async function raceWithSignal<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  throwIfAborted(signal)
+  if (!signal) return work
+
+  void work.catch(() => {})
+  let onAbort: (() => void) | undefined
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(createAbortError())
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    return await Promise.race([work, cancelled])
   } finally {
     if (onAbort) signal.removeEventListener('abort', onAbort)
   }

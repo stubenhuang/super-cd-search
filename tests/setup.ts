@@ -13,10 +13,27 @@ vi.mock('electron', () => {
       on: vi.fn(),
       quit: vi.fn()
     },
-    BrowserWindow: {
-      getAllWindows: vi.fn(() => []),
-      getFocusedWindow: vi.fn(() => null)
-    },
+    BrowserWindow: class MockBrowserWindow {
+        static getAllWindows = vi.fn(() => [])
+        static getFocusedWindow = vi.fn(() => null)
+        static fromWebContents = vi.fn(() => null)
+        webContents = {
+          on: vi.fn(),
+          removeListener: vi.fn(),
+          loadURL: vi.fn(() => Promise.resolve()),
+          getURL: vi.fn(() => ''),
+          setWindowOpenHandler: vi.fn(),
+          isDestroyed: vi.fn(() => false),
+          destroy: vi.fn(),
+          send: vi.fn()
+        }
+        focus = vi.fn()
+        close = vi.fn()
+        destroy = vi.fn()
+        isDestroyed = vi.fn(() => false)
+        on = vi.fn()
+        removeListener = vi.fn()
+      },
     ipcMain: { handle, on: vi.fn() },
     dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn() },
     shell: { openExternal: vi.fn() },
@@ -46,7 +63,19 @@ vi.mock('electron', () => {
       }))
     },
     session: {
-      fromPartition: vi.fn(() => ({ setUserAgent: vi.fn() }))
+      fromPartition: vi.fn(() => ({
+        setUserAgent: vi.fn(),
+        getUserAgent: vi.fn(() => ''),
+        setProxy: vi.fn(() => Promise.resolve()),
+        resolveProxy: vi.fn(() => Promise.resolve('DIRECT')),
+        clearStorageData: vi.fn(() => Promise.resolve()),
+        cookies: {
+          get: vi.fn(() => Promise.resolve([])),
+          on: vi.fn(),
+          off: vi.fn(),
+          removeListener: vi.fn()
+        }
+      }))
     },
     // Minimal native view so the browser shell can be exercised under Node.
     // Each instance exposes its own webContents mock for assertions.

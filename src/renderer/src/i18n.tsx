@@ -28,7 +28,7 @@ const zh = {
   'searchSources.gated': '需配置+代理',
   'searchSources.badge.credentials': '需 API 凭据',
   'searchSources.reason.smartConfig': '需在「设置 → 智能搜索配置」中填写腾讯云 TokenHub 广州站 API Key',
-  'searchSources.reason.smartSite': '需在「设置 → 智能搜索配置」中勾选至少一个拉取网页',
+  'searchSources.reason.smartSite': '需在「设置 → 智能搜索配置」中勾选至少一个拉取网页（旧版 Yahoo / メルカリ / 駿河屋 勾选已下线，请重新勾选）',
   'searchSources.reason.proxy': '需在「设置 → 代理」中启用并填写 SOCKS 代理地址与端口',
   'searchSources.reason.discogsToken': '需在「设置 → API 凭证」中填写 Discogs API Token，才能选择该搜索源',
   'searchSources.reason.ebayCredentials': '需在「设置 → API 凭证」中填写 eBay Client ID 与 Client Secret，才能选择该搜索源',
@@ -197,17 +197,11 @@ const zh = {
   'cache.clearFailed': '清空缓存失败',
 
   // LLM
-  'llm.desc': '「智能搜索」渠道固定使用腾讯云 TokenHub 广州站与 hy4-flash 解析被勾选网页的搜索结果，并拉取高置信结果的商品详情页。6 个网页中，后 4 个日本二手站用已验证的 HTTP/Playwright 抓取方案，仍交给同一个 LLM 挑选结果。',
+  'llm.desc': '「智能搜索」渠道固定使用腾讯云 TokenHub 广州站与 hy4-flash 解析被勾选网页的搜索结果，并拉取高置信结果的商品详情页。现有 2 个可勾选网页，都先渲染 HTML 后清洗，再交给同一个 LLM 挑选结果。',
   'llm.apiKey': 'API Key',
   'llm.endpointHint': '固定端点与模型，仅需填入 API Key；广州站与新加坡站 Key 不互通，且需先在控制台开通 hy4-flash 模型服务（未开通返回 402）',
   'llm.platformSelection': '拉取网页',
-  'llm.smartSourcesHint': '勾选的网页会被「智能搜索」渠道查询；未填 API Key、一个网页都没勾或代理未配时，该渠道在搜索页置灰不可用。LLM API 原生直连且已关闭深度思考，代理同时用于 Puppeteer 网页抓取、HTTP 快路径与 Playwright 浏览器；新增的 4 个日本二手站默认不勾选。',
-  'llm.cookiesLabel': '网站 Cookie（駿河屋）',
-  'llm.cookiesPlaceholder': '粘贴 cf_clearance=...; __cf_bm=... 或 {"cf_clearance":"..."}',
-  'llm.cookiesHint': '从本机浏览器通过 Cloudflare 验证后复制；cookie 加密保存并纳入设置备份，与固定 UA（Chrome/159.0.0.0）及代理出口 IP 绑定。梅尔卡里所需的 country_code=JP 自动注入。应用不会绕过验证，被拦时该网页记为失败并给出提示。',
-  'llm.cookiesConfigured': '已配置的 Cookie 名',
-  'llm.cookiesEmpty': '尚未配置 Cookie',
-  'llm.cookiesClear': '清除已保存的 Cookie',
+  'llm.smartSourcesHint': '勾选的网页会被「智能搜索」渠道查询；未填 API Key、一个网页都没勾或代理未配时，该渠道在搜索页置灰不可用。LLM API 原生直连且已关闭深度思考，代理用于 Puppeteer 网页抓取与 HTTP 快路径；旧版 Yahoo / メルカリ / 駿河屋 勾选已下线，需重新勾选现有网页。',
 
   // Apify search sources
   'apify.desc': '淘宝按「艺人名 + 专辑名」关键词搜索、闲鱼以图搜物，均通过 Apify 云端 Actor 运行，按次计费，且都在文字源跑完后才执行。请先在搜索页的「搜索源」下拉中勾选对应平台并填写 Apify API Token。淘宝取文字源结果里的艺人/专辑名拼成 keyword，两者都缺则跳过、不发起付费搜索；闲鱼会自动下载文字搜索结果的第一张封面图并以 base64 传入。两个源都把第一条 item 的图片作为结果卡片封面。',

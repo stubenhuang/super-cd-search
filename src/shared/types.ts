@@ -30,18 +30,6 @@ export type Platform =
 export type SmartSearchSite =
   | 'kojima'
   | 'cdjapan'
-  | 'surugaya'
-  | 'yahoo'
-  | 'yahoo_closed'
-  | 'mercari'
-
-/** Web sources fetched through the structured jp-market scraping pipeline. */
-export type JpMarketSourceId = Extract<SmartSearchSite, 'surugaya' | 'yahoo' | 'yahoo_closed' | 'mercari'>
-
-/** Host-scoped cookies for the jp-market web sources, stored encrypted. */
-export interface SmartSearchCookies {
-  [host: string]: Record<string, string>
-}
 
 export interface CDDetails {
   label: string | null
@@ -222,12 +210,6 @@ export interface Settings {
   proxyPort?: number
   /** 智能搜索 (OpenAI-compatible endpoint + web sources). */
   llm?: SmartSearchSettings
-  /**
-   * Host-scoped cookies for the jp-market web sources (incl. cf_clearance).
-   * Encrypted like every other setting, included in settings backups and bound
-   * to the pinned browser UA and the configured proxy egress IP.
-   */
-  smartSearchCookies?: SmartSearchCookies
   /** Apify token / actor configuration for the image-search sources. */
   apify?: ApifySettings
   /** Feishu Bitable sink configuration for search-result archiving. */

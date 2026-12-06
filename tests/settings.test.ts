@@ -32,7 +32,6 @@ describe('settings', () => {
       proxyHost: undefined,
       proxyPort: undefined,
       llm: DEFAULT_SMART_SEARCH_SETTINGS,
-      smartSearchCookies: {},
       apify: DEFAULT_APIFY_SETTINGS,
       feishu: DEFAULT_FEISHU_SETTINGS,
       searchPlatforms: DEFAULT_SEARCH_PLATFORMS,
@@ -68,19 +67,6 @@ describe('settings', () => {
     expect(getSetting('proxyHost')).toBe('127.0.0.1')
     expect(getSetting('proxyPort')).toBe(8080)
     expect(getSettings().discogsToken).toBe('token-123')
-  })
-
-  it('normalizes encrypted smart-search cookies on read and write', () => {
-    setSetting('smartSearchCookies', {
-      'www.suruga-ya.jp': { cf_clearance: 'clearance-value' },
-      'unknown.example': { token: 'nope' }
-    })
-    const expected = { 'www.suruga-ya.jp': { cf_clearance: 'clearance-value' } }
-    expect(getSetting('smartSearchCookies')).toEqual(expected)
-    expect(getSettings().smartSearchCookies).toEqual(expected)
-    updateSettings({ smartSearchCookies: { 'jp.mercari.com': { country_code: 'JP', foo: 'bar' } } })
-    expect(getSetting('smartSearchCookies')).toEqual({ 'jp.mercari.com': { foo: 'bar' } })
-    expect(PUBLIC_SETTING_KEYS.has('smartSearchCookies')).toBe(true)
   })
 
   it('round-trips LAN settings without exposing the access token in getSettings', () => {

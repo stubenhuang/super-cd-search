@@ -35,6 +35,9 @@ function createFakePage() {
     setRequestInterception: vi.fn().mockResolvedValue(undefined),
     setExtraHTTPHeaders: vi.fn().mockResolvedValue(undefined),
     on: vi.fn(),
+    isClosed: vi.fn(() => false),
+    mainFrame: vi.fn(() => ({ detached: false })),
+    goto: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined)
   }
 }
@@ -42,6 +45,8 @@ function createFakePage() {
 function createFakeBrowser(page: ReturnType<typeof createFakePage> = createFakePage()) {
   return {
     newPage: vi.fn().mockResolvedValue(page),
+    connected: true,
+    on: vi.fn(),
     close: vi.fn().mockResolvedValue(undefined)
   }
 }
@@ -369,5 +374,91 @@ describe('browserPool grouped slots', () => {
     await browserPool.release(kojima[0].browser, kojima[0].page)
     await browserPool.release(kojima[1].browser, kojima[1].page)
     await browserPool.release(cdjapan.browser, cdjapan.page)
+  })
+})
+
+describe('browserPool retirement of broken instances', () => {
+  it('retires cached instances when the proxy settings change', async () => {
+    mockGetSetting.mockImplementation((key: string) => {
+      if (key === 'proxyEnabled') return true
+      if (key === 'proxyHost') return '127.0.0.1'
+      if (key === 'proxyPort') return 1080
+      return undefined
+    })
+    mockLaunch.mockImplementation(async () => createFakeBrowser())
+    const first = await browserPool.acquire()
+    await browserPool.release(first.browser, first.page)
+    expect(mockLaunch).toHaveBeenCalledWith(expect.objectContaining({
+      args: expect.arrayContaining(['--proxy-server=socks5://127.0.0.1:1080'])
+    }))
+
+    mockGetSetting.mockReturnValue(undefined)
+    const second = await browserPool.acquire()
+    expect(first.browser.close).toHaveBeenCalled()
+    expect(second.browser).not.toBe(first.browser)
+    expect(mockLaunch).toHaveBeenCalledTimes(2)
+    await browserPool.release(second.browser, second.page)
+  })
+
+  it('replaces a page whose main frame was detached', async () => {
+    const page = createFakePage()
+    const browser = createFakeBrowser(page)
+    const replacement = createFakeBrowser()
+    mockLaunch.mockResolvedValueOnce(browser).mockResolvedValueOnce(replacement)
+
+    const first = await browserPool.acquire()
+    await browserPool.release(first.browser, first.page)
+    page.mainFrame.mockReturnValue({ detached: true })
+
+    const second = await browserPool.acquire()
+    expect(page.close).toHaveBeenCalled()
+    expect(browser.close).toHaveBeenCalled()
+    expect(second.browser).toBe(replacement)
+    expect(mockLaunch).toHaveBeenCalledTimes(2)
+    await browserPool.release(second.browser, second.page)
+  })
+
+  it('replaces a disconnected browser', async () => {
+    const browser = createFakeBrowser()
+    const replacement = createFakeBrowser()
+    mockLaunch.mockResolvedValueOnce(browser).mockResolvedValueOnce(replacement)
+
+    const first = await browserPool.acquire()
+    await browserPool.release(first.browser, first.page)
+    ;(browser as { connected: boolean }).connected = false
+
+    const second = await browserPool.acquire()
+    expect(browser.close).toHaveBeenCalled()
+    expect(second.browser).toBe(replacement)
+    await browserPool.release(second.browser, second.page)
+  })
+
+  it('discards a cancelled page instead of handing it to a waiter', async () => {
+    const browser = createFakeBrowser()
+    mockLaunch.mockResolvedValueOnce(browser)
+    mockLaunch.mockImplementation(async () => createFakeBrowser())
+
+    const first = await browserPool.acquire(undefined, 'kojima')
+    const second = await browserPool.acquire(undefined, 'kojima')
+    const waiter = browserPool.acquire(undefined, 'kojima')
+
+    await browserPool.release(first.browser, first.page, { discard: true })
+    expect(first.page.close).toHaveBeenCalled()
+    const served = await waiter
+    expect(served.browser).not.toBe(browser)
+    expect(served.page).not.toBe(first.page)
+    await browserPool.release(second.browser, second.page)
+    await browserPool.release(served.browser, served.page)
+  })
+
+  it('closeAll tolerates a browser that fails to close', async () => {
+    const browser = createFakeBrowser()
+    const other = createFakeBrowser()
+    browser.close.mockRejectedValueOnce(new Error('already closed'))
+    mockLaunch.mockResolvedValueOnce(browser).mockResolvedValueOnce(other)
+    await browserPool.acquire()
+    await browserPool.acquire(undefined, 'cdjapan')
+
+    await expect(browserPool.closeAll()).resolves.toBeUndefined()
   })
 })

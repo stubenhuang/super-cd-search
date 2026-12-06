@@ -1,5 +1,5 @@
 import type { CDDetails, QueryResult, RawItem, SmartSearchSite } from '../../shared/types'
-import { SMART_SEARCH_SITES } from '../../shared/smart-search'
+import { SMART_SEARCH_SITE_LABELS } from '../../shared/smart-search'
 import { aggregateDetails, detailsOrUndefined, isValidDetailValue } from '../../shared/details'
 import { withRawItems } from '../queries/types'
 
@@ -28,10 +28,11 @@ export function keepOnePerSite(candidates: readonly SmartSiteCandidate[]): Smart
 }
 
 /** Highest confidence first; ties follow the canonical site order. */
+const CANONICAL_SITES = Object.keys(SMART_SEARCH_SITE_LABELS)
 export function orderCandidates(candidates: readonly SmartSiteCandidate[]): SmartSiteCandidate[] {
   return [...keepOnePerSite(candidates)].sort((a, b) =>
     b.confidence - a.confidence ||
-    SMART_SEARCH_SITES.indexOf(a.site) - SMART_SEARCH_SITES.indexOf(b.site)
+    CANONICAL_SITES.indexOf(a.site) - CANONICAL_SITES.indexOf(b.site)
   )
 }
 

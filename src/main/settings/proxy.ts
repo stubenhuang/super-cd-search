@@ -20,9 +20,8 @@ export function clearSocksProxyOverride(): void {
 }
 
 /**
- * Single source of truth for the app's SOCKS proxy: browserPool, throttledFetch
- * and the structured jp-market scrapers must all use the same egress, otherwise
- * a `cf_clearance` cookie bound to one IP would be rejected on another.
+ * Single source of truth for the app's SOCKS proxy: browserPool and throttledFetch
+ * must use the same egress.
  */
 export function readSocksProxyAddress(): { host: string; port: number } | null {
   if (override !== undefined) {

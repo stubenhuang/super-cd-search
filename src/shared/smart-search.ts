@@ -5,16 +5,12 @@ import type { SmartSearchSettings, SmartSearchSite } from './types'
  * platforms: the channel aggregates them into one `smartSearch` QueryResult.
  */
 export const SMART_SEARCH_SITES = [
-  'kojima', 'cdjapan', 'surugaya', 'yahoo', 'yahoo_closed', 'mercari'
+  'kojima', 'cdjapan'
 ] as const
 
 export const SMART_SEARCH_SITE_LABELS: Record<SmartSearchSite, string> = {
   kojima: 'Kojima Rokuon',
-  cdjapan: 'CDJapan',
-  surugaya: '駿河屋',
-  yahoo: 'Yahoo! オークション（进行中）',
-  yahoo_closed: 'Yahoo! オークション（已结束）',
-  mercari: 'メルカリ'
+  cdjapan: 'CDJapan'
 }
 
 /** Sites the legacy `platformEnabled` shape knew about; newer sites stay opt-in. */

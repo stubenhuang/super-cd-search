@@ -77,7 +77,6 @@ bench.setSocksProxyOverride(proxy ? { server: `socks5://${proxy}` } : null)
 // startup; mirror that so a cold bench process measures a normal app session.
 bench.prewarmExchangeRates()
 if (!argv.includes('--no-prewarm-browser')) {
-  void bench.getJpBrowser().catch(() => {})
   bench.browserPool.warmup(['kojima', 'cdjapan'])
 }
 await new Promise(resolve => setTimeout(resolve, Number(arg('warmup', '1500'))))
@@ -108,4 +107,4 @@ for (let run = 1; run <= runs; run++) {
   console.log(`BENCH run=${run} catalog=${catalog} sites=${sitesArg} durationMs=${Date.now() - startedAt} ${JSON.stringify(summary)}`)
 }
 
-await Promise.allSettled([bench.closeJpBrowser(), bench.browserPool.closeAll()])
+await Promise.allSettled([bench.browserPool.closeAll()])

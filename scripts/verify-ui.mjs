@@ -740,15 +740,14 @@ try {
     (await window.locator('.st-section-content .st-toggle-title', { hasText: '自动检查更新' }).count()) === 1)
 
   // 6b-5. 智能搜索配置 has no opt-in / auto-generate switch: one API key input,
-  //       six fetchable web sites and cookies. Endpoint/model are fixed in code.
+  //       two fetchable web sites. Endpoint/model are fixed in code.
   const smartNav = window.locator('.settings-nav-item', { hasText: '智能搜索配置' })
   check('设置导航出现「智能搜索配置」分区', (await smartNav.count()) === 1)
   await smartNav.click()
   await window.waitForTimeout(200)
   const smartApiFields = ['smart-search-api-key']
   const smartSiteFields = [
-    'smart-search-kojima', 'smart-search-cdjapan', 'smart-search-surugaya',
-    'smart-search-yahoo', 'smart-search-yahoo_closed', 'smart-search-mercari'
+    'smart-search-kojima', 'smart-search-cdjapan'
   ]
   const smartApiCounts = await Promise.all(smartApiFields.map(field => window.locator(`[data-field="${field}"]`).count()))
   const smartSiteCounts = await Promise.all(smartSiteFields.map(field => window.locator(`[data-field="${field}"]`).count()))
@@ -757,13 +756,10 @@ try {
   check('智能搜索配置勾选项与 API Key 字段',
     smartApiCounts.every(count => count === 1) && smartSiteCounts.every(count => count === 1) &&
       smartSectionText.includes('拉取网页') &&
-      smartSectionText.includes('Kojima Rokuon') && smartSectionText.includes('CDJapan') &&
-      smartSectionText.includes('駿河屋') && smartSectionText.includes('Yahoo! オークション') &&
-      smartSectionText.includes('メルカリ'),
+      smartSectionText.includes('Kojima Rokuon') && smartSectionText.includes('CDJapan'),
     JSON.stringify({ smartApiCounts, smartSiteCounts, smartSectionText: smartSectionText.slice(0, 160) }))
-  check('新增四个网页源默认不勾选且提供 Cookie 输入',
-    smartSiteChecked.every(checked => !checked) &&
-      (await window.locator('[data-field="smart-search-cookies"]').count()) === 1,
+  check('两个网页源默认不勾选',
+    smartSiteChecked.every(checked => !checked),
     JSON.stringify({ smartSiteChecked }))
   check('智能搜索配置没有启用 / 自动生成开关',
     (await window.locator('[data-field="llm-auto-generate"]').count()) === 0 &&

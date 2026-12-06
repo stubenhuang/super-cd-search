@@ -16,7 +16,6 @@ import { registerUpdaterIpc } from './ipc/updater'
 import { initUpdater, disposeUpdater } from './updater'
 import { initLogger, getLogLevel, logger, type LogLevel } from './logger'
 import { browserPool } from './browser'
-import { closeJpBrowser, getJpBrowser } from './jp-market/runtime'
 import { registerThrottleIpc, destroyProxyAgents } from './throttle'
 import { registerLanIpc } from './ipc/lan'
 import { applyLanServer, closeLanServer } from './lan'
@@ -115,9 +114,6 @@ app.whenReady().then(async () => {
   const smartSites = getSetting('llm')?.sites ?? []
   const legacyPoolKeys = ['kojima', 'cdjapan'].filter(key => (smartSites as readonly string[]).includes(key))
   if (legacyPoolKeys.length > 0) browserPool.warmup(legacyPoolKeys)
-  if (smartSites.some(site => site === 'surugaya' || site === 'yahoo' || site === 'yahoo_closed' || site === 'mercari')) {
-    void getJpBrowser().catch(() => {})
-  }
   registerSettingsIpc()
   registerListingIpc()
   registerOrchestratorIpc()
@@ -179,8 +175,7 @@ app.on('window-all-closed', () => {
   logger.debug('main', 'all windows closed, tearing down browser/session resources')
   disposeListingViews()
   setMainWindow(null)
-  browserPool.closeAll()
-  void closeJpBrowser()
+  void browserPool.closeAll().catch(err => logger.warn('main', 'browser pool close failed', { error: errorMessage(err) }))
   destroyProxyAgents()
   if (process.platform !== 'darwin') {
     app.quit()
@@ -191,6 +186,5 @@ app.on('before-quit', () => {
   logger.debug('main', 'before-quit: flushing cache and stopping LAN server')
   disposeUpdater()
   flushCacheToDisk()
-  void closeJpBrowser()
   void closeLanServer()
 })

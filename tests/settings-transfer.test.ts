@@ -19,7 +19,6 @@ const settings: Settings = {
     apiKey: 'llm-secret-key',
     sites: ['kojima', 'cdjapan']
   },
-  smartSearchCookies: { 'www.suruga-ya.jp': { cf_clearance: 'clearance-value' } },
   searchPlatforms: ['discogs', 'smartSearch'],
   displayCurrency: 'CNY',
   lanEnabled: true,

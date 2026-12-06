@@ -48,6 +48,29 @@ describe('runLlmSiteSearch', () => {
     expect(mocks.mockRelease).toHaveBeenCalled()
   })
 
+  it('releases a healthy page for reuse after a normal fetch', async () => {
+    mocks.mockChat.mockResolvedValue({ content: llmJson('cdjapan') })
+    await runLlmSiteSearch('X-1', undefined, config, client())
+    expect(mocks.mockRelease).toHaveBeenCalledWith(expect.anything(), expect.anything(), { discard: false })
+  })
+
+  it('discards the page when the main frame was detached', async () => {
+    mocks.mockGoto.mockRejectedValue(new Error("Attempted to use detached Frame 'X'."))
+    await expect(runLlmSiteSearch('X-1', undefined, config, client()))
+      .rejects.toThrow('Attempted to use detached Frame')
+    expect(mocks.mockRelease).toHaveBeenCalledWith(expect.anything(), expect.anything(), { discard: true })
+  })
+
+  it('discards the page when the caller cancels mid-navigation', async () => {
+    mocks.mockGoto.mockReturnValue(new Promise(() => {}))
+    const controller = new AbortController()
+    const promise = runLlmSiteSearch('X-1', controller.signal, config, client())
+    await vi.waitFor(() => expect(mocks.mockGoto).toHaveBeenCalled())
+    controller.abort()
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    expect(mocks.mockRelease).toHaveBeenCalledWith(expect.anything(), expect.anything(), { discard: true })
+  })
+
   it('passes the catalog-specific search URL, headers and site label to the browser/LLM', async () => {
     const result = await runLlmSiteSearch('SICP-6480', undefined, config, client())
 
