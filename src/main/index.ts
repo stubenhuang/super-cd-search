@@ -16,7 +16,7 @@ import { registerUpdaterIpc } from './ipc/updater'
 import { initUpdater, disposeUpdater } from './updater'
 import { initLogger, getLogLevel, logger, type LogLevel } from './logger'
 import { browserPool } from './browser'
-import { registerThrottleIpc, destroyProxyAgents } from './throttle'
+import { registerThrottleIpc } from './throttle'
 import { registerLanIpc } from './ipc/lan'
 import { applyLanServer, closeLanServer } from './lan'
 import { initCachePersistence, flushCacheToDisk } from './queries/cache'
@@ -176,7 +176,6 @@ app.on('window-all-closed', () => {
   disposeListingViews()
   setMainWindow(null)
   void browserPool.closeAll().catch(err => logger.warn('main', 'browser pool close failed', { error: errorMessage(err) }))
-  destroyProxyAgents()
   if (process.platform !== 'darwin') {
     app.quit()
   }

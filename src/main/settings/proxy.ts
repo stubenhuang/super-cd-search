@@ -20,8 +20,10 @@ export function clearSocksProxyOverride(): void {
 }
 
 /**
- * Single source of truth for the app's SOCKS proxy: browserPool and throttledFetch
- * must use the same egress.
+ * Single source of truth for the app's SOCKS proxy: browserPool, proxyFetch
+ * (throttledFetch + Apify) and electron-updater must use the same egress.
+ * Deliberately free of Electron imports so the pure-Node bench script can stub
+ * only `electron-store`.
  */
 export function readSocksProxyAddress(): { host: string; port: number } | null {
   if (override !== undefined) {
@@ -35,7 +37,13 @@ export function readSocksProxyAddress(): { host: string; port: number } | null {
   return enabled && host && port ? { host, port } : null
 }
 
-export function readSocksProxy(): SocksProxy | null {
+/** Stable identity of the current egress; `direct` means no app proxy. */
+export function socksProxySignature(): string {
   const address = readSocksProxyAddress()
-  return address ? { server: `socks5://${address.host}:${address.port}` } : null
+  return address ? `socks5://${address.host}:${address.port}` : 'direct'
+}
+
+export function readSocksProxy(): SocksProxy | null {
+  const signature = socksProxySignature()
+  return signature === 'direct' ? null : { server: signature }
 }

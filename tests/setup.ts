@@ -1,5 +1,25 @@
 import { vi } from 'vitest'
 
+// Real Electron returns the same Session for the same partition; tests reach
+// this stub via `session.fromPartition('app-proxy', { cache: false })`.
+const { sessionStub } = vi.hoisted(() => ({
+  sessionStub: {
+    setUserAgent: vi.fn(),
+    getUserAgent: vi.fn(() => ''),
+    setProxy: vi.fn(() => Promise.resolve()),
+    closeAllConnections: vi.fn(() => Promise.resolve()),
+    fetch: vi.fn(),
+    resolveProxy: vi.fn(() => Promise.resolve('DIRECT')),
+    clearStorageData: vi.fn(() => Promise.resolve()),
+    cookies: {
+      get: vi.fn(() => Promise.resolve([])),
+      on: vi.fn(),
+      off: vi.fn(),
+      removeListener: vi.fn()
+    }
+  }
+}))
+
 // Electron cannot run under plain Node; provide module-level stubs for the
 // pieces imported by main/preload modules so unit tests can run in isolation.
 vi.mock('electron', () => {
@@ -63,19 +83,7 @@ vi.mock('electron', () => {
       }))
     },
     session: {
-      fromPartition: vi.fn(() => ({
-        setUserAgent: vi.fn(),
-        getUserAgent: vi.fn(() => ''),
-        setProxy: vi.fn(() => Promise.resolve()),
-        resolveProxy: vi.fn(() => Promise.resolve('DIRECT')),
-        clearStorageData: vi.fn(() => Promise.resolve()),
-        cookies: {
-          get: vi.fn(() => Promise.resolve([])),
-          on: vi.fn(),
-          off: vi.fn(),
-          removeListener: vi.fn()
-        }
-      }))
+      fromPartition: vi.fn(() => sessionStub)
     },
     // Minimal native view so the browser shell can be exercised under Node.
     // Each instance exposes its own webContents mock for assertions.

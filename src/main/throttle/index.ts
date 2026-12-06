@@ -1,14 +1,8 @@
 import { errorMessage } from '../../shared/utils'
 import { ipcMain } from 'electron'
-import { SocksProxyAgent } from 'socks-proxy-agent'
-import { readSocksProxyAddress } from '../settings/proxy'
+import { proxyFetch } from '../network/proxy-session'
 import { logger } from '../logger'
 import type { ThrottleStatus } from '../../shared/types'
-
-// Node.js native fetch supports agent option for custom connections
-interface NodeFetchOptions extends RequestInit {
-  agent?: SocksProxyAgent
-}
 
 interface DomainState {
   lastRequestTime: number
@@ -28,29 +22,6 @@ interface BackoffState {
 
 const domainStates = new Map<string, DomainState>()
 const backoffStates = new Map<string, BackoffState>()
-
-// Shared SOCKS proxy agents (one per proxy endpoint). Reusing the agent lets
-// undici keep the underlying TCP/TLS connections alive across requests instead
-// of opening a fresh connection for every fetch.
-const proxyAgents = new Map<string, SocksProxyAgent>()
-
-function getProxyAgent(host: string, port: number): SocksProxyAgent {
-  const key = `${host}:${port}`
-  let agent = proxyAgents.get(key)
-  if (!agent) {
-    agent = new SocksProxyAgent(`socks5://${host}:${port}`, { keepAlive: true })
-    proxyAgents.set(key, agent)
-  }
-  return agent
-}
-
-/** Close all pooled proxy connections; call once on app shutdown. */
-export function destroyProxyAgents(): void {
-  for (const agent of proxyAgents.values()) {
-    agent.destroy()
-  }
-  proxyAgents.clear()
-}
 
 const MIN_DELAY = 2000
 const MAX_DELAY = 6000
@@ -142,12 +113,8 @@ export async function throttledFetch(
       try {
         let response: Response
 
-        const address = readSocksProxyAddress()
-        const requestOptions: NodeFetchOptions = { ...options, signal: controller.signal }
-        if (address) {
-          requestOptions.agent = getProxyAgent(address.host, address.port)
-        }
-        response = await fetch(url, requestOptions)
+        const requestOptions: RequestInit = { ...options, signal: controller.signal }
+        response = await proxyFetch(url, requestOptions)
         clearTimeout(timeout)
         externalSignal?.removeEventListener('abort', abortFromCaller)
 

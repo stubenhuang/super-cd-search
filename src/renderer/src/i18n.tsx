@@ -153,9 +153,9 @@ const zh = {
   'api.ebay.clientSecretPlaceholder': '你的 eBay Client Secret',
 
   // Proxy
-  'proxy.desc': '通过 SOCKS5 代理转发全部网络流量，用于隐私保护或地区访问。',
+  'proxy.desc': '通过 SOCKS5 代理转发网页抓取、Discogs / eBay / Apify 请求、封面图下载与自动更新，用于隐私保护或地区访问。',
   'proxy.enable': '启用 SOCKS5 代理',
-  'proxy.enableDesc': '所有请求都将通过代理转发',
+  'proxy.enableDesc': 'LLM、飞书、汇率与局域网服务仍直连',
   'proxy.host': '主机',
   'proxy.port': '端口',
 

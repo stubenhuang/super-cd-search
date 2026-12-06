@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { session } from 'electron'
 import { setSetting, deleteSetting } from '../src/main/settings'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../src/shared/apify'
 import {
@@ -23,7 +24,11 @@ vi.mock('../src/main/browser/abort', async (importOriginal) => {
 
 const COVER_URL = 'https://i.discogs.com/cover.jpg'
 
+// Apify now fetches through the isolated Electron proxy session, not Node's fetch.
+const proxySessionStub = session.fromPartition('app-proxy', { cache: false })
+
 let fetchMock: ReturnType<typeof vi.fn>
+let globalFetchSpy: ReturnType<typeof vi.fn>
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -34,6 +39,18 @@ function fetchFailedError(code: string): TypeError {
   const cause = Object.assign(new Error(`socket error (${code})`), { code })
   const err = new TypeError('fetch failed')
   Object.assign(err, { cause })
+  return err
+}
+
+/** Chromium's network stack rejects with `net::ERR_*` instead of an undici cause. */
+function chromiumNetError(code: string): Error {
+  return new Error(`net::${code}`)
+}
+
+/** A dropped Chrome-backed response stream. */
+function terminatedError(code: string): TypeError {
+  const err = new TypeError('terminated')
+  Object.assign(err, { cause: Object.assign(new Error('socket hung up'), { code }) })
   return err
 }
 
@@ -48,14 +65,21 @@ function brokenBodyResponse(): Response {
 }
 
 beforeEach(() => {
-  fetchMock = vi.fn()
-  vi.stubGlobal('fetch', fetchMock)
+  fetchMock = proxySessionStub.fetch as unknown as ReturnType<typeof vi.fn>
+  fetchMock.mockReset()
+  vi.mocked(proxySessionStub.setProxy).mockClear()
+  vi.mocked(proxySessionStub.closeAllConnections).mockClear()
+  globalFetchSpy = vi.fn()
+  vi.stubGlobal('fetch', globalFetchSpy)
   setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 'test-token' })
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
   deleteSetting('apify')
+  deleteSetting('proxyEnabled')
+  deleteSetting('proxyHost')
+  deleteSetting('proxyPort')
 })
 
 describe('resolveApifySettings', () => {
@@ -526,5 +550,105 @@ describe('ApifyClientError', () => {
     expect(err).toBeInstanceOf(Error)
     expect(err.name).toBe('ApifyClientError')
     expect(err.code).toBe('http')
+  })
+})
+
+describe('proxy session and Chromium transport errors', () => {
+  /** Shortest successful chain: POST /runs -> GET dataset items. */
+  function mockSucceededRun() {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
+      .mockResolvedValueOnce(jsonResponse([]))
+  }
+
+  function enableProxy(port = 1080) {
+    setSetting('proxyEnabled', true)
+    setSetting('proxyHost', '127.0.0.1')
+    setSetting('proxyPort', port)
+  }
+
+  it('applies the SOCKS proxy before the Apify request and never uses Node fetch', async () => {
+    enableProxy()
+    mockSucceededRun()
+
+    expect(await searchLensVisualMatches(COVER_URL)).toEqual([])
+
+    expect(proxySessionStub.setProxy).toHaveBeenCalledWith({
+      mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:1080'
+    })
+    expect((proxySessionStub.setProxy as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0])
+      .toBeLessThan(fetchMock.mock.invocationCallOrder[0])
+    expect(session.fromPartition).toHaveBeenCalledWith('app-proxy', { cache: false })
+    expect(fetchMock.mock.calls[0][1].agent).toBeUndefined()
+    expect(globalFetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the session rules when the proxy endpoint changes', async () => {
+    enableProxy(1080)
+    mockSucceededRun()
+    await searchLensVisualMatches(COVER_URL)
+
+    enableProxy(1081)
+    mockSucceededRun()
+    await searchLensVisualMatches(COVER_URL)
+
+    expect(proxySessionStub.setProxy).toHaveBeenLastCalledWith({
+      mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:1081'
+    })
+    expect(proxySessionStub.closeAllConnections).toHaveBeenCalled()
+  })
+
+  it('retries a Chromium net::ERR_ error on GET polls', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'RUNNING' } }))
+      .mockRejectedValueOnce(chromiumNetError('ERR_PROXY_CONNECTION_FAILED'))
+      .mockResolvedValueOnce(jsonResponse({ data: { status: 'SUCCEEDED' } }))
+      .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 88 }]))
+
+    expect(await searchLensVisualMatches(COVER_URL)).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('never retries the paid POST on a Chromium proxy error', async () => {
+    fetchMock.mockRejectedValueOnce(chromiumNetError('ERR_PROXY_CONNECTION_FAILED'))
+
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(err.code).toBe('network')
+    expect(err.message).toContain('请检查网络或代理')
+  })
+
+  it('retries a terminated response stream with a coded cause', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
+      .mockRejectedValueOnce(terminatedError('UND_ERR_SOCKET'))
+      .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 50 }]))
+
+    expect(await searchLensVisualMatches(COVER_URL)).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('surfaces a failed proxy config as a network error', async () => {
+    const { ProxySessionError } = await import('../src/main/network/proxy-session')
+    fetchMock.mockRejectedValueOnce(new ProxySessionError('SOCKS 代理配置失败：boom'))
+
+    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    expect(err.code).toBe('network')
+    expect(err.message).toContain('ERR_PROXY_CONFIG_FAILED')
+  })
+
+  it('does not misclassify HTTP errors or invalid JSON as transport failures', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { message: 'keyword is required' } }, 400))
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'http' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    fetchMock.mockResolvedValueOnce(new Response('not json', { status: 200 }))
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'invalid_response' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    // A remote error body quoting a Chromium error must not trigger a retry.
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { message: 'net::ERR_PROXY_CONNECTION_FAILED' } }, 400))
+    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'http' })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })

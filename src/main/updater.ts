@@ -5,6 +5,7 @@ import { autoUpdater } from 'electron-updater'
 import type { ProgressInfo, UpdateInfo } from 'electron-updater'
 import { logger } from './logger'
 import { getSetting } from './settings'
+import { applyProxyToSession } from './network/proxy-session'
 import { GITHUB_REPO_URL, isNewerVersion, normalizeVersion, type UpdateState } from '../shared/updater'
 import { errorMessage } from '../shared/utils'
 
@@ -176,6 +177,15 @@ export function initUpdater(): void {
   }, STARTUP_CHECK_DELAY_MS)
 }
 
+/**
+ * electron-updater uses its own in-memory `electron-updater` session for every
+ * request (feed, installer, blockmap). Align it with the current SOCKS setting
+ * before each operation; the shared helper de-duplicates unchanged signatures.
+ */
+function applyUpdaterProxy(): Promise<void> {
+  return applyProxyToSession(autoUpdater.netSession, 'updater')
+}
+
 /** Query GitHub for a newer release. `manual` checks always surface errors. */
 export async function checkForUpdates(manual = false): Promise<UpdateState> {
   if (!isSupportedBuild()) {
@@ -187,6 +197,7 @@ export async function checkForUpdates(manual = false): Promise<UpdateState> {
 
   setState({ status: 'checking', manual, error: undefined })
   try {
+    await applyUpdaterProxy()
     const result = await autoUpdater.checkForUpdates()
     if (!result) {
       setState({ status: 'error', error: 'no update information available' })
@@ -223,6 +234,7 @@ export async function downloadUpdate(): Promise<UpdateState> {
 
   setState({ status: 'downloading', progress: state.progress ?? 0, error: undefined })
   try {
+    await applyUpdaterProxy()
     await autoUpdater.downloadUpdate()
   } catch (err) {
     // A manual retry after a failed check lands here when there is nothing to
