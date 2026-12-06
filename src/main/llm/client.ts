@@ -1,4 +1,5 @@
 import type { SmartSearchSettings } from '../../shared/types'
+import { SMART_SEARCH_LLM_ENDPOINT, SMART_SEARCH_LLM_MODEL } from '../../shared/smart-search'
 import type { ChatMessage, ChatOptions, LLMResponse } from './types'
 import { createAbortError, throwIfAborted } from '../browser/abort'
 import { logger } from '../logger'
@@ -6,6 +7,8 @@ import { logger } from '../logger'
 const DEFAULT_TIMEOUT = 60000
 /** Deterministic JSON extraction; no longer user-configurable. */
 const DEFAULT_TEMPERATURE = 0
+/** Both prompts ask for a short JSON object; cap runaway output. */
+const DEFAULT_MAX_TOKENS = 1024
 
 class EmptyLLMResponseError extends Error {
   constructor(message: string) {
@@ -31,20 +34,6 @@ interface LLMApiResponse {
   }
 }
 
-/**
- * Accept both the provider root (`https://api.deepseek.com`), the OpenAI-style
- * versioned root (`https://api.deepseek.com/v1`), and an already-complete
- * `/chat/completions` endpoint. Avoids the doubled `/chat/completions` URL that
- * previously produced empty-looking responses.
- */
-function buildChatUrl(apiBaseUrl: string): string {
-  const trimmed = apiBaseUrl.trim().replace(/\/+$/, '')
-  if (/\/chat\/completions$/i.test(trimmed)) {
-    return trimmed
-  }
-  return `${trimmed}/chat/completions`
-}
-
 export class LLMClient {
   private settings: SmartSearchSettings
 
@@ -53,29 +42,32 @@ export class LLMClient {
   }
 
   async chat(messages: ChatMessage[], options?: ChatOptions): Promise<LLMResponse> {
+    const effective: ChatOptions = {
+      ...options,
+      maxTokens: options?.maxTokens ?? DEFAULT_MAX_TOKENS
+    }
     try {
-      return await this.request(messages, options)
+      return await this.request(messages, effective)
     } catch (err) {
-      // Some reasoning models (DeepSeek R1 / V4 flash) spend their completion
-      // budget on reasoning when `max_tokens` is small, leaving `content`
-      // empty. Retry once without the cap so the model has room for its final
-      // JSON answer.
-      if (err instanceof EmptyLLMResponseError && options?.maxTokens !== undefined) {
+      // A truncated or empty JSON answer may be caused by the cap (or by a
+      // reasoning model spending its budget on thinking). Retry once without
+      // the cap so the model has room for its final JSON answer.
+      if (err instanceof EmptyLLMResponseError && effective.maxTokens !== undefined) {
         logger.warn('llm.client', 'empty response with max_tokens cap, retrying without cap', {
-          model: this.settings.model,
-          previousMaxTokens: options.maxTokens
+          model: SMART_SEARCH_LLM_MODEL,
+          previousMaxTokens: effective.maxTokens
         })
-        return await this.request(messages, { ...options, maxTokens: undefined })
+        return await this.request(messages, { ...effective, maxTokens: undefined })
       }
       throw err
     }
   }
 
   private async request(messages: ChatMessage[], options?: ChatOptions): Promise<LLMResponse> {
-    const url = buildChatUrl(this.settings.apiBaseUrl)
+    const url = SMART_SEARCH_LLM_ENDPOINT
     const startedAt = Date.now()
     logger.debug('llm.client', 'chat request start', {
-      model: this.settings.model,
+      model: SMART_SEARCH_LLM_MODEL,
       url,
       messageCount: messages.length,
       promptCharacters: messages.reduce((total, m) => total + m.content.length, 0),
@@ -83,9 +75,14 @@ export class LLMClient {
     })
 
     const body: Record<string, unknown> = {
-      model: this.settings.model,
+      model: SMART_SEARCH_LLM_MODEL,
       messages: messages.map(m => ({ role: m.role, content: m.content })),
-      temperature: options?.temperature ?? DEFAULT_TEMPERATURE
+      temperature: options?.temperature ?? DEFAULT_TEMPERATURE,
+      // hy4-flash defaults to deep thinking; reasoning tokens count against
+      // completion_tokens and add seconds to these short extraction answers.
+      thinking: { type: 'disabled' },
+      // Both prompts explicitly ask for one JSON object; avoid prose/fences.
+      response_format: { type: 'json_object' }
     }
     if (options?.maxTokens !== undefined) {
       body.max_tokens = options.maxTokens
@@ -113,14 +110,14 @@ export class LLMClient {
       })
 
       logger.debug('llm.client', 'chat request response', {
-        model: this.settings.model,
+        model: SMART_SEARCH_LLM_MODEL,
         status: response.status,
         durationMs: Date.now() - startedAt
       })
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => 'Unknown error')
-        logger.warn('llm.client', 'chat request failed', { model: this.settings.model, status: response.status, errorText: errorText.slice(0, 500) })
+        logger.warn('llm.client', 'chat request failed', { model: SMART_SEARCH_LLM_MODEL, status: response.status, errorText: errorText.slice(0, 500) })
         throw new Error(`LLM API error ${response.status}: ${errorText}`)
       }
 
@@ -143,7 +140,7 @@ export class LLMClient {
       // OpenAI-compatible fallback for providers that put the final answer in
       // `reasoning_content` while leaving `content` empty.
       if (!content && typeof choice?.message?.reasoning_content === 'string') {
-        logger.debug('llm.client', 'content empty, falling back to reasoning_content', { model: this.settings.model })
+        logger.debug('llm.client', 'content empty, falling back to reasoning_content', { model: SMART_SEARCH_LLM_MODEL })
         content = choice.message.reasoning_content.trim()
       }
 
@@ -154,7 +151,7 @@ export class LLMClient {
       }
 
       logger.debug('llm.client', 'chat request complete', {
-        model: this.settings.model,
+        model: SMART_SEARCH_LLM_MODEL,
         contentCharacters: content.length,
         durationMs: Date.now() - startedAt
       })
@@ -170,7 +167,7 @@ export class LLMClient {
     } catch (err) {
       if (externalSignal?.aborted) {
         logger.debug('llm.client', 'chat request cancelled by caller', {
-          model: this.settings.model,
+          model: SMART_SEARCH_LLM_MODEL,
           durationMs: Date.now() - startedAt
         })
         throw createAbortError()

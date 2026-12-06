@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import type { Settings, BarcodeProvider, SettingsTransferResult } from './electron-api'
 import type { ApifySettings, FeishuSettings, SmartSearchSite } from '../../shared/types'
 import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
-import { DEFAULT_SMART_SEARCH_SETTINGS, SMART_SEARCH_SITE_LABELS, SMART_SEARCH_SITES } from '../../shared/smart-search'
+import { SMART_SEARCH_LLM_ENDPOINT, SMART_SEARCH_LLM_MODEL, SMART_SEARCH_SITE_LABELS, SMART_SEARCH_SITES } from '../../shared/smart-search'
 import { cookieNames, parseCookieInput } from '../../shared/smart-search-cookies'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
@@ -32,9 +32,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
   const [proxyHost, setProxyHost] = useState('')
   const [proxyPort, setProxyPort] = useState(1080)
   const [barcodeProviders, setBarcodeProviders] = useState<BarcodeProvider[]>(DEFAULT_BARCODE_PROVIDERS)
-  const [llmApiBaseUrl, setLlmApiBaseUrl] = useState(DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl)
   const [llmApiKey, setLlmApiKey] = useState('')
-  const [llmModel, setLlmModel] = useState(DEFAULT_SMART_SEARCH_SETTINGS.model)
   const [smartSites, setSmartSites] = useState<SmartSearchSite[]>([])
   const [cookieInput, setCookieInput] = useState('')
   const [cookieDirty, setCookieDirty] = useState(false)
@@ -94,9 +92,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     setProxyPort(settings.proxyPort || 1080)
     setBarcodeProviders(settings.barcodeProviders ?? DEFAULT_BARCODE_PROVIDERS)
     const smart = settings.llm
-    setLlmApiBaseUrl(smart?.apiBaseUrl || DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl)
     setLlmApiKey(smart?.apiKey || '')
-    setLlmModel(smart?.model || DEFAULT_SMART_SEARCH_SETTINGS.model)
     setSmartSites(smart?.sites ?? [])
     setCookieInput('')
     setCookieDirty(false)
@@ -181,9 +177,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
         apify,
         feishu,
         llm: {
-          apiBaseUrl: llmApiBaseUrl,
           apiKey: llmApiKey,
-          model: llmModel,
           sites: smartSites
         }
       }
@@ -197,7 +191,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
         values.smartSearchCookies = next
       }
       await window.electronAPI.updateSettings(values)
-      window.electronAPI.log('debug', 'settings', 'settings saved', { llmModel, llmApiBaseUrl, smartSiteCount: smartSites.length })
+      window.electronAPI.log('debug', 'settings', 'settings saved', { smartSiteCount: smartSites.length })
       onSettingsCommitted?.()
       // Saving is the commit action: close the panel right away (a success
       // toast would vanish with it anyway). Failures keep the panel open with
@@ -697,20 +691,6 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
             </div>
             <div className="st-field">
               <label className="st-label">
-                <span className="st-label-icon">◈</span> {t('llm.apiBaseUrl')}
-              </label>
-              <input
-                type="text"
-                className="st-input"
-                data-field="smart-search-api-base-url"
-                value={llmApiBaseUrl}
-                onChange={e => setLlmApiBaseUrl(e.target.value)}
-                placeholder={DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl}
-              />
-              <div className="st-field-hint">{t('llm.apiBaseUrlHint')}</div>
-            </div>
-            <div className="st-field">
-              <label className="st-label">
                 <span className="st-label-icon">◈</span> {t('llm.apiKey')}
               </label>
               <input
@@ -721,19 +701,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                 onChange={e => setLlmApiKey(e.target.value)}
                 placeholder="sk-..."
               />
-            </div>
-            <div className="st-field">
-              <label className="st-label">
-                <span className="st-label-icon">◈</span> {t('llm.model')}
-              </label>
-              <input
-                type="text"
-                className="st-input"
-                data-field="smart-search-model"
-                value={llmModel}
-                onChange={e => setLlmModel(e.target.value)}
-                placeholder={DEFAULT_SMART_SEARCH_SETTINGS.model}
-              />
+              <div className="st-field-hint">{t('llm.endpointHint')}（{SMART_SEARCH_LLM_ENDPOINT}，{SMART_SEARCH_LLM_MODEL}）</div>
             </div>
             <div className="st-deco-divider">
               <div className="st-deco-line"></div>

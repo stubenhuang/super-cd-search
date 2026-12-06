@@ -27,9 +27,7 @@ export const mocks = {
 }
 
 export const fullLlmSettings: SmartSearchSettings = {
-  apiBaseUrl: 'https://api.example.com/v1',
   apiKey: 'key',
-  model: 'model',
   sites: ['kojima', 'cdjapan']
 }
 

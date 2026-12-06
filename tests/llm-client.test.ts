@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { LLMClient } from '../src/main/llm/client'
+import { SMART_SEARCH_LLM_ENDPOINT, SMART_SEARCH_LLM_MODEL } from '../src/shared/smart-search'
 
 const baseSettings = {
-  apiBaseUrl: 'https://llm.example.com/v1',
   apiKey: 'secret-key',
-  model: 'test-model',
   sites: ['kojima', 'cdjapan']
 }
 
@@ -37,7 +36,7 @@ describe('LLMClient', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, options] = fetchMock.mock.calls[0]
-    expect(url).toBe('https://llm.example.com/v1/chat/completions')
+    expect(url).toBe(SMART_SEARCH_LLM_ENDPOINT)
     expect(options.method).toBe('POST')
     expect(options.headers).toMatchObject({
       'Content-Type': 'application/json',
@@ -45,16 +44,18 @@ describe('LLMClient', () => {
     })
     const body = JSON.parse(options.body)
     expect(body).toMatchObject({
-      model: 'test-model',
+      model: SMART_SEARCH_LLM_MODEL,
       temperature: 0.7,
       max_tokens: 100,
+      thinking: { type: 'disabled' },
+      response_format: { type: 'json_object' },
       messages: [{ role: 'user', content: 'hi' }]
     })
     expect(result.content).toBe('{"name":"Album"}')
     expect(result.usage).toEqual({ promptTokens: 10, completionTokens: 5, totalTokens: 15 })
   })
 
-  it('uses a fixed temperature of 0 and omits max_tokens by default', async () => {
+  it('uses fixed temperature/json mode and a default max_tokens cap', async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
     )
@@ -62,16 +63,23 @@ describe('LLMClient', () => {
     await client.chat([{ role: 'system', content: 'be nice' }])
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(body.temperature).toBe(0)
-    expect(body.max_tokens).toBeUndefined()
+    expect(body.max_tokens).toBe(1024)
+    expect(body.thinking).toEqual({ type: 'disabled' })
+    expect(body.response_format).toEqual({ type: 'json_object' })
   })
 
-  it('accepts an already-complete /chat/completions base URL without doubling it', async () => {
+  it('ignores legacy endpoint/model fields left in stored settings', async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
     )
-    const client = new LLMClient({ ...baseSettings, apiBaseUrl: 'https://api.deepseek.com/chat/completions/' })
+    const client = new LLMClient({
+      ...baseSettings,
+      apiBaseUrl: 'https://api.deepseek.com/chat/completions/',
+      model: 'gpt-4o-mini'
+    } as never)
     await client.chat([{ role: 'user', content: 'x' }])
-    expect(fetchMock.mock.calls[0][0]).toBe('https://api.deepseek.com/chat/completions')
+    expect(fetchMock.mock.calls[0][0]).toBe(SMART_SEARCH_LLM_ENDPOINT)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe(SMART_SEARCH_LLM_MODEL)
   })
 
   it('falls back to reasoning_content when DeepSeek leaves content empty', async () => {
@@ -109,6 +117,27 @@ describe('LLMClient', () => {
     expect(result.content).toBe('{"ok":true}')
   })
 
+  it('drops the default cap once when no maxTokens option was given', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ choices: [{ message: { content: '' }, finish_reason: 'length' }] }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), { status: 200 })
+      )
+
+    const client = new LLMClient(baseSettings)
+    const result = await client.chat([{ role: 'user', content: 'x' }])
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).max_tokens).toBe(1024)
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).max_tokens).toBeUndefined()
+    expect(result.content).toBe('{"ok":true}')
+  })
+
   it('reports usage as undefined when the API omits it', async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 })
@@ -127,7 +156,10 @@ describe('LLMClient', () => {
   })
 
   it('throws on empty response content', async () => {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: '' } }] }), { status: 200 }))
+    // A fresh Response per retry: a consumed body cannot be read twice.
+    fetchMock.mockImplementation(() => Promise.resolve(
+      new Response(JSON.stringify({ choices: [{ message: { content: '' } }] }), { status: 200 })
+    ))
     const client = new LLMClient(baseSettings)
     await expect(client.chat([{ role: 'user', content: 'x' }])).rejects.toThrow('Empty response from LLM')
   })

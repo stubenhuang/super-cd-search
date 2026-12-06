@@ -101,13 +101,12 @@ export interface ApifySettings {
 }
 
 /**
- * 智能搜索配置: an OpenAI-compatible chat endpoint plus the web sources it may
- * fetch. Stored under the legacy `llm` settings key so backups/IPC stay stable.
+ * 智能搜索配置: only the API key and the web sources it may fetch. The TokenHub
+ * endpoint and model are fixed in shared/smart-search.ts. Stored under the
+ * legacy `llm` settings key so backups/IPC stay stable.
  */
 export interface SmartSearchSettings {
-  apiBaseUrl: string
   apiKey: string
-  model: string
   /** Web sources to fetch; an empty list disables the channel (gating). */
   sites: SmartSearchSite[]
 }

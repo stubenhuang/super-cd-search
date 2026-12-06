@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   SMART_SEARCH_SITES,
   SMART_SEARCH_SITE_LABELS,
+  SMART_SEARCH_LLM_ENDPOINT,
+  SMART_SEARCH_LLM_MODEL,
   LEGACY_SMART_SEARCH_SITES,
   HIGH_CONFIDENCE_THRESHOLD,
   isHighConfidence,
@@ -13,9 +15,7 @@ import {
 import type { SmartSearchSettings } from '../src/shared/types'
 
 const configured: SmartSearchSettings = {
-  apiBaseUrl: 'https://api.example.com/v1',
   apiKey: 'secret',
-  model: 'model-x',
   sites: ['kojima', 'cdjapan']
 }
 
@@ -32,13 +32,10 @@ describe('smart-search constants', () => {
     expect(LEGACY_SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan'])
   })
 
-  it('defaults to no sites and a ready-to-edit OpenAI-compatible endpoint', () => {
-    expect(DEFAULT_SMART_SEARCH_SETTINGS).toEqual({
-      apiBaseUrl: 'https://api.openai.com/v1',
-      apiKey: '',
-      model: 'gpt-4o-mini',
-      sites: []
-    })
+  it('defaults to no sites and no API key, with fixed endpoint/model constants', () => {
+    expect(DEFAULT_SMART_SEARCH_SETTINGS).toEqual({ apiKey: '', sites: [] })
+    expect(SMART_SEARCH_LLM_ENDPOINT).toBe('https://tokenhub.tencentmaas.com/v1/chat/completions')
+    expect(SMART_SEARCH_LLM_MODEL).toBe('hy4-flash')
     expect(isSmartSearchSitesConfigured(DEFAULT_SMART_SEARCH_SETTINGS)).toBe(false)
     expect(isSmartSearchApiConfigured(DEFAULT_SMART_SEARCH_SETTINGS)).toBe(false)
   })
@@ -81,7 +78,7 @@ describe('resolveSmartSearchSettings', () => {
     expect(resolveSmartSearchSettings(configured)).toEqual(configured)
   })
 
-  it('fills defaults for missing or blank strings while keeping unknown fields out', () => {
+  it('projects old shapes to key + folded sites, leaving unknown fields out', () => {
     expect(resolveSmartSearchSettings({
       apiBaseUrl: '   ',
       apiKey: '',
@@ -90,10 +87,13 @@ describe('resolveSmartSearchSettings', () => {
       enabled: true,
       platformEnabled: { kojima: false }
     })).toEqual(DEFAULT_SMART_SEARCH_SETTINGS)
-    expect(resolveSmartSearchSettings({ model: 'custom' })).toEqual({
-      ...DEFAULT_SMART_SEARCH_SETTINGS,
-      model: 'custom'
-    })
+    expect(resolveSmartSearchSettings({
+      apiBaseUrl: 'https://api.example.com/v1',
+      apiKey: 'legacy-key',
+      model: 'gpt-test',
+      enabled: true,
+      platformEnabled: { cdjapan: false }
+    })).toEqual({ apiKey: 'legacy-key', sites: ['kojima'] })
   })
 
   it('normalizes sites to canonical order, de-duplicates and drops unknown ids', () => {
@@ -160,9 +160,9 @@ describe('resolveSmartSearchSettings', () => {
 
   it('returns an independent object and never mutates the input', () => {
     const raw = {
-      apiBaseUrl: configured.apiBaseUrl,
+      apiBaseUrl: 'https://api.example.com/v1',
       apiKey: configured.apiKey,
-      model: configured.model,
+      model: 'model-x',
       sites: ['cdjapan', 'kojima', 'unknown']
     }
     const snapshot = { ...raw, sites: [...raw.sites] }
@@ -170,6 +170,7 @@ describe('resolveSmartSearchSettings', () => {
 
     expect(resolved).not.toBe(raw)
     expect(resolved.sites).not.toBe(raw.sites)
+    expect(resolved).toEqual({ apiKey: 'secret', sites: ['kojima', 'cdjapan'] })
     expect(raw).toEqual(snapshot)
     resolved.sites.push('kojima')
     expect(raw).toEqual(snapshot)
@@ -177,14 +178,11 @@ describe('resolveSmartSearchSettings', () => {
 })
 
 describe('isSmartSearchApiConfigured', () => {
-  it('requires base URL, key and model to all be non-blank', () => {
+  it('requires only a non-blank API key', () => {
     expect(isSmartSearchApiConfigured(configured)).toBe(true)
     expect(isSmartSearchApiConfigured({ ...configured, sites: [] })).toBe(true)
-    expect(isSmartSearchApiConfigured({ ...configured, apiBaseUrl: '' })).toBe(false)
-    expect(isSmartSearchApiConfigured({ ...configured, apiBaseUrl: '  ' })).toBe(false)
     expect(isSmartSearchApiConfigured({ ...configured, apiKey: '' })).toBe(false)
     expect(isSmartSearchApiConfigured({ ...configured, apiKey: '  ' })).toBe(false)
-    expect(isSmartSearchApiConfigured({ ...configured, model: '  ' })).toBe(false)
   })
 
   it('tolerates a missing settings object', () => {

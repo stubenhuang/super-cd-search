@@ -6,7 +6,7 @@ import { hostname, userInfo } from 'os'
 import electronStore from 'electron-store'
 import type { Settings, SmartSearchSettings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
 import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, BARCODE_PROVIDERS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
-import { DEFAULT_SMART_SEARCH_SETTINGS, resolveSmartSearchSettings } from '../../shared/smart-search'
+import { resolveSmartSearchSettings } from '../../shared/smart-search'
 import { normalizeSmartSearchCookies } from '../../shared/smart-search-cookies'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
@@ -36,13 +36,12 @@ const schema = {
   autoUpdateEnabled: { type: 'boolean' as const, default: true },
   /** Seller accounts for the 上架 page; no credentials are stored here. */
   listingAccounts: { type: 'array' as const, default: [] },
-  /** Stored under the legacy `llm` key; read-time normalization handles old shapes. */
+  /** Stored under the legacy `llm` key; read-time normalization handles old shapes.
+   * Endpoint and model are fixed in code, so only key + sites are stored. */
   llm: {
     type: 'object' as const,
     properties: {
-      apiBaseUrl: { type: 'string' as const, default: DEFAULT_SMART_SEARCH_SETTINGS.apiBaseUrl },
       apiKey: { type: 'string' as const, default: '' },
-      model: { type: 'string' as const, default: DEFAULT_SMART_SEARCH_SETTINGS.model },
       sites: { type: 'array' as const, default: [] }
     },
     default: {}

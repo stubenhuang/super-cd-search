@@ -8,9 +8,7 @@
  *     [--proxy=127.0.0.1:1080] [--quiet]
  *
  * Env (keeps credentials out of the repo):
- *   TOKENHUB_API_KEY   required
- *   LLM_API_BASE_URL   default https://api.hunyuan.cloud.tencent.com/v1
- *   LLM_MODEL          default hy4-flash
+ *   TOKENHUB_API_KEY   required; endpoint/model are fixed in shared/smart-search.ts
  *
  * Debug logs go to stdout; the final BENCH line is always printed.
  */
@@ -71,8 +69,6 @@ const bench = await import(pathToFileURL(outfile).href)
 
 bench.initLogger({ level: quiet ? 'warn' : 'debug' })
 bench.setSetting('llm', {
-  apiBaseUrl: process.env.LLM_API_BASE_URL ?? 'https://api.hunyuan.cloud.tencent.com/v1',
-  model: process.env.LLM_MODEL ?? 'hy4-flash',
   apiKey,
   sites: sitesArg === 'all' ? [...bench.SMART_SEARCH_SITES] : sitesArg.split(',').map(s => s.trim()).filter(Boolean)
 })

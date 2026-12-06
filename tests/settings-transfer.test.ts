@@ -16,9 +16,7 @@ const settings: Settings = {
   proxyHost: '127.0.0.1',
   proxyPort: 8080,
   llm: {
-    apiBaseUrl: 'https://api.example.com/v1',
     apiKey: 'llm-secret-key',
-    model: 'model',
     sites: ['kojima', 'cdjapan']
   },
   smartSearchCookies: { 'www.suruga-ya.jp': { cf_clearance: 'clearance-value' } },

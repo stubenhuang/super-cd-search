@@ -40,9 +40,7 @@ vi.mock('../src/main/settings', () => ({
 /** Settings that let every gated source through (smart search/proxy and API credentials). */
 const openGate: Record<string, unknown> = {
   llm: {
-    apiBaseUrl: 'https://api.example.com/v1',
     apiKey: 'key',
-    model: 'model',
     sites: ['kojima', 'cdjapan']
   },
   proxyEnabled: true,
