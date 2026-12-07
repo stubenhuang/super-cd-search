@@ -4,10 +4,11 @@ import { errorMessage } from '../../shared/utils'
 import { logger } from '../logger'
 
 /**
- * Port of `image_test/square_image.py` make_square() for Feishu 入库 covers:
+ * Port of `image_test/square_image.py` make_square() for 1:1 covers:
  * no crop, no stretch — pad the shorter side with pure white, centered.
- * Only the upload bytes are transformed; UI thumbnails and the 上架 cover
- * injector keep using the original aspect ratio.
+ * Both upload-like exits share it: 入库 bytes before they enter Feishu
+ * (media.ts) and 上架 file-chooser injection (listing/cover-injector.ts).
+ * UI thumbnails keep the original aspect ratio.
  */
 
 /** Longest side before padding; the squared cover is at most 800 × 800. */

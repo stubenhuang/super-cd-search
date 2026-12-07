@@ -14,9 +14,11 @@ import { loadAttachmentImage } from './attachment-image'
  * Small JPEG thumbnails of Feishu attachment covers for the 上架 list/drawer.
  *
  * `loadAttachmentImage` stays untouched: the cover injector still gets the
- * original bytes and writes nothing to disk. Here the ORIGINAL bytes are stored
- * under a namespaced key in the shared image-cache (one file per token, shared
- * across sizes), while resized results live in a bounded memory LRU.
+ * attachment bytes from Feishu and writes nothing to disk (it squares them
+ * in memory before injection, see listing/cover-injector.ts). Here the ORIGINAL
+ * bytes are stored under a namespaced key in the shared image-cache (one file
+ * per token, shared across sizes), while resized results live in a bounded
+ * memory LRU.
  */
 const CACHE_MAX = 200
 const DEFAULT_SIZE = 160

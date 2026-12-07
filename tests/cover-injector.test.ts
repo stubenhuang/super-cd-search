@@ -3,9 +3,11 @@ import { dialog } from 'electron'
 import type { WebContents } from 'electron'
 import type { ListingCoverContext, ListingCoverProgress } from '../src/shared/listing'
 
-const { mockFetchImageBuffer, mockLoadAttachmentImage } = vi.hoisted(() => ({
+const { mockFetchImageBuffer, mockLoadAttachmentImage, mockSquareCoverImage, mockResolveCoverSource } = vi.hoisted(() => ({
   mockFetchImageBuffer: vi.fn(),
-  mockLoadAttachmentImage: vi.fn()
+  mockLoadAttachmentImage: vi.fn(),
+  mockSquareCoverImage: vi.fn(),
+  mockResolveCoverSource: vi.fn()
 }))
 
 vi.mock('../src/main/image', () => ({
@@ -15,6 +17,13 @@ vi.mock('../src/main/image', () => ({
 
 vi.mock('../src/main/feishu/attachment-image', () => ({
   loadAttachmentImage: mockLoadAttachmentImage
+}))
+
+// Keep the real constants/pure helpers; only the nativeImage-backed decode is
+// stubbed so these tests stay independent of Electron's pixel algorithm.
+vi.mock('../src/main/feishu/cover-square', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/main/feishu/cover-square')>(),
+  squareCoverImage: mockSquareCoverImage
 }))
 
 vi.mock('../src/main/logger', () => ({
@@ -91,6 +100,27 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
 
+/** Shape returned by the real squareCoverImage for a padded cover. */
+function squared(bytes: string, overrides: Record<string, unknown> = {}) {
+  return {
+    bytes: Buffer.from(bytes),
+    mimeType: 'image/jpeg',
+    width: 600,
+    height: 400,
+    side: 800,
+    resized: false,
+    padded: true,
+    ...overrides
+  }
+}
+
+function injectedPayload(dbg: FakeWc['dbg']): Record<string, unknown> {
+  const call = dbg.sendCommand.mock.calls.find(([method]) => method === 'Runtime.callFunctionOn')
+  expect(call).toBeDefined()
+  const params = call?.[1] as { arguments: Array<{ value: Record<string, unknown> }> }
+  return params.arguments[0].value
+}
+
 /** The CDP wrapper always passes three args, so match by method + params. */
 function interceptCalls(dbg: FakeWc['dbg']): Array<{ enabled?: boolean; cancel?: boolean }> {
   return dbg.sendCommand.mock.calls
@@ -109,6 +139,12 @@ beforeEach(() => {
     mimeType: 'image/jpeg'
   })
   mockLoadAttachmentImage.mockResolvedValue(null)
+  // vi.clearAllMocks() keeps implementations: reset these explicitly so a
+  // previous case's squared bytes / fresh token never leak into the next one.
+  mockSquareCoverImage.mockReset()
+  mockSquareCoverImage.mockReturnValue(null)
+  mockResolveCoverSource.mockReset()
+  mockResolveCoverSource.mockResolvedValue(undefined)
   vi.mocked(dialog.showOpenDialog).mockResolvedValue({
     canceled: false,
     filePaths: ['/tmp/manual.jpg']
@@ -410,6 +446,198 @@ describe('zero-disk cover injection', () => {
       expect(hasMethod(dbg, 'Runtime.callFunctionOn')).toBe(true)
     }, { timeout: 2000 })
     expect(dialog.showOpenDialog).not.toHaveBeenCalled()
+    detachCoverInjector(wc)
+  })
+})
+
+describe('1:1 cover injection and current-row cover source', () => {
+  const attachmentContext: ListingCoverContext = {
+    catalogNumber: 'NF-1',
+    coverUrl: null,
+    attachmentToken: 'tok_1',
+    tabId: 'tab-1'
+  }
+
+  it('squares a non-1:1 URL cover without adding progress phases', async () => {
+    mockSquareCoverImage.mockReturnValue(squared('square-jpeg'))
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    const frames: ListingCoverProgress[] = []
+    attachCoverInjector(wc, 'tab-1', () => context, frame => frames.push(frame))
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 80 })
+    await vi.waitFor(() => {
+      expect(frames.some(frame => frame.phase === 'done')).toBe(true)
+    }, { timeout: 2000 })
+
+    expect(mockSquareCoverImage).toHaveBeenCalledWith(Buffer.from('img'), 800)
+    const payload = injectedPayload(dbg)
+    expect(payload.base64).toBe(Buffer.from('square-jpeg').toString('base64'))
+    expect(payload.mimeType).toBe('image/jpeg')
+    expect(payload.name).toBe('SICP-6480-1.jpg')
+    expect(frames.map(frame => frame.phase)).toEqual(['start', 'downloading', 'injecting', 'done'])
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
+    detachCoverInjector(wc)
+  })
+
+  it('squares a non-square Feishu attachment too', async () => {
+    mockLoadAttachmentImage.mockResolvedValue({
+      buffer: Buffer.from('local-cover'), mimeType: 'image/png'
+    })
+    mockSquareCoverImage.mockReturnValue(squared('squared-attachment'))
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    const frames: ListingCoverProgress[] = []
+    attachCoverInjector(wc, 'tab-1', () => attachmentContext, frame => frames.push(frame))
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 81 })
+    await vi.waitFor(() => {
+      expect(frames.some(frame => frame.phase === 'done')).toBe(true)
+    }, { timeout: 2000 })
+
+    const payload = injectedPayload(dbg)
+    expect(payload.base64).toBe(Buffer.from('squared-attachment').toString('base64'))
+    expect(payload.mimeType).toBe('image/jpeg')
+    expect(payload.name).toBe('NF-1.jpg')
+    expect(mockFetchImageBuffer).not.toHaveBeenCalled()
+    expect(frames.map(frame => frame.phase)).toEqual(['start', 'attachment', 'injecting', 'done'])
+    detachCoverInjector(wc)
+  })
+
+  it('reuses original bytes for an already 1:1 cover (no second encode)', async () => {
+    mockLoadAttachmentImage.mockResolvedValue({
+      buffer: Buffer.from('local-cover'), mimeType: 'image/png'
+    })
+    mockSquareCoverImage.mockReturnValue(squared('re-encoded', { resized: false, padded: false }))
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => attachmentContext)
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 82 })
+    await flush()
+
+    const payload = injectedPayload(dbg)
+    expect(payload.base64).toBe(Buffer.from('local-cover').toString('base64'))
+    expect(payload.mimeType).toBe('image/png')
+    expect(payload.name).toBe('NF-1.png')
+    detachCoverInjector(wc)
+  })
+
+  it('falls back to original bytes when squaring throws', async () => {
+    mockSquareCoverImage.mockImplementation(() => { throw new Error('nativeImage decode failed') })
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => context)
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 83 })
+    await flush()
+
+    expect(injectedPayload(dbg).base64).toBe(Buffer.from('img').toString('base64'))
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
+    detachCoverInjector(wc)
+  })
+
+  it('prefers the current Feishu row token over a stale bound context', async () => {
+    const stale: ListingCoverContext = { ...context, attachmentToken: 'tok_stale' }
+    mockResolveCoverSource.mockResolvedValue({ attachmentToken: 'tok_fresh', coverUrl: null })
+    mockLoadAttachmentImage.mockResolvedValue({
+      buffer: Buffer.from('fresh-cover'), mimeType: 'image/webp'
+    })
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => stale, undefined, mockResolveCoverSource)
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 84 })
+    await flush()
+
+    expect(mockResolveCoverSource).toHaveBeenCalledWith(stale.catalogNumber)
+    expect(mockLoadAttachmentImage).toHaveBeenCalledWith('tok_fresh')
+    expect(mockFetchImageBuffer).not.toHaveBeenCalled()
+    expect(injectedPayload(dbg).base64).toBe(Buffer.from('fresh-cover').toString('base64'))
+    // The context object owned by the IPC layer must never be mutated.
+    expect(stale.attachmentToken).toBe('tok_stale')
+    expect(stale.coverUrl).toBe(context.coverUrl)
+    detachCoverInjector(wc)
+  })
+
+  it('uses the current row URL when that row has no attachment', async () => {
+    const old: ListingCoverContext = {
+      catalogNumber: 'NF-3', coverUrl: null, attachmentToken: 'tok_old', tabId: 'tab-1'
+    }
+    mockResolveCoverSource.mockResolvedValue({
+      attachmentToken: null, coverUrl: 'https://img.example/new.jpg'
+    })
+    mockFetchImageBuffer.mockResolvedValue({
+      buffer: Buffer.from('new-url-cover'), mimeType: 'image/jpeg'
+    })
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    const frames: ListingCoverProgress[] = []
+    attachCoverInjector(wc, 'tab-1', () => old, frame => frames.push(frame), mockResolveCoverSource)
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 85 })
+    await vi.waitFor(() => {
+      expect(frames.some(frame => frame.phase === 'done')).toBe(true)
+    }, { timeout: 2000 })
+
+    expect(mockLoadAttachmentImage).not.toHaveBeenCalled()
+    expect(mockFetchImageBuffer).toHaveBeenCalledWith('https://img.example/new.jpg', false)
+    expect(injectedPayload(dbg).base64).toBe(Buffer.from('new-url-cover').toString('base64'))
+    expect(frames.map(frame => frame.phase)).toEqual(['start', 'downloading', 'injecting', 'done'])
+    detachCoverInjector(wc)
+  })
+
+  it('keeps the bound context when the source lookup fails', async () => {
+    mockResolveCoverSource.mockRejectedValue(new Error('lookup failed'))
+    mockLoadAttachmentImage.mockResolvedValue({
+      buffer: Buffer.from('bound-cover'), mimeType: 'image/png'
+    })
+    const bound: ListingCoverContext = { ...context, attachmentToken: 'tok_bound' }
+    const { wc, dbg, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, 'tab-1', () => bound, undefined, mockResolveCoverSource)
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 86 })
+    await flush()
+
+    expect(mockLoadAttachmentImage).toHaveBeenCalledWith('tok_bound')
+    expect(injectedPayload(dbg).base64).toBe(Buffer.from('bound-cover').toString('base64'))
+    detachCoverInjector(wc)
+  })
+
+  it('stops waiting for a slow source lookup and still injects', async () => {
+    vi.useFakeTimers()
+    try {
+      mockResolveCoverSource.mockImplementation(() => new Promise(() => {}))
+      mockLoadAttachmentImage.mockResolvedValue({
+        buffer: Buffer.from('bound'), mimeType: 'image/png'
+      })
+      const bound: ListingCoverContext = { ...context, attachmentToken: 'tok_bound' }
+      const { wc, dbg, emitMessage } = fakeWebContents()
+      attachCoverInjector(wc, 'tab-1', () => bound, undefined, mockResolveCoverSource)
+      await flush()
+
+      emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 87 })
+      await vi.advanceTimersByTimeAsync(2100)
+      await flush()
+
+      expect(mockLoadAttachmentImage).toHaveBeenCalledWith('tok_bound')
+      expect(injectedPayload(dbg).base64).toBe(Buffer.from('bound').toString('base64'))
+      detachCoverInjector(wc)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the two-argument attach form working', async () => {
+    const { wc, emitMessage } = fakeWebContents()
+    attachCoverInjector(wc, () => context)
+    await flush()
+
+    emitMessage('Page.fileChooserOpened', { mode: 'selectSingle', backendNodeId: 88 })
+    await flush()
+
+    expect(mockFetchImageBuffer).toHaveBeenCalledWith(context.coverUrl, false)
     detachCoverInjector(wc)
   })
 })

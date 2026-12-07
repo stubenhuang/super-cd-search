@@ -25,7 +25,7 @@ import { readListingTabs, writeListingTabs } from './tabs-store'
 import { attachCoverInjector, detachCoverInjector, resetCoverAutoFill } from './cover-injector'
 // The IPC module already imports this shell; ES module live bindings keep the
 // cycle safe because each side only touches the other's functions at call time.
-import { getListingCoverContext } from '../ipc/listing'
+import { getListingCoverContext, resolveCoverSource } from '../ipc/listing'
 
 interface TabEntry {
   tabId: string
@@ -322,6 +322,8 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
 
   // Zero-disk cover injection. Each tab owns its own wc.debugger; the cover
   // context arrives through a callback so no CDP state is shared across tabs.
+  // The current Feishu row is resolved at chooser time so a re-archive cannot
+  // leave a stale token / old CDN URL bound to this tab.
   // Progress frames are broadcast to the renderer; the channel carries the
   // tabId so the 上架 page can ignore frames from inactive tabs.
   attachCoverInjector(wc, tabId, (id) => {
@@ -336,7 +338,7 @@ function createTab(accountId: string, url: string, options: { tabId?: string; ti
     }
   }, (progress: ListingCoverProgress) => {
     broadcastToWindows(LISTING_COVER_PROGRESS_CHANNEL, progress)
-  })
+  }, resolveCoverSource)
 
   wc.on('will-navigate', (event, nextUrl) => {
     if (isAllowedListingUrl(nextUrl)) return

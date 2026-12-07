@@ -1,11 +1,13 @@
 import { app, dialog, type WebContents } from 'electron'
-import type {
-  ListingCoverContext,
-  ListingCoverProgress,
-  ListingCoverProgressPhase,
-  ListingCoverProgressReason
+import {
+  isValidFeishuFileToken,
+  type ListingCoverContext,
+  type ListingCoverProgress,
+  type ListingCoverProgressPhase,
+  type ListingCoverProgressReason
 } from '../../shared/listing'
 import { errorMessage } from '../../shared/utils'
+import { COVER_MAX_SIDE, squareCoverImage } from '../feishu/cover-square'
 import { loadAttachmentImage } from '../feishu/attachment-image'
 import { fetchImageBuffer } from '../image'
 import { logger } from '../logger'
@@ -13,10 +15,13 @@ import { logger } from '../logger'
 /**
  * Zero-disk cover injection for the 上架 (publish) WebContentsView tabs.
  *
- * We intercept the native file chooser via CDP, fetch the current product's
- * cover ORIGINAL bytes in memory (see `fetchImageBuffer`) and build a `File`
- * directly inside the page context with `atob` -> `Uint8Array` -> `File` ->
- * `DataTransfer` -> `input.files`. No image file is ever written to disk and
+ * We intercept the native file chooser via CDP, resolve the product's CURRENT
+ * cover source from Feishu (see `CoverSourceResolver`), fetch its bytes in
+ * memory and build a `File` directly inside the page context with `atob` ->
+ * `Uint8Array` -> `File` -> `DataTransfer` -> `input.files`. Whatever the
+ * source is, the bytes are squared 1:1 before injection (`squareForInjection`),
+ * using the same padding algorithm as the 入库 upload so the publish cover
+ * matches the image stored in Feishu. No image file is ever written to disk and
  * the userData/image-cache is bypassed entirely.
  *
  * Only the FIRST upload of a page/product is intercepted. Once that chooser
@@ -34,6 +39,8 @@ import { logger } from '../logger'
 const TAG = 'listing.cover'
 const PROTOCOL_VERSION = '1.3'
 const CDP_TIMEOUT_MS = 20000
+/** Hard budget for the current-row cover lookup; a slow Feishu read must not hold the chooser. */
+const COVER_SOURCE_TIMEOUT_MS = 2000
 const RECONNECT_DELAY_MS = 250
 /** Leave the native dialog usable long enough for a manual retry, then re-arm. */
 const FAILED_REARM_DELAY_MS = 8000
@@ -53,6 +60,15 @@ export type CoverContextProvider = (tabId: string) => ListingCoverContext | null
 
 /** Optional, injected by browser-shell so this module never imports the IPC layer. */
 export type CoverProgressEmitter = (progress: ListingCoverProgress) => void
+
+/** Authoritative cover cells of the current Feishu row for one catalog number. */
+export interface CoverSource {
+  attachmentToken: string | null
+  coverUrl: string | null
+}
+
+/** `undefined` means the lookup is unavailable/ambiguous; keep the bound context. */
+export type CoverSourceResolver = (catalogNumber: string) => Promise<CoverSource | undefined>
 
 interface ChooserParams {
   frameId?: string
@@ -88,6 +104,8 @@ interface InjectorState {
   rearmTimer?: ReturnType<typeof setTimeout>
   /** Set by browser-shell; absent in tests and in sandboxed views. */
   onProgress?: CoverProgressEmitter
+  /** Set by browser-shell; resolves the current Feishu row at chooser time. */
+  resolveCoverSource?: CoverSourceResolver
   onMessage: (...args: unknown[]) => void
   onDetach: (...args: unknown[]) => void
 }
@@ -151,6 +169,83 @@ function hostOf(raw: string): string {
     return new URL(raw).hostname
   } catch {
     return 'invalid'
+  }
+}
+
+/**
+ * Refresh the bound context from the CURRENT Feishu row at chooser time. The
+ * renderer's summary can lag behind a re-archive (5-minute caches, SWR,
+ * untrusted reads), which is exactly how an old CDN cover or an old attachment
+ * token reaches the injector. The lookup is bounded and never throws: on a
+ * timeout, a failure or `undefined` we keep the context untouched and follow
+ * the exact same path as before.
+ *
+ * A shallow copy is essential: `getListingCoverContext` returns the very object
+ * held by the IPC layer, so mutating it would leak one chooser's lookup into
+ * other tabs and later uploads. Both fields are replaced together — keeping a
+ * stale coverUrl alongside a fresh token would inject the old CDN image if the
+ * attachment download happened to fail.
+ */
+async function resolveCoverSourceForChooser(
+  state: InjectorState,
+  context: ListingCoverContext
+): Promise<ListingCoverContext> {
+  const resolve = state.resolveCoverSource
+  if (!resolve || !context.catalogNumber) return context
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const pending = Promise.resolve()
+      .then(() => resolve(context.catalogNumber))
+      .catch(err => {
+        logger.warn(TAG, 'cover source lookup threw', {
+          tabId: state.tabId, error: errorMessage(err)
+        })
+        return undefined
+      })
+    const source = await Promise.race([
+      pending,
+      new Promise<undefined>(r => {
+        timer = setTimeout(() => r(undefined), COVER_SOURCE_TIMEOUT_MS)
+      })
+    ])
+    if (!source || typeof source !== 'object') return context
+    const rawUrl = typeof source.coverUrl === 'string' ? source.coverUrl.trim() : ''
+    return {
+      ...context,
+      attachmentToken: isValidFeishuFileToken(source.attachmentToken) ? source.attachmentToken : null,
+      coverUrl: /^https?:\/\//i.test(rawUrl) ? rawUrl.slice(0, 2048) : null
+    }
+  } catch (err) {
+    logger.warn(TAG, 'cover source resolution failed', {
+      tabId: state.tabId, error: errorMessage(err)
+    })
+    return context
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+/**
+ * The publish cover must be 1:1, just like the bytes 入库 writes to Feishu.
+ * Reuse `squareCoverImage` (cap 800, centered white padding, JPEG q90) for both
+ * the attachment and the URL path. An attachment that is already square and
+ * within the size cap keeps its original bytes: it was encoded once by the same
+ * algorithm on upload, so re-encoding would only lose quality. Any decode or
+ * encode failure falls back to the untouched bytes and mime type.
+ */
+function squareForInjection(
+  image: { buffer: Buffer; mimeType: string }
+): { buffer: Buffer; mimeType: string } {
+  try {
+    const squared = squareCoverImage(image.buffer, COVER_MAX_SIDE)
+    if (!squared || (!squared.resized && !squared.padded)) return image
+    logger.debug(TAG, 'cover squared for injection', {
+      width: squared.width, height: squared.height, side: squared.side, bytes: squared.bytes.length
+    })
+    return { buffer: squared.bytes, mimeType: squared.mimeType }
+  } catch (err) {
+    logger.warn(TAG, 'cover squaring failed, using original bytes', { error: errorMessage(err) })
+    return image
   }
 }
 
@@ -571,6 +666,9 @@ async function handleChooser(
     } catch (err) {
       logger.warn(TAG, 'cover context provider failed', { tabId: state.tabId, error: errorMessage(err) })
     }
+    // The Feishu row is authoritative: a re-archive may have replaced the cover
+    // while the renderer still holds an older summary.
+    if (context) context = await resolveCoverSourceForChooser(state, context)
 
     let image: { buffer: Buffer; mimeType: string } | null = null
     // A locally uploaded cover has no public URL: its bytes live in the
@@ -611,7 +709,7 @@ async function handleChooser(
 
     if (image && context) {
       progress('injecting', 80)
-      handled = await injectBytes(state, chooser, sessionId, image, context)
+      handled = await injectBytes(state, chooser, sessionId, squareForInjection(image), context)
       if (handled) progress('done', 100)
       else logger.warn(TAG, 'injection failed, degrading to file dialog', { tabId: state.tabId })
     }
@@ -675,15 +773,24 @@ function fallbackTabId(wc: WebContents): string {
  * slow or broken renderer listener can never delay the CDP work.
  *
  * Accepted forms:
- *   attachCoverInjector(wc, tabId, getContext, onProgress) -- used by browser-shell
+ *   attachCoverInjector(wc, tabId, getContext, onProgress, resolveCoverSource) -- browser-shell
+ *   attachCoverInjector(wc, tabId, getContext, onProgress) -- used by tests
  *   attachCoverInjector(wc, tabId, getContext)             -- used by tests
  *   attachCoverInjector(wc, getContext)                    -- example form in the contract
+ *
+ * A repeated attach only refreshes interception; it never replaces the injected
+ * callbacks (production never re-attaches an existing tab).
+ *
+ * `resolveCoverSource` is optional, bounded by COVER_SOURCE_TIMEOUT_MS and
+ * consulted only inside handleChooser; a failure silently keeps the bound
+ * context.
  */
 export function attachCoverInjector(
   wc: WebContents,
   tabIdOrProvider: string | CoverContextProvider,
   maybeProvider?: CoverContextProvider,
-  onProgress?: CoverProgressEmitter
+  onProgress?: CoverProgressEmitter,
+  resolveCoverSource?: CoverSourceResolver
 ): void {
   const tabId = typeof tabIdOrProvider === 'string' ? tabIdOrProvider : fallbackTabId(wc)
   const getContext: CoverContextProvider = typeof tabIdOrProvider === 'function'
@@ -717,6 +824,7 @@ export function attachCoverInjector(
       cancelSupported: true,
       reconnectAttempts: 0,
       onProgress,
+      resolveCoverSource,
       onMessage: () => {},
       onDetach: () => {}
     }

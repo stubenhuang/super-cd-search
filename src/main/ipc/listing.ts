@@ -6,6 +6,7 @@ import {
   type ListingCoverContext,
   type ListingViewBounds
 } from '../../shared/listing'
+import { errorMessage } from '../../shared/utils'
 import { loadAttachmentImage } from '../feishu/attachment-image'
 import { loadAttachmentThumbnail, normalizeAttachmentSize } from '../feishu/attachment-thumbnail'
 import { readListingDetail } from '../feishu/archive-detail'
@@ -33,6 +34,63 @@ export function getListingCoverContext(tabId: string | null): ListingCoverContex
     if (specific) return specific
   }
   return defaultCoverContext
+}
+
+/**
+ * Cover source of the CURRENT Feishu row for one catalog number. The renderer's
+ * summary can lag behind a re-archive (5-minute archive/detail caches, SWR and
+ * untrusted reads), so the injector asks for the authoritative token and URL at
+ * the moment a file chooser is captured instead of trusting the bound context.
+ */
+export interface ResolvedCoverSource {
+  attachmentToken: string | null
+  coverUrl: string | null
+}
+
+/** Defensive normalization: the detail row crosses the Feishu API boundary. */
+function coverSourceOf(item: {
+  catalogNumber: string
+  coverFileToken: string | null
+  coverUrl: string | null
+}): ResolvedCoverSource {
+  const rawUrl = typeof item.coverUrl === 'string' ? item.coverUrl.trim() : ''
+  return {
+    attachmentToken: isValidFeishuFileToken(item.coverFileToken) ? item.coverFileToken : null,
+    coverUrl: /^https?:\/\//i.test(rawUrl) ? rawUrl.slice(0, 2048) : null
+  }
+}
+
+/**
+ * Never throws and never forces a network read on a warm cache. `undefined`
+ * means "source unavailable/ambiguous, keep the renderer's context" — notably
+ * when BOTH fields are absent (a stale field-set snapshot may have omitted the
+ * coverUrl column) or when the detail read failed.
+ */
+export async function resolveCoverSource(catalogNumber: string): Promise<ResolvedCoverSource | undefined> {
+  const catalog = typeof catalogNumber === 'string' ? catalogNumber.trim().slice(0, 200) : ''
+  if (!catalog) return undefined
+  try {
+    let result = await readListingDetail(catalog)
+    // SWR served an expired entry and kicked off a forced read in the background;
+    // join it once (inflight dedupe makes this the same request).
+    if (result.status === 'ok' && result.item && result.stale) {
+      result = await readListingDetail(catalog, { force: true })
+      // A second SWR entry is still not authoritative; never loop on it.
+      if (result.stale) return undefined
+    }
+    if (result.status !== 'ok' || !result.item) return undefined
+    const item = result.item
+    if (item.catalogNumber.toUpperCase() !== catalog.toUpperCase()) return undefined
+    const source = coverSourceOf(item)
+    if (!source.attachmentToken && !source.coverUrl) {
+      logger.debug('listing.cover', 'cover source ambiguous; keeping bound context')
+      return undefined
+    }
+    return source
+  } catch (err) {
+    logger.warn('listing.cover', 'cover source lookup failed', { error: errorMessage(err) })
+    return undefined
+  }
 }
 
 export function registerListingIpc(): void {
