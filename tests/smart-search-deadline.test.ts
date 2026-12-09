@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mocks, applyQueryDefaults, selectSites, SEARCH_URLS, llmJson } from './helpers/llm-query-harness'
+import {
+  mocks, applyQueryDefaults, selectSites, fullLlmSettings, SEARCH_URLS, llmJson
+} from './helpers/llm-query-harness'
 
 vi.mock('../src/main/settings', () => ({ getSetting: mocks.mockGetSetting, getSettings: mocks.mockGetSettings }))
 vi.mock('../src/main/browser/fetch-html', () => ({ fetchPageHtml: mocks.mockFetchPageHtml }))
@@ -10,13 +12,14 @@ vi.mock('../src/main/llm/client', () => ({ LLMClient: class { chat = mocks.mockC
 vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mocks.mockConvert }))
 
 import {
-  querySmartSearch, SMART_SEARCH_HARD_TIMEOUT_MS, smartSearchCacheContext
+  querySmartSearch, smartSearchCacheContext
 } from '../src/main/queries/smart-search'
 import { getCachedQueryResult } from '../src/main/queries/cache'
-import { SMART_SEARCH_SITE_LABELS } from '../src/shared/smart-search'
+import { DEFAULT_SMART_SEARCH_TIMEOUT_MS, SMART_SEARCH_SITE_LABELS } from '../src/shared/smart-search'
 import type { SmartSearchSite } from '../src/shared/types'
 
 const SITES: SmartSearchSite[] = ['cdjapan', 'kojima']
+const TIMEOUT = fullLlmSettings.timeoutMs
 const context = () => smartSearchCacheContext(SITES)
 
 interface FetchOptions { url: string; signal?: AbortSignal }
@@ -81,7 +84,7 @@ describe('querySmartSearch whole-channel deadline', () => {
     let settled = false
     const promise = querySmartSearch('X-1').then(result => { settled = true; return result })
 
-    await vi.advanceTimersByTimeAsync(SMART_SEARCH_HARD_TIMEOUT_MS - 1)
+    await vi.advanceTimersByTimeAsync(TIMEOUT - 1)
     expect(settled).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
 
@@ -100,7 +103,7 @@ describe('querySmartSearch whole-channel deadline', () => {
     gateLegacyFetch()
 
     const promise = querySmartSearch('X-1')
-    await vi.advanceTimersByTimeAsync(SMART_SEARCH_HARD_TIMEOUT_MS + 1000)
+    await vi.advanceTimersByTimeAsync(TIMEOUT + 1000)
 
     expect(await promise).toMatchObject({ platform: 'smartSearch', status: 'not_found' })
     expect(getCachedQueryResult('smartSearch', 'X-1', context())).toBeNull()
@@ -115,9 +118,45 @@ describe('querySmartSearch whole-channel deadline', () => {
     gateLegacyFetch()
 
     const promise = querySmartSearch('X-1')
-    await vi.advanceTimersByTimeAsync(SMART_SEARCH_HARD_TIMEOUT_MS + 1000)
+    await vi.advanceTimersByTimeAsync(TIMEOUT + 1000)
 
     expect(await promise).toMatchObject({ status: 'error', error: 'Smart search timed out' })
+    expect(getCachedQueryResult('smartSearch', 'X-1', context())).toBeNull()
+  })
+
+  it('uses a custom configured timeout instead of the default', async () => {
+    vi.useFakeTimers()
+    selectSites(SITES, 45000)
+    const { signals } = gateLegacyFetch()
+    let settled = false
+    const promise = querySmartSearch('X-1').then(result => { settled = true; return result })
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_SMART_SEARCH_TIMEOUT_MS - 1)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+
+    const result = await promise
+    expect(result.status).toBe('found')
+    expect(result.rawItems).toHaveLength(1)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(getCachedQueryResult('smartSearch', 'X-1', context())).toBeNull()
+  })
+
+  it('falls back to 30s when stored settings have no timeout field', async () => {
+    vi.useFakeTimers()
+    mocks.mockGetSetting.mockImplementation((key: string) =>
+      key === 'llm' ? { apiKey: 'key', sites: SITES } : undefined)
+    gateLegacyFetch()
+    let settled = false
+    const promise = querySmartSearch('X-1').then(result => { settled = true; return result })
+
+    await vi.advanceTimersByTimeAsync(TIMEOUT - 1)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(await promise).toMatchObject({ status: 'found' })
     expect(getCachedQueryResult('smartSearch', 'X-1', context())).toBeNull()
   })
 

@@ -11,9 +11,10 @@ import {
 } from '../src/shared/smart-search'
 import type { SmartSearchSettings } from '../src/shared/types'
 
-/** New `llm` shape: an API key plus the sites it may fetch. */
+/** New `llm` shape: an API key, the sites it may fetch and one total timeout. */
 function smartSettings(overrides: Partial<SmartSearchSettings> = {}): SmartSearchSettings {
   return {
+    ...DEFAULT_SMART_SEARCH_SETTINGS,
     apiKey: 'sk-test',
     sites: ['kojima', 'cdjapan'],
     ...overrides
@@ -56,6 +57,7 @@ describe('智能搜索设置解析：新/旧形状规范化', () => {
       model: 'gpt-test',
       sites: ['cdjapan', 'kojima', 'cdjapan', 'unknown']
     })).toEqual({
+      ...DEFAULT_SMART_SEARCH_SETTINGS,
       apiKey: 'sk-test',
       sites: ['kojima', 'cdjapan']
     })

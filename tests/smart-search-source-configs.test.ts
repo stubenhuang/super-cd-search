@@ -53,13 +53,17 @@ describe('smart-search source configs', () => {
     expect(config.productLinkPattern.test('https://ndlsearch.ndl.go.jp/api/opensearch')).toBe(false)
   })
 
-  it('keeps each source within a budget smaller than the 20s channel deadline', () => {
+  it('keeps throttle bounds without any per-source timeout layer', () => {
     for (const site of SITES) {
       const config = SMART_SEARCH_SOURCE_CONFIGS[site]
-      expect(config.timeoutMs).toBeLessThanOrEqual(9000)
-      expect(config.throttle.timeoutMs).toBeLessThanOrEqual(config.timeoutMs)
+      expect(config).not.toHaveProperty('timeoutMs')
+      expect(config.throttle).not.toHaveProperty('timeoutMs')
       expect(config.throttle.minDelay).toBeLessThanOrEqual(config.throttle.maxDelay)
       expect(config.throttle.maxRetries).toBeGreaterThan(0)
+    }
+    for (const config of Object.values(DIRECT_PRODUCT_CONFIGS)) {
+      expect(config).not.toHaveProperty('timeoutMs')
+      expect(config.throttle).not.toHaveProperty('timeoutMs')
     }
     expect(SMART_SEARCH_SOURCE_CONFIGS.ndl.throttle.minDelay).toBeGreaterThanOrEqual(1000)
     expect(SMART_SEARCH_SOURCE_CONFIGS.yahooJina.throttle.minDelay).toBeGreaterThanOrEqual(2500)
@@ -68,7 +72,7 @@ describe('smart-search source configs', () => {
   it('passes every throttle option through to throttledFetch', () => {
     const config = SMART_SEARCH_SOURCE_CONFIGS.ndl
     expect(throttleOptions(config)).toEqual({
-      minDelay: 1000, maxDelay: 1200, timeoutMs: 6000,
+      minDelay: 1000, maxDelay: 1200,
       backoffDelays: [1200, 2400], maxRetries: 2
     })
   })

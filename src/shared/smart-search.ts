@@ -45,9 +45,21 @@ export const SMART_SEARCH_LLM_ENDPOINT = 'https://tokenhub.tencentmaas.com/v1/ch
 /** Fixed model: its default deep-thinking mode is disabled in LLMClient. */
 export const SMART_SEARCH_LLM_MODEL = 'hy4-flash'
 
+/** Single configurable wall-clock ceiling for one 智能搜索 lookup. */
+export const SMART_SEARCH_TIMEOUT_MIN_MS = 10_000
+export const SMART_SEARCH_TIMEOUT_MAX_MS = 120_000
+export const DEFAULT_SMART_SEARCH_TIMEOUT_MS = 30_000
+
+/** Clamp any stored/IPC/legacy value into the allowed timeout range. */
+export function normalizeSmartSearchTimeoutMs(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_SMART_SEARCH_TIMEOUT_MS
+  return Math.min(SMART_SEARCH_TIMEOUT_MAX_MS, Math.max(SMART_SEARCH_TIMEOUT_MIN_MS, Math.round(value)))
+}
+
 export const DEFAULT_SMART_SEARCH_SETTINGS: SmartSearchSettings = {
   apiKey: '',
-  sites: []
+  sites: [],
+  timeoutMs: DEFAULT_SMART_SEARCH_TIMEOUT_MS
 }
 
 /** Only known sites, in canonical order, at most once each. */
@@ -87,7 +99,8 @@ export function resolveSmartSearchSettings(raw?: unknown): SmartSearchSettings {
 
   const base: SmartSearchSettings = {
     apiKey: str(record?.apiKey),
-    sites: []
+    sites: [],
+    timeoutMs: normalizeSmartSearchTimeoutMs(record?.timeoutMs)
   }
 
   if (!record) return base

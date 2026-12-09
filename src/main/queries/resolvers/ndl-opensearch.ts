@@ -10,7 +10,6 @@ export interface NdlResolverOptions {
   config: NdlConfig
   catalogNumber: string
   signal: AbortSignal
-  deadlineAt: number
 }
 
 const SAFE_QUERY_TOKEN = /^[A-Za-z0-9_-]{3,32}$/

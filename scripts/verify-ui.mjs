@@ -740,7 +740,7 @@ try {
     (await window.locator('.st-section-content .st-toggle-title', { hasText: '自动检查更新' }).count()) === 1)
 
   // 6b-5. 智能搜索配置 has no opt-in / auto-generate switch: one API key input,
-  //       two fetchable web sites. Endpoint/model are fixed in code.
+  //       one configurable total timeout and the fetchable web sites.
   const smartNav = window.locator('.settings-nav-item', { hasText: '智能搜索配置' })
   check('设置导航出现「智能搜索配置」分区', (await smartNav.count()) === 1)
   await smartNav.click()
@@ -761,6 +761,16 @@ try {
   check('两个网页源默认不勾选',
     smartSiteChecked.every(checked => !checked),
     JSON.stringify({ smartSiteChecked }))
+  const smartTimeout = window.locator('[data-field="smart-search-timeout"]')
+  const smartTimeoutCount = await smartTimeout.count()
+  const smartTimeoutValue = smartTimeoutCount === 1 ? await smartTimeout.inputValue() : null
+  const smartTimeoutMin = smartTimeoutCount === 1 ? await smartTimeout.getAttribute('min') : null
+  const smartTimeoutMax = smartTimeoutCount === 1 ? await smartTimeout.getAttribute('max') : null
+  check('智能搜索只有一个可配置总超时，默认 30 秒（10–120）',
+    smartTimeoutCount === 1 && smartTimeoutValue === '30' &&
+      smartTimeoutMin === '10' && smartTimeoutMax === '120' &&
+      smartSectionText.includes('搜索总超时（秒）'),
+    JSON.stringify({ smartTimeoutCount, smartTimeoutValue, smartTimeoutMin, smartTimeoutMax }))
   check('智能搜索配置没有启用 / 自动生成开关',
     (await window.locator('[data-field="llm-auto-generate"]').count()) === 0 &&
       (await window.locator('.st-section-content .st-toggle-row').count()) === 0 &&

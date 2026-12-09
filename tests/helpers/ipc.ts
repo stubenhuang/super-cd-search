@@ -3,9 +3,10 @@ import { vi } from 'vitest'
 /**
  * Small fixtures shared by the platform-query suites.
  *
- * The query modules wait on page state with 4s/20s/30s timeouts, so the suites
- * drive them with fake timers; the fetch stubs and the handler finders were
- * also copy-pasted between files.
+ * The query modules wait on page state with a single configurable channel
+ * deadline plus shared library timeouts, so the suites drive them with fake
+ * timers; the fetch stubs and the handler finders were also copy-pasted
+ * between files.
  */
 
 /** A `Response`-shaped stub for the throttled-fetch mocks. */

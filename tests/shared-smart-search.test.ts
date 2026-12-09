@@ -9,6 +9,10 @@ import {
   HIGH_CONFIDENCE_THRESHOLD,
   isHighConfidence,
   DEFAULT_SMART_SEARCH_SETTINGS,
+  DEFAULT_SMART_SEARCH_TIMEOUT_MS,
+  SMART_SEARCH_TIMEOUT_MIN_MS,
+  SMART_SEARCH_TIMEOUT_MAX_MS,
+  normalizeSmartSearchTimeoutMs,
   resolveSmartSearchSettings,
   isSmartSearchApiConfigured,
   isSmartSearchSitesConfigured
@@ -17,7 +21,8 @@ import type { SmartSearchSettings } from '../src/shared/types'
 
 const configured: SmartSearchSettings = {
   apiKey: 'secret',
-  sites: ['kojima', 'cdjapan']
+  sites: ['kojima', 'cdjapan'],
+  timeoutMs: DEFAULT_SMART_SEARCH_TIMEOUT_MS
 }
 
 describe('smart-search constants', () => {
@@ -32,12 +37,34 @@ describe('smart-search constants', () => {
     expect(LEGACY_SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan'])
   })
 
-  it('defaults to no sites and no API key, with fixed endpoint/model constants', () => {
-    expect(DEFAULT_SMART_SEARCH_SETTINGS).toEqual({ apiKey: '', sites: [] })
+  it('defaults to no sites, no API key and a 30s total timeout', () => {
+    expect(DEFAULT_SMART_SEARCH_SETTINGS).toEqual({
+      apiKey: '', sites: [], timeoutMs: 30000
+    })
+    expect(DEFAULT_SMART_SEARCH_TIMEOUT_MS).toBe(30000)
+    expect(SMART_SEARCH_TIMEOUT_MIN_MS).toBe(10000)
+    expect(SMART_SEARCH_TIMEOUT_MAX_MS).toBe(120000)
     expect(SMART_SEARCH_LLM_ENDPOINT).toBe('https://tokenhub.tencentmaas.com/v1/chat/completions')
     expect(SMART_SEARCH_LLM_MODEL).toBe('hy4-flash')
     expect(isSmartSearchSitesConfigured(DEFAULT_SMART_SEARCH_SETTINGS)).toBe(false)
     expect(isSmartSearchApiConfigured(DEFAULT_SMART_SEARCH_SETTINGS)).toBe(false)
+  })
+})
+
+describe('normalizeSmartSearchTimeoutMs', () => {
+  it('falls back to the 30s default for missing or non-numeric values', () => {
+    for (const value of [undefined, null, '45', NaN, Infinity, -Infinity, [], {}, true, () => 45]) {
+      expect(normalizeSmartSearchTimeoutMs(value)).toBe(30000)
+    }
+  })
+
+  it('rounds and clamps to 10–120 seconds', () => {
+    expect(normalizeSmartSearchTimeoutMs(9_999)).toBe(10000)
+    expect(normalizeSmartSearchTimeoutMs(0)).toBe(10000)
+    expect(normalizeSmartSearchTimeoutMs(120_001)).toBe(120000)
+    expect(normalizeSmartSearchTimeoutMs(1e9)).toBe(120000)
+    expect(normalizeSmartSearchTimeoutMs(44_600)).toBe(44600)
+    expect(normalizeSmartSearchTimeoutMs(30_000.6)).toBe(30001)
   })
 })
 
@@ -93,7 +120,7 @@ describe('resolveSmartSearchSettings', () => {
       model: 'gpt-test',
       enabled: true,
       platformEnabled: { cdjapan: false }
-    })).toEqual({ apiKey: 'legacy-key', sites: ['kojima'] })
+    })).toEqual({ ...DEFAULT_SMART_SEARCH_SETTINGS, apiKey: 'legacy-key', sites: ['kojima'] })
   })
 
   it('normalizes sites to canonical order, de-duplicates and drops unknown ids', () => {
@@ -170,10 +197,24 @@ describe('resolveSmartSearchSettings', () => {
 
     expect(resolved).not.toBe(raw)
     expect(resolved.sites).not.toBe(raw.sites)
-    expect(resolved).toEqual({ apiKey: 'secret', sites: ['kojima', 'cdjapan'] })
+    expect(resolved).toEqual({ ...DEFAULT_SMART_SEARCH_SETTINGS, apiKey: 'secret', sites: ['kojima', 'cdjapan'] })
     expect(raw).toEqual(snapshot)
     resolved.sites.push('kojima')
     expect(raw).toEqual(snapshot)
+  })
+
+  it('resolves the timeout on every legacy / early-return branch', () => {
+    expect(resolveSmartSearchSettings({ enabled: false, timeoutMs: 45000 }).timeoutMs).toBe(45000)
+    expect(resolveSmartSearchSettings({ sites: ['kojima'], timeoutMs: 45000 }).timeoutMs).toBe(45000)
+    expect(resolveSmartSearchSettings({ enabled: true, platformEnabled: {}, timeoutMs: 0 }).timeoutMs)
+      .toBe(10000)
+    expect(resolveSmartSearchSettings(undefined).timeoutMs).toBe(30000)
+  })
+
+  it('normalizes a custom timeout without mutating the input', () => {
+    const raw = { ...configured, timeoutMs: 150000 }
+    expect(resolveSmartSearchSettings(raw)).toEqual({ ...configured, timeoutMs: 120000 })
+    expect(raw.timeoutMs).toBe(150000)
   })
 })
 

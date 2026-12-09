@@ -17,7 +17,8 @@ const settings: Settings = {
   proxyPort: 8080,
   llm: {
     apiKey: 'llm-secret-key',
-    sites: ['kojima', 'cdjapan']
+    sites: ['kojima', 'cdjapan'],
+    timeoutMs: 45000
   },
   searchPlatforms: ['discogs', 'smartSearch'],
   displayCurrency: 'CNY',

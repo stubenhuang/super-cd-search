@@ -4,8 +4,11 @@
  *
  * Usage:
  *   TOKENHUB_API_KEY=sk-... node scripts/bench-smart-search.mjs \
- *     [--catalog=COCX-12345] [--sites=all] [--deadline=60000] [--runs=1]
+ *     [--catalog=COCX-12345] [--sites=all] [--deadline=60000] [--timeout=60000] [--runs=1]
  *     [--proxy=127.0.0.1:1080] [--quiet]
+ *
+ * `--timeout` sets the configurable whole-channel deadline (ms, clamped to
+ * 10–120s); `--deadline` stays the process-level external AbortController.
  *
  * Env (keeps credentials out of the repo):
  *   TOKENHUB_API_KEY   required; endpoint/model are fixed in shared/smart-search.ts
@@ -70,7 +73,8 @@ const bench = await import(pathToFileURL(outfile).href)
 bench.initLogger({ level: quiet ? 'warn' : 'debug' })
 bench.setSetting('llm', {
   apiKey,
-  sites: sitesArg === 'all' ? [...bench.SMART_SEARCH_SITES] : sitesArg.split(',').map(s => s.trim()).filter(Boolean)
+  sites: sitesArg === 'all' ? [...bench.SMART_SEARCH_SITES] : sitesArg.split(',').map(s => s.trim()).filter(Boolean),
+  timeoutMs: Number(arg('timeout', String(deadline)))
 })
 bench.setSocksProxyOverride(proxy ? { server: `socks5://${proxy}` } : null)
 // The real app prewarms the exchange-rate cache and its shared browsers at

@@ -3,6 +3,7 @@ import { runSiteResolver } from '../src/main/queries/smart-search-resolver'
 import { createCatalogHintBus } from '../src/main/queries/catalog-hints'
 import { resolveDirectProduct } from '../src/main/queries/resolvers/direct-product'
 import { DIRECT_PRODUCT_CONFIGS, SMART_SEARCH_SOURCE_CONFIGS } from '../src/main/queries/smart-search-sources'
+import { DEFAULT_SMART_SEARCH_TIMEOUT_MS } from '../src/shared/smart-search'
 
 const { mockFetchHttpText, mockFetchPageHtml } = vi.hoisted(() => ({
   mockFetchHttpText: vi.fn(),
@@ -45,7 +46,7 @@ function respondByUrl(responses: Record<string, { status?: number; text: string 
   })
 }
 
-const deadlineAt = () => Date.now() + 20000
+const deadlineAt = () => Date.now() + DEFAULT_SMART_SEARCH_TIMEOUT_MS
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -217,24 +218,37 @@ describe('NDL resolver', () => {
   })
 })
 
-describe('resolver budget', () => {
-  it('stops at the channel deadline with a derived signal', async () => {
+describe('resolver deadline', () => {
+  it('uses the caller signal as the only deadline', async () => {
     vi.useFakeTimers()
-    mockFetchHttpText.mockImplementation(() => new Promise(() => {}))
+    const controller = new AbortController()
+    mockFetchHttpText.mockImplementation((_url: string, options: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => {
+          const error = new Error('Aborted')
+          error.name = 'AbortError'
+          reject(error)
+        }, { once: true })
+      }))
     const promise = runSiteResolver({
       site: 'ndl', catalogNumber: 'SICC-19060',
-      signal: new AbortController().signal, deadlineAt: Date.now() + 50,
+      signal: controller.signal, deadlineAt: deadlineAt(),
       hintBus: createCatalogHintBus({ expectsPublisher: false })
     })
-    const assertion = expect(promise).rejects.toThrow('ndl resolver timed out')
+    const assertion = expect(promise).rejects.toMatchObject({ name: 'AbortError' })
     await vi.advanceTimersByTimeAsync(100)
+    expect(mockFetchHttpText).toHaveBeenCalledWith(
+      expect.any(String), expect.objectContaining({ signal: controller.signal })
+    )
+    controller.abort()
     await assertion
     vi.useRealTimers()
   })
 
-  it('never exceeds the 20s channel deadline in any config', () => {
+  it('does not layer per-source timeouts on top of the channel deadline', () => {
     for (const config of Object.values(SMART_SEARCH_SOURCE_CONFIGS)) {
-      expect(config.timeoutMs).toBeLessThan(20000)
+      expect(config).not.toHaveProperty('timeoutMs')
+      expect(config.throttle).not.toHaveProperty('timeoutMs')
     }
   })
 })

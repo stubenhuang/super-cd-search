@@ -197,9 +197,11 @@ const zh = {
   'cache.clearFailed': '清空缓存失败',
 
   // LLM
-  'llm.desc': '「智能搜索」渠道固定使用腾讯云 TokenHub 广州站与 hy4-flash 解析被勾选网页的结果，并拉取高置信结果的商品详情页。现有 5 个可勾选网页：2 个走 Chrome 渲染 + LLM 解析（CDJapan 另会先尝试 /product/<目录号> 直达），3 个走纯 HTTP 确定性解析（Neowing 商品页直达、经 Jina Reader 转发的 Yahoo! JAPAN 精确摘要、NDL Search 书目）。',
+  'llm.desc': '「智能搜索」渠道固定使用腾讯云 TokenHub 广州站与 hy4-flash 解析被勾选网页的结果，并拉取高置信结果的商品详情页；整段检索只用一个可配置的总超时。现有 5 个可勾选网页：2 个走 Chrome 渲染 + LLM 解析（CDJapan 另会先尝试 /product/<目录号> 直达），3 个走纯 HTTP 确定性解析（Neowing 商品页直达、经 Jina Reader 转发的 Yahoo! JAPAN 精确摘要、NDL Search 书目）。',
   'llm.apiKey': 'API Key',
   'llm.endpointHint': '固定端点与模型，仅需填入 API Key；广州站与新加坡站 Key 不互通，且需先在控制台开通 hy4-flash 模型服务（未开通返回 402）',
+  'llm.timeoutSeconds': '搜索总超时（秒）',
+  'llm.timeoutHint': '默认 30 秒，可设 10–120 秒；单个目录号一次检索的墙钟上限，到点时取消所有网页抓取与 LLM 请求，已完成的高置信结果仍会展示。单个页面 / 请求仍受底层网络超时保护。',
   'llm.platformSelection': '拉取网页',
   'llm.smartSourcesHint': '勾选的网页会被「智能搜索」渠道查询；未填 API Key、一个网页都没勾或代理未配时，该渠道在搜索页置灰不可用。新增 3 个网页默认不勾，旧配置的勾选保持不变。纯 HTTP 源同样走 SOCKS 代理并各自按域节流：Neowing 只拼原格式目录号（13 位 JAN 不会拼进 /product/），Yahoo 摘要经 Jina Reader 转发且只发送编号、不发送凭据，NDL 只提供权威书目、无封面与实时价格。LLM API 原生直连且已关闭深度思考；旧版 Yahoo / メルカリ / 駿河屋 整站渠道已下线。',
   'llm.kind.html': '网页渲染 + LLM 解析',

@@ -5,26 +5,23 @@ import type { SmartSearchSite } from '../../shared/types'
 export type DirectSmartSearchSite = 'cdjapan' | 'neowing'
 export type DeterministicSmartSearchSite = 'neowing' | 'yahooJina' | 'ndl'
 
-/** Per-source queue delay, fetch ceiling and 429 backoff, all bounded by the channel deadline. */
+/** Per-source queue delay and 429 backoff; the channel signal is the only deadline. */
 export interface SourceThrottle {
   minDelay: number
   maxDelay: number
-  timeoutMs: number
   backoffDelays: readonly number[]
   maxRetries: number
 }
 
 export function throttleOptions(config: { throttle: SourceThrottle }): ThrottleOptions {
-  const { minDelay, maxDelay, timeoutMs, backoffDelays, maxRetries } = config.throttle
-  return { minDelay, maxDelay, timeoutMs, backoffDelays, maxRetries }
+  const { minDelay, maxDelay, backoffDelays, maxRetries } = config.throttle
+  return { minDelay, maxDelay, backoffDelays, maxRetries }
 }
 
 interface BaseSourceConfig {
   site: SmartSearchSite
   tag: string
   baseUrl: string
-  /** Whole-resolver ceiling, including throttle queueing and one hint follow-up. */
-  timeoutMs: number
   throttle: SourceThrottle
 }
 
@@ -57,17 +54,17 @@ export interface NdlConfig extends BaseSourceConfig {
 export type SmartSearchSourceConfig = DirectProductConfig | ReaderConfig | NdlConfig
 
 const DIRECT_THROTTLE: SourceThrottle = {
-  minDelay: 800, maxDelay: 1500, timeoutMs: 5000,
+  minDelay: 800, maxDelay: 1500,
   backoffDelays: [1000, 2000], maxRetries: 2
 }
 
 const NDL_THROTTLE: SourceThrottle = {
-  minDelay: 1000, maxDelay: 1200, timeoutMs: 6000,
+  minDelay: 1000, maxDelay: 1200,
   backoffDelays: [1200, 2400], maxRetries: 2
 }
 
 const READER_THROTTLE: SourceThrottle = {
-  minDelay: 2500, maxDelay: 3500, timeoutMs: 8000,
+  minDelay: 2500, maxDelay: 3500,
   backoffDelays: [3000, 6000], maxRetries: 1
 }
 
@@ -89,7 +86,6 @@ export const DIRECT_PRODUCT_CONFIGS: Record<DirectSmartSearchSite, DirectProduct
     productUrl: catalog => `https://www.cdjapan.co.jp/product/${catalog}`,
     productLinkPattern: /^https:\/\/www\.cdjapan\.co\.jp\/product\/[A-Za-z0-9_-]+$/,
     catalogKeys: ['Catalog No.', 'カタログ番号'],
-    timeoutMs: 6000,
     throttle: DIRECT_THROTTLE
   },
   neowing: {
@@ -100,7 +96,6 @@ export const DIRECT_PRODUCT_CONFIGS: Record<DirectSmartSearchSite, DirectProduct
     productUrl: catalog => `https://www.neowing.co.jp/product/${catalog}`,
     productLinkPattern: /^https:\/\/www\.neowing\.co\.jp\/product\/[A-Za-z0-9_-]+$/,
     catalogKeys: ['商品番号', '品番'],
-    timeoutMs: 6000,
     throttle: DIRECT_THROTTLE
   }
 }
@@ -119,7 +114,6 @@ export const SMART_SEARCH_SOURCE_CONFIGS: Record<DeterministicSmartSearchSite, S
     searchUrl: catalog => `https://r.jina.ai/https://search.yahoo.co.jp/search?p=%22${enc(catalog)}%22`,
     productLinkPattern: READER_LINK_PATTERN,
     allowedHosts: READER_ALLOWED_HOSTS,
-    timeoutMs: 9000,
     throttle: READER_THROTTLE
   },
   ndl: {
@@ -129,7 +123,6 @@ export const SMART_SEARCH_SOURCE_CONFIGS: Record<DeterministicSmartSearchSite, S
     baseUrl: 'https://ndlsearch.ndl.go.jp',
     searchUrl: catalog => `https://ndlsearch.ndl.go.jp/api/opensearch?any=${enc(catalog)}&cnt=10`,
     productLinkPattern: /^https:\/\/ndlsearch\.ndl\.go\.jp\/books\//,
-    timeoutMs: 7000,
     throttle: NDL_THROTTLE
   }
 }

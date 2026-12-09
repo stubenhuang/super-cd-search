@@ -110,10 +110,27 @@ describe('settings', () => {
     setSetting('llm', smart)
 
     expect(getSetting('llm')).toEqual({
+      ...DEFAULT_SMART_SEARCH_SETTINGS,
       apiKey: 'k',
       sites: ['kojima', 'cdjapan']
     })
     expect(getSettings().llm?.sites).toEqual(['kojima', 'cdjapan'])
+  })
+
+  it('normalizes the configurable smart-search timeout on read', () => {
+    const smart = { apiKey: 'k', sites: ['kojima'] }
+    setSetting('llm', smart as never)
+    expect(getSetting('llm')?.timeoutMs).toBe(30000)
+    expect(getSettings().llm?.timeoutMs).toBe(30000)
+
+    setSetting('llm', { ...smart, timeoutMs: 45000 })
+    expect(getSetting('llm')?.timeoutMs).toBe(45000)
+
+    for (const [stored, expected] of [[5000, 10000], [150000, 120000], ['45', 30000]] as const) {
+      setSetting('llm', { ...smart, timeoutMs: stored })
+      expect(getSetting('llm')?.timeoutMs).toBe(expected)
+      expect(getSettings().llm?.timeoutMs).toBe(expected)
+    }
   })
 
   it('normalizes the legacy llm shape on read', () => {
@@ -135,11 +152,12 @@ describe('settings', () => {
     setSetting('llm', legacy as never)
 
     expect(getSetting('llm')).toEqual({
+      ...DEFAULT_SMART_SEARCH_SETTINGS,
       apiKey: 'k',
       sites: ['cdjapan']
     })
     expect(getSettings().llm).toEqual(getSetting('llm'))
-    expect(Object.keys(getSetting('llm') ?? {})).toEqual(['apiKey', 'sites'])
+    expect(Object.keys(getSetting('llm') ?? {})).toEqual(['apiKey', 'sites', 'timeoutMs'])
   })
 
   it('round-trips Apify settings and merges defaults for partial values', () => {

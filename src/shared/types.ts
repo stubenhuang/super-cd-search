@@ -95,14 +95,16 @@ export interface ApifySettings {
 }
 
 /**
- * 智能搜索配置: only the API key and the web sources it may fetch. The TokenHub
- * endpoint and model are fixed in shared/smart-search.ts. Stored under the
- * legacy `llm` settings key so backups/IPC stay stable.
+ * 智能搜索配置: the API key, the web sources it may fetch and one whole-channel
+ * timeout. The TokenHub endpoint and model are fixed in shared/smart-search.ts.
+ * Stored under the legacy `llm` settings key so backups/IPC stay stable.
  */
 export interface SmartSearchSettings {
   apiKey: string
   /** Web sources to fetch; an empty list disables the channel (gating). */
   sites: SmartSearchSite[]
+  /** Wall-clock ceiling for one catalog's whole-channel lookup, in milliseconds. */
+  timeoutMs: number
 }
 
 /** A usable LAN address detected on this computer. */

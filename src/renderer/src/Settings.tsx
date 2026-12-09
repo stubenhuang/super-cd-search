@@ -3,8 +3,10 @@ import type { Settings, BarcodeProvider, SettingsTransferResult } from './electr
 import type { ApifySettings, FeishuSettings, SmartSearchSite } from '../../shared/types'
 import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
 import {
+  DEFAULT_SMART_SEARCH_SETTINGS, normalizeSmartSearchTimeoutMs,
   SMART_SEARCH_LLM_ENDPOINT, SMART_SEARCH_LLM_MODEL, SMART_SEARCH_SITE_LABELS,
-  SMART_SEARCH_SITES, SMART_SEARCH_SITE_KINDS, type SmartSearchSiteKind
+  SMART_SEARCH_SITES, SMART_SEARCH_SITE_KINDS,
+  SMART_SEARCH_TIMEOUT_MAX_MS, SMART_SEARCH_TIMEOUT_MIN_MS, type SmartSearchSiteKind
 } from '../../shared/smart-search'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
@@ -43,6 +45,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
   const [barcodeProviders, setBarcodeProviders] = useState<BarcodeProvider[]>(DEFAULT_BARCODE_PROVIDERS)
   const [llmApiKey, setLlmApiKey] = useState('')
   const [smartSites, setSmartSites] = useState<SmartSearchSite[]>([])
+  const [smartTimeoutSeconds, setSmartTimeoutSeconds] = useState(DEFAULT_SMART_SEARCH_SETTINGS.timeoutMs / 1000)
   const [apify, setApify] = useState<ApifySettings>(DEFAULT_APIFY_SETTINGS)
   const [feishu, setFeishu] = useState<FeishuSettings>(DEFAULT_FEISHU_SETTINGS)
   const [feishuTesting, setFeishuTesting] = useState(false)
@@ -99,6 +102,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     const smart = settings.llm
     setLlmApiKey(smart?.apiKey || '')
     setSmartSites(smart?.sites ?? [])
+    setSmartTimeoutSeconds(Math.round(normalizeSmartSearchTimeoutMs(smart?.timeoutMs) / 1000))
     setApify({ ...DEFAULT_APIFY_SETTINGS, ...settings.apify })
     setFeishu({ ...DEFAULT_FEISHU_SETTINGS, ...settings.feishu })
     setAutoUpdateEnabled(settings.autoUpdateEnabled !== false)
@@ -179,7 +183,8 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
         feishu,
         llm: {
           apiKey: llmApiKey,
-          sites: smartSites
+          sites: smartSites,
+          timeoutMs: normalizeSmartSearchTimeoutMs(smartTimeoutSeconds * 1000)
         }
       }
       await window.electronAPI.updateSettings(values)
@@ -694,6 +699,30 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                 placeholder="sk-..."
               />
               <div className="st-field-hint">{t('llm.endpointHint')}（{SMART_SEARCH_LLM_ENDPOINT}，{SMART_SEARCH_LLM_MODEL}）</div>
+            </div>
+            <div className="st-field">
+              <label className="st-label">
+                <span className="st-label-icon">◈</span> {t('llm.timeoutSeconds')}
+              </label>
+              <input
+                type="number"
+                min={SMART_SEARCH_TIMEOUT_MIN_MS / 1000}
+                max={SMART_SEARCH_TIMEOUT_MAX_MS / 1000}
+                step={1}
+                className="st-input"
+                data-field="smart-search-timeout"
+                value={smartTimeoutSeconds}
+                onChange={e => {
+                  const value = e.target.valueAsNumber
+                  if (!Number.isNaN(value)) {
+                    setSmartTimeoutSeconds(Math.min(
+                      SMART_SEARCH_TIMEOUT_MAX_MS / 1000,
+                      Math.max(SMART_SEARCH_TIMEOUT_MIN_MS / 1000, Math.round(value))
+                    ))
+                  }
+                }}
+              />
+              <div className="st-field-hint">{t('llm.timeoutHint')}</div>
             </div>
             <div className="st-deco-divider">
               <div className="st-deco-line"></div>

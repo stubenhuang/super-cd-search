@@ -7,7 +7,7 @@ vi.mock('../src/main/llm/legacy-result', () => ({ legacySiteExtraction: () => nu
 vi.mock('../src/main/browser/pool', () => ({ browserPool: { acquire: mocks.mockAcquire, release: mocks.mockRelease } }))
 vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mocks.mockConvert }))
 
-import { runLlmSiteSearch, SITE_SEARCH_HARD_TIMEOUT_MS } from '../src/main/queries/llm-search'
+import { runLlmSiteSearch } from '../src/main/queries/llm-search'
 import { LLM_SEARCH_SOURCE_CONFIGS } from '../src/main/queries/llm-search-sources'
 
 const client = () => mockClient()
@@ -26,14 +26,28 @@ describe('runLlmSiteSearch', () => {
     expect(mocks.mockAcquire).not.toHaveBeenCalled()
   })
 
-  it('turns a site-level timeout into a rejection instead of a cached result', async () => {
+  it('has no site-level timeout: only the caller signal cancels a hanging LLM request', async () => {
     vi.useFakeTimers()
-    mocks.mockChat.mockReturnValue(new Promise(() => {}))
+    const controller = new AbortController()
+    mocks.mockChat.mockImplementation((_messages: unknown, options: { signal?: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => {
+          const error = new Error('Aborted')
+          error.name = 'AbortError'
+          reject(error)
+        }, { once: true })
+      }))
 
-    const promise = runLlmSiteSearch('X-1', undefined, config, client())
-    promise.catch(() => {})
-    await vi.advanceTimersByTimeAsync(SITE_SEARCH_HARD_TIMEOUT_MS + 1000)
-    await expect(promise).rejects.toThrow('LLM site search timed out')
+    let settled = false
+    const promise = runLlmSiteSearch('X-1', controller.signal, config, client())
+    void promise.then(() => { settled = true }, () => { settled = true })
+    // Far past the old 90s site ceiling: nothing aborts the site on its own.
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(settled).toBe(false)
+
+    controller.abort()
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    expect(mocks.mockChat).toHaveBeenCalledWith(expect.any(Array), { signal: controller.signal })
     expect(mocks.mockRelease).toHaveBeenCalled()
   })
 

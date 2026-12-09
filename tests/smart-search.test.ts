@@ -12,11 +12,12 @@ vi.mock('../src/main/browser/pool', () => ({ browserPool: { acquire: mocks.mockA
 vi.mock('../src/main/llm/client', () => ({ LLMClient: class { chat = mocks.mockChat } }))
 vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mocks.mockConvert }))
 
-import { querySmartSearch, SMART_SEARCH_HARD_TIMEOUT_MS } from '../src/main/queries/smart-search'
+import { querySmartSearch } from '../src/main/queries/smart-search'
 import { getCachedQueryResult, cacheQueryResult, clearAllCaches } from '../src/main/queries/cache'
 import type { SmartSearchSite } from '../src/shared/types'
 
 const CONTEXT = 'kojima+cdjapan'
+const TIMEOUT = fullLlmSettings.timeoutMs
 const fetchUrls = (): string[] => mocks.mockFetchPageHtml.mock.calls.map(call => call[0].url as string)
 const detailFetches = (): string[] => fetchUrls().filter(url => Object.values(PRODUCT_URLS).includes(url))
 const chatPrompts = (): string[] => mocks.mockChat.mock.calls.map(call => call[0][0].content as string)
@@ -237,6 +238,8 @@ describe('querySmartSearch cancellation and timeouts', () => {
   it('publishes card results without waiting for a hanging detail fill', async () => {
     vi.useFakeTimers()
     // Search extractions finish quickly; the per-site detail step hangs.
+    // The card is published before the detail call and the one channel deadline
+    // aborts it, so the answer is still complete and cacheable.
     mocks.mockChat.mockImplementation(async (messages: Array<{ content: string }>) => {
       const prompt = messages[0]?.content ?? ''
       if (isDetailPrompt(prompt)) return new Promise(() => {})
@@ -244,12 +247,12 @@ describe('querySmartSearch cancellation and timeouts', () => {
     })
 
     const promise = querySmartSearch('X-1')
-    await vi.advanceTimersByTimeAsync(SMART_SEARCH_HARD_TIMEOUT_MS + 1000)
+    await vi.advanceTimersByTimeAsync(TIMEOUT + 1000)
     const result = await promise
 
     expect(result).toMatchObject({ platform: 'smartSearch', status: 'found' })
     expect(result.rawItems).toHaveLength(2)
-    // Both site chains settled, so the full answer is cacheable.
+    // Both site searches settled, so the full answer is cacheable.
     expect(getCachedQueryResult('smartSearch', 'X-1', CONTEXT)).toEqual(result)
   })
   it('cancels pending site chains immediately without waiting for the deadline', async () => {

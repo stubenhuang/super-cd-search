@@ -4,6 +4,7 @@ import {
   isHighConfidence,
   isSmartSearchApiConfigured,
   isSmartSearchSitesConfigured,
+  normalizeSmartSearchTimeoutMs,
   SMART_SEARCH_SITE_KINDS
 } from '../../shared/smart-search'
 import { isJanCode } from '../../shared/catalog'
@@ -19,25 +20,12 @@ import { createCatalogHintBus, type CatalogHintBus } from './catalog-hints'
 import { runSiteResolver } from './smart-search-resolver'
 import { DIRECT_PRODUCT_CONFIGS, type DeterministicSmartSearchSite } from './smart-search-sources'
 import { resolveDirectProduct } from './resolvers/direct-product'
-import { createAbortError, throwIfAborted, withTimeout } from '../browser/abort'
+import { createAbortError, throwIfAborted } from '../browser/abort'
 import { runPlatformQuery } from './runner'
 import { invalidateQueryResult } from './cache'
 import { notFound } from './types'
 import { runLlmSiteSearch } from './llm-search'
 import { LLM_SEARCH_SOURCE_CONFIGS } from './llm-search-sources'
-/**
- * Whole-channel deadline: every site starts at once and the channel returns
- * with whatever high-confidence cards have arrived. Sites still running are
- * cancelled through a derived AbortSignal, so a slow browser/WAF page can never
- * hold the batch (and the next catalog number) hostage.
- */
-export const SMART_SEARCH_DEADLINE_MS = 20000
-/** Kept as the public "hard ceiling" name used by the timeout tests/consumers. */
-export const SMART_SEARCH_HARD_TIMEOUT_MS = SMART_SEARCH_DEADLINE_MS
-/** Detail pages need a second fetch + LLM call; skip them without slack. */
-const DETAIL_MIN_BUDGET_MS = 700
-/** Card data is published first; enrichment never blocks the channel. */
-const DETAIL_TIMEOUT_MS = 600
 
 /** Cache namespace = the selected-site signature, in canonical order. */
 export function smartSearchCacheContext(sites: readonly SmartSearchSite[]): string {
@@ -59,6 +47,7 @@ export async function querySmartSearch(
   }
   const sites = settings!.sites
   const client = new LLMClient(settings as SmartSearchSettings)
+  const timeoutMs = normalizeSmartSearchTimeoutMs(settings?.timeoutMs)
   const cacheContext = smartSearchCacheContext(sites)
   let partial = false
 
@@ -71,6 +60,7 @@ export async function querySmartSearch(
       sites,
       client,
       runSignal,
+      timeoutMs,
       value => { partial = value }
     )
   })
@@ -80,21 +70,25 @@ export async function querySmartSearch(
   return result
 }
 
+interface SiteSearchOutcome {
+  candidate: SmartSiteCandidate | null
+  fromFastPath: boolean
+}
+
 /**
- * One web site's chain: dispatch by source kind → confidence gate → optional
- * detail fill. `onCandidate` publishes the card as soon as it is validated, so
- * a slow detail page can never hide an otherwise usable result from the
- * deadline aggregator.
+ * Resolve one site's card: dispatch by source kind → confidence gate → card
+ * conversion. This is the part the whole-channel deadline governs; it is kept
+ * separate from detail enrichment so a slow detail page can never hide an
+ * otherwise usable result from the deadline aggregator.
  */
-async function runSiteChain(
+async function findSiteCandidate(
   catalogNumber: string,
   site: SmartSearchSite,
   client: LLMClient,
   signal: AbortSignal,
   deadlineAt: number,
-  onCandidate: (candidate: SmartSiteCandidate) => void,
   hintBus: CatalogHintBus
-): Promise<void> {
+): Promise<SiteSearchOutcome> {
   const kind = SMART_SEARCH_SITE_KINDS[site]
   let extraction: LlmSearchExtraction | null = null
   let fromFastPath = false
@@ -104,24 +98,19 @@ async function runSiteChain(
   // the Chrome-rendered search page, and a JAN never enters the search index.
   if (kind === 'hybrid') {
     try {
-      const fast = await withTimeout(
-        fastSignal => resolveDirectProduct({
-          config: DIRECT_PRODUCT_CONFIGS.cdjapan,
-          site,
-          catalogNumber,
-          signal: fastSignal,
-          deadlineAt,
-          hintBus
-        }),
-        Math.min(DIRECT_PRODUCT_CONFIGS.cdjapan.timeoutMs, Math.max(1, deadlineAt - Date.now())),
-        'cdjapan direct fast path timed out',
-        signal
-      )
+      const fast = await resolveDirectProduct({
+        config: DIRECT_PRODUCT_CONFIGS.cdjapan,
+        site,
+        catalogNumber,
+        signal,
+        deadlineAt,
+        hintBus
+      })
       if (fast.found && isHighConfidence(fast.confidence)) {
         extraction = fast
         fromFastPath = true
       } else if (isJanCode(catalogNumber)) {
-        return
+        return { candidate: null, fromFastPath }
       }
     } catch (err) {
       logger.debug('queries.smartSearch', 'direct fast path failed', {
@@ -147,57 +136,75 @@ async function runSiteChain(
       confidence: extraction.confidence,
       threshold: HIGH_CONFIDENCE_THRESHOLD
     })
-    return
+    return { candidate: null, fromFastPath }
   }
 
-  const candidate = await toSiteCandidate(extraction, site)
+  return { candidate: await toSiteCandidate(extraction, site), fromFastPath }
+}
+
+/** One web site's chain: resolve the card, publish it, then enrich details. */
+async function runSiteChain(
+  catalogNumber: string,
+  site: SmartSearchSite,
+  client: LLMClient,
+  signal: AbortSignal,
+  deadlineAt: number,
+  onCandidate: (candidate: SmartSiteCandidate) => void,
+  onSearchSettled: (ok: boolean) => void,
+  hintBus: CatalogHintBus
+): Promise<void> {
+  let outcome: SiteSearchOutcome | null = null
+  try {
+    outcome = await findSiteCandidate(catalogNumber, site, client, signal, deadlineAt, hintBus)
+    onSearchSettled(true)
+  } catch (err) {
+    onSearchSettled(false)
+    throw err
+  }
+  const candidate = outcome.candidate
   if (!candidate) return
   // Publish the verified card immediately; detail enrichment is a bonus.
   onCandidate(candidate)
 
   // Deterministic sources already parsed their spec/bibliographic fields;
   // never point the Chrome pool or LLM at an external search-result link.
-  if (kind !== 'html' && !(kind === 'hybrid' && !fromFastPath)) return
+  const kind = SMART_SEARCH_SITE_KINDS[site]
+  if (kind !== 'html' && !(kind === 'hybrid' && !outcome.fromFastPath)) return
 
   const known = emptyCDDetails()
   fillMissingDetails(known, candidate.details)
-  const budget = deadlineAt - Date.now()
-  const details = candidate.link && !hasAllDetailFields(known) && budget >= DETAIL_MIN_BUDGET_MS
-    ? await withTimeout(
-      detailSignal => tryExtractSiteDetails({
-        site,
-        catalogNumber,
-        link: candidate.link!,
-        knownDetails: known,
-        client,
-        signal: detailSignal
-      }),
-      Math.min(DETAIL_TIMEOUT_MS, budget),
-      'site detail timed out',
+  const details = candidate.link && !hasAllDetailFields(known)
+    ? await tryExtractSiteDetails({
+      site,
+      catalogNumber,
+      link: candidate.link,
+      knownDetails: known,
+      client,
       signal
-    ).catch(() => known)
+    }).catch(() => known)
     : known
   if (details !== known) onCandidate({ ...candidate, details })
 }
 
 /**
  * Start every site chain at once, collect outcomes in input order, and stop at
- * the deadline. Unlike Promise.allSettled the channel does not wait for the
- * slowest site: `finish` resolves as soon as all sites settle, otherwise the
- * deadline wins and the derived signal cancels the rest.
+ * the one configured deadline. Unlike Promise.allSettled the channel does not
+ * wait for the slowest site: `finish` resolves as soon as all site chains
+ * settle, otherwise the deadline wins and the chain signal cancels the rest.
  */
 async function runSmartSearchChain(
   catalogNumber: string,
   sites: SmartSearchSite[],
   client: LLMClient,
   signal: AbortSignal | undefined,
+  timeoutMs: number,
   onPartial: (partial: boolean) => void
 ): Promise<QueryResult> {
   const controller = new AbortController()
   const forwardAbort = () => controller.abort()
   signal?.addEventListener('abort', forwardAbort, { once: true })
   const chainSignal = controller.signal
-  const deadlineAt = Date.now() + SMART_SEARCH_DEADLINE_MS
+  const deadlineAt = Date.now() + timeoutMs
   // Yahoo snippets may map a 13-digit JAN back to a 品番 for A1, inside this
   // channel invocation only: no cache, settings or persistent state involved.
   const hintBus = createCatalogHintBus({ expectsPublisher: sites.includes('yahooJina') })
@@ -205,12 +212,19 @@ async function runSmartSearchChain(
   const outcomes: Array<SmartSiteCandidate | null | undefined> = new Array(sites.length)
   const failures: string[] = []
   let pending = sites.length
+  /** Site resolution only: a slow detail fill must not mark a full answer partial. */
+  let searchPending = sites.length
   let completedOk = 0
+  const onSearchSettled = (ok: boolean) => {
+    searchPending--
+    if (ok) completedOk++
+  }
   let finish!: () => void
   const allDone = new Promise<void>(resolve => { finish = resolve })
   let timer: ReturnType<typeof setTimeout> | undefined
+  // One clock: hitting the configured deadline cancels every site chain at once.
   const deadline = new Promise<void>(resolve => {
-    timer = setTimeout(resolve, SMART_SEARCH_DEADLINE_MS)
+    timer = setTimeout(() => { controller.abort(); resolve() }, timeoutMs)
   })
   let onExternalAbort: (() => void) | undefined
   const cancelled = new Promise<never>((_resolve, reject) => {
@@ -226,9 +240,10 @@ async function runSmartSearchChain(
     void runSiteChain(
       catalogNumber, site, client, chainSignal, deadlineAt,
       candidate => { outcomes[index] = candidate },
+      onSearchSettled,
       hintBus
     )
-      .then(() => { completedOk++ }, err => {
+      .then(undefined, err => {
         const message = errorMessage(err)
         failures.push(`${site}: ${message}`)
         logger.warn('queries.smartSearch', 'site search failed', { catalogNumber, site, error: message })
@@ -255,22 +270,23 @@ async function runSmartSearchChain(
     controller.abort()
   }
 
-  const timedOut = pending > 0
+  const timedOut = searchPending > 0
   onPartial(timedOut)
   const candidates = outcomes.filter((value): value is SmartSiteCandidate => !!value)
   if (timedOut) {
     logger.debug('queries.smartSearch', 'channel stopped with pending sites', {
       catalogNumber,
-      completedSites: sites.length - pending,
-      pendingSites: pending,
+      completedSites: sites.length - searchPending,
+      pendingSites: searchPending,
+      pendingChains: pending,
       candidateCount: candidates.length
     })
   }
 
   if (candidates.length === 0) {
     // At least one site actually checked the catalog: a verified no-match (and
-    // a partial answer is never cached). A slow browser site's short LLM
-    // timeout must not turn this into an error.
+    // a partial answer is never cached). A cancelled site must not turn this
+    // into an error.
     if (completedOk > 0 && timedOut) return notFound('smartSearch')
     // Nothing finished at all: a deadline hit, not a verified no-match. A
     // late site failure message would only obscure that fact.

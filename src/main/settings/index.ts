@@ -6,7 +6,7 @@ import { hostname, userInfo } from 'os'
 import electronStore from 'electron-store'
 import type { Settings, SmartSearchSettings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
 import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, BARCODE_PROVIDERS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
-import { resolveSmartSearchSettings } from '../../shared/smart-search'
+import { DEFAULT_SMART_SEARCH_SETTINGS, resolveSmartSearchSettings } from '../../shared/smart-search'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { normalizeListingAccounts } from '../../shared/listing'
@@ -36,12 +36,14 @@ const schema = {
   /** Seller accounts for the 上架 page; no credentials are stored here. */
   listingAccounts: { type: 'array' as const, default: [] },
   /** Stored under the legacy `llm` key; read-time normalization handles old shapes.
-   * Endpoint and model are fixed in code, so only key + sites are stored. */
+   * Endpoint and model are fixed in code, so only key, sites and timeout are stored.
+   * No min/max in the schema: backups write raw values, the resolver clamps on read. */
   llm: {
     type: 'object' as const,
     properties: {
       apiKey: { type: 'string' as const, default: '' },
-      sites: { type: 'array' as const, default: [] }
+      sites: { type: 'array' as const, default: [] },
+      timeoutMs: { type: 'number' as const, default: DEFAULT_SMART_SEARCH_SETTINGS.timeoutMs }
     },
     default: {}
   },

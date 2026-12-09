@@ -9,16 +9,12 @@ import {
 } from '../llm/search-result'
 import { prepareSearchHtml, isBlockedPage, type SearchPageContent } from '../parser/search-html'
 import { fetchPageHtml } from '../browser/fetch-html'
-import { abortableDelay, throwIfAborted, withTimeout } from '../browser/abort'
+import { abortableDelay, throwIfAborted } from '../browser/abort'
 import { logger } from '../logger'
 import type { LlmSearchSourceConfig } from './llm-search-sources'
 
-/** Site-level ceiling: navigation (30s) + settle + bounded LLM request. */
-export const SITE_SEARCH_HARD_TIMEOUT_MS = 90000
 /** A page shorter than this is a skeleton/error page, not a search result. */
 const MIN_HTML_CHARS = 1200
-/** Never let one legacy-site LLM request hold the channel past its deadline. */
-export const SEARCH_LLM_TIMEOUT_MS = 2200
 /** Give the structured HTTP sites a head start over the two Chrome-rendered sites. */
 const LEGACY_START_DELAY_MS = 100
 
@@ -31,7 +27,7 @@ async function buildLegacySearchContent(
   config: LlmSearchSourceConfig,
   catalogNumber: string,
   searchUrl: string,
-  signal: AbortSignal
+  signal: AbortSignal | undefined
 ): Promise<{ content: SearchPageContent; htmlChars: number }> {
   let html = ''
   let pageUrl = searchUrl
@@ -63,7 +59,9 @@ async function buildLegacySearchContent(
 
 /**
  * Pipeline for one 智能搜索 web site: cleaned HTML → deterministic
- * catalog-number extraction, falling back to a bounded LLM call → whitelist.
+ * catalog-number extraction, falling back to an LLM call → whitelist.
+ * The channel's AbortSignal is the only deadline; library-level navigation /
+ * HTTP timeouts stay in place as shared defence.
  *
  * Failures throw so the channel can isolate this site; an explicit `found:false`
  * or a low-confidence card simply yields a non-candidate extraction.
@@ -78,9 +76,9 @@ export async function runLlmSiteSearch(
   const searchUrl = config.searchUrl(catalogNumber)
   const startedAt = Date.now()
 
-  return withTimeout(async (runSignal) => {
-    await abortableDelay(LEGACY_START_DELAY_MS, runSignal)
-    const { content, htmlChars } = await buildLegacySearchContent(config, catalogNumber, searchUrl, runSignal)
+  try {
+    await abortableDelay(LEGACY_START_DELAY_MS, signal)
+    const { content, htmlChars } = await buildLegacySearchContent(config, catalogNumber, searchUrl, signal)
     const direct = legacySiteExtraction({
       site: config.site,
       content,
@@ -109,10 +107,7 @@ export async function runLlmSiteSearch(
       linkUrls: content.linkUrls.length
     })
 
-    const response = await client.chat([{ role: 'user', content: prompt }], {
-      signal: runSignal,
-      timeoutMs: SEARCH_LLM_TIMEOUT_MS
-    })
+    const response = await client.chat([{ role: 'user', content: prompt }], { signal })
     const parsed = parseSearchResultResponse(response.content)
     if (parsed === null) {
       throw new Error(`${config.site} LLM returned invalid JSON`)
@@ -134,14 +129,13 @@ export async function runLlmSiteSearch(
       durationMs: Date.now() - startedAt
     })
     return extraction
-  }, SITE_SEARCH_HARD_TIMEOUT_MS, 'LLM site search timed out', signal)
-    .catch((err: unknown) => {
-      // Never log the page HTML or the API key; logger redacts the rest.
-      logger.warn(config.tag, 'LLM search failed', {
-        catalogNumber,
-        error: errorMessage(err),
-        durationMs: Date.now() - startedAt
-      })
-      throw err
+  } catch (err: unknown) {
+    // Never log the page HTML or the API key; logger redacts the rest.
+    logger.warn(config.tag, 'LLM search failed', {
+      catalogNumber,
+      error: errorMessage(err),
+      durationMs: Date.now() - startedAt
     })
+    throw err
+  }
 }

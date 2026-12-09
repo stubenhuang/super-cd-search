@@ -107,9 +107,10 @@ if (urlsOnly) {
       sources.ndl.productLinkPattern.test('https://ndlsearch.ndl.go.jp/books/R1'))
   }
   for (const [site, config] of Object.entries(sources)) {
-    check(`${site} bounded throttle`, config.throttle.minDelay >= 800 &&
-      config.throttle.maxDelay <= 3500 && config.throttle.timeoutMs <= config.timeoutMs &&
-      config.timeoutMs <= 9000 && config.throttle.maxRetries > 0)
+    check(`${site} bounded throttle, no layered timeout`,
+      !('timeoutMs' in config) && !('timeoutMs' in config.throttle) &&
+      config.throttle.minDelay >= 800 && config.throttle.maxDelay <= 3500 &&
+      config.throttle.maxRetries > 0)
   }
 
   const failed = checks.filter(row => !row.pass)

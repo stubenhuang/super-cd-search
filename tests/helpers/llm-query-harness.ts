@@ -1,6 +1,8 @@
 import { vi } from 'vitest'
 import { clearAllCaches } from '../../src/main/queries/cache'
-import { LEGACY_SMART_SEARCH_SITES, SMART_SEARCH_SITE_LABELS } from '../../src/shared/smart-search'
+import {
+  DEFAULT_SMART_SEARCH_SETTINGS, LEGACY_SMART_SEARCH_SITES, SMART_SEARCH_SITE_LABELS
+} from '../../src/shared/smart-search'
 
 /** Only the Chrome-rendered sites have canned search/product pages here. */
 const ALL_CONFIG_SITES: readonly LegacySmartSearchSite[] = LEGACY_SMART_SEARCH_SITES
@@ -32,7 +34,8 @@ export const mocks = {
 
 export const fullLlmSettings: SmartSearchSettings = {
   apiKey: 'key',
-  sites: ['kojima', 'cdjapan']
+  sites: ['kojima', 'cdjapan'],
+  timeoutMs: DEFAULT_SMART_SEARCH_SETTINGS.timeoutMs
 }
 
 export const COVER_URL = 'https://st.example.com/cover.jpg'
@@ -123,11 +126,11 @@ export function mockClient(): LLMClient {
   return { chat: mocks.mockChat } as unknown as LLMClient
 }
 
-/** Change only the selected sites for one test; settings stay otherwise intact. */
-export function selectSites(sites: SmartSearchSite[]): void {
+/** Change only the selected sites and timeout for one test; settings stay otherwise intact. */
+export function selectSites(sites: SmartSearchSite[], timeoutMs = fullLlmSettings.timeoutMs): void {
   mocks.mockGetSetting.mockImplementation((key: string) =>
-    key === 'llm' ? { ...fullLlmSettings, sites } : undefined)
-  mocks.mockGetSettings.mockImplementation(() => ({ llm: { ...fullLlmSettings, sites } }))
+    key === 'llm' ? { ...fullLlmSettings, sites, timeoutMs } : undefined)
+  mocks.mockGetSettings.mockImplementation(() => ({ llm: { ...fullLlmSettings, sites, timeoutMs } }))
 }
 
 /**

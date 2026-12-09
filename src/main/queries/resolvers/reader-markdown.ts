@@ -14,7 +14,6 @@ export interface ReaderResolverOptions {
   config: ReaderConfig
   catalogNumber: string
   signal: AbortSignal
-  deadlineAt: number
   hintBus: CatalogHintBus
 }
 
