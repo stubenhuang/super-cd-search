@@ -1,6 +1,7 @@
 import { errorMessage } from '../../shared/utils'
 import type { DisplayCurrency } from '../../shared/types'
 import { logger } from '../logger'
+import { proxyFetch } from '../network/proxy-session'
 
 interface ExchangeRates {
   JPY: number
@@ -12,13 +13,25 @@ interface ExchangeRates {
 
 let cachedRates: ExchangeRates | null = null
 const CACHE_DURATION = 60 * 60 * 1000 // 1 hour
+const RATE_API = 'https://api.frankfurter.dev/v1/latest?base=USD'
+/**
+ * Cold starts through the app's SOCKS session can take a few seconds longer
+ * than a direct request. The fetch is non-blocking for query-critical paths,
+ * so a slightly longer budget avoids a spurious timeout on every startup.
+ */
+const RATE_FETCH_TIMEOUT_MS = 6000
+/** One failed fetch must not make every price conversion retry the API. */
+const FAILURE_COOLDOWN_MS = 30_000
+let lastFailedAt = 0
 
 async function fetchExchangeRates(): Promise<ExchangeRates | null> {
   try {
-    // Use free API that doesn't require key
+    // Use free API that doesn't require key. Go through the shared proxy
+    // session: a plain Node fetch would ignore the app's SOCKS setting and
+    // time out on networks that require the proxy.
     logger.debug('currency', 'fetching exchange rates')
-    const response = await fetch('https://api.frankfurter.dev/v1/latest?base=USD', {
-      signal: AbortSignal.timeout(2500)
+    const response = await proxyFetch(RATE_API, {
+      signal: AbortSignal.timeout(RATE_FETCH_TIMEOUT_MS)
     })
     if (!response.ok) {
       logger.warn('currency', 'exchange rate API returned non-ok', { status: response.status })
@@ -37,7 +50,7 @@ async function fetchExchangeRates(): Promise<ExchangeRates | null> {
       updatedAt: Date.now()
     }
   } catch (err) {
-    logger.warn('currency', 'failed to fetch exchange rates', { error: errorMessage(err) })
+    logger.warn('currency', 'failed to fetch exchange rates, using fallback', { error: errorMessage(err) })
     return null
   }
 }
@@ -48,6 +61,7 @@ async function getExchangeRates(): Promise<ExchangeRates | null> {
   if (cachedRates && Date.now() - cachedRates.updatedAt < CACHE_DURATION) {
     return cachedRates
   }
+  if (Date.now() - lastFailedAt < FAILURE_COOLDOWN_MS) return null
 
   // Dedupe concurrent callers: several prices in the same batch are converted
   // at once, and without this each would fire its own network request.
@@ -55,6 +69,7 @@ async function getExchangeRates(): Promise<ExchangeRates | null> {
     ratesPromise = fetchExchangeRates()
       .then((rates) => {
         cachedRates = rates
+        lastFailedAt = rates ? 0 : Date.now()
         return rates
       })
       .finally(() => {
@@ -145,6 +160,8 @@ export async function convertToUSDWithFallback(amount: number, fromCurrency: Cur
 export async function getUsdToDisplayRate(target: DisplayCurrency): Promise<number> {
   if (target === 'USD') return 1
 
+  // The renderer awaits this in a non-blocking effect, so a cold proxy session
+  // can finish the fetch and hand back a live rate instead of the static table.
   const rates = await getExchangeRates()
   const cnyToUsd = rates?.CNY ?? FALLBACK_RATES.CNY
   return 1 / cnyToUsd

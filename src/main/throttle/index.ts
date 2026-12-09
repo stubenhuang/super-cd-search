@@ -5,6 +5,8 @@ import { logger } from '../logger'
 import type { ThrottleStatus } from '../../shared/types'
 
 interface DomainState {
+  /** Real hostname, even when `queueKey` splits one host into several queues. */
+  domain: string
   lastRequestTime: number
   pending: Array<{
     run: () => void
@@ -18,9 +20,12 @@ interface DomainState {
 interface BackoffState {
   attempt: number
   nextDelay: number
+  /** Wall clock until which every queue of this domain must stay quiet. */
+  cooldownUntil: number
 }
 
 const domainStates = new Map<string, DomainState>()
+/** Keyed by real hostname: a 429 cools down the host, not just one queue. */
 const backoffStates = new Map<string, BackoffState>()
 
 const MIN_DELAY = 2000
@@ -28,6 +33,10 @@ const MAX_DELAY = 6000
 const BACKOFF_DELAYS = [2000, 4000, 8000]
 const MAX_RETRIES = 3
 const DEFAULT_FETCH_TIMEOUT_MS = 30_000
+/** Retry-After can be long; the channel deadline is the real upper bound. */
+const MAX_BACKOFF_MS = 10_000
+/** A Retry-After of 0 must not turn retries into a tight loop. */
+const MIN_BACKOFF_MS = 250
 
 export interface ThrottleOptions {
   minDelay?: number
@@ -46,11 +55,25 @@ export interface ThrottleOptions {
   maxRetries?: number
 }
 
-function getDomainState(domain: string): DomainState {
-  let state = domainStates.get(domain)
+/** A 429 is a transient, source-specific failure — never a "manual intervention" bug. */
+export class RateLimitError extends Error {
+  readonly code = 'ERR_RATE_LIMITED'
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'RateLimitError'
+  }
+}
+
+export function isRateLimitError(err: unknown): err is RateLimitError {
+  return err instanceof Error && (err as RateLimitError).code === 'ERR_RATE_LIMITED'
+}
+
+function getDomainState(key: string, domain: string): DomainState {
+  let state = domainStates.get(key)
   if (!state) {
-    state = { lastRequestTime: 0, pending: [], active: false, timer: null }
-    domainStates.set(domain, state)
+    state = { domain, lastRequestTime: 0, pending: [], active: false, timer: null }
+    domainStates.set(key, state)
   }
   return state
 }
@@ -59,21 +82,38 @@ function getRandomDelay(minDelay: number, maxDelay: number): number {
   return minDelay + Math.random() * (maxDelay - minDelay)
 }
 
+function abortError(): Error {
+  const error = new Error('Aborted')
+  error.name = 'AbortError'
+  return error
+}
+
+function cooldownRemaining(domain: string): number {
+  const until = backoffStates.get(domain)?.cooldownUntil ?? 0
+  return Math.max(0, until - Date.now())
+}
+
 function processQueue(key: string): void {
   const state = domainStates.get(key)
   if (!state || state.active || state.timer || state.pending.length === 0) return
+
+  // An expired cooldown is no longer a backoff; keep the status panel honest.
+  const backoff = backoffStates.get(state.domain)
+  if (backoff && backoff.cooldownUntil <= Date.now()) backoffStates.delete(state.domain)
 
   const next = state.pending[0]
   const now = Date.now()
   const elapsed = now - state.lastRequestTime
   const requiredDelay = getRandomDelay(next.minDelay, next.maxDelay)
-  const remaining = Math.max(0, requiredDelay - elapsed)
+  // A 429 on any queue of this host must hold *all* of its queues.
+  const remaining = Math.max(0, requiredDelay - elapsed, cooldownRemaining(state.domain))
 
   state.timer = setTimeout(() => {
     state.timer = null
     // A request may have become active through another completion path while
-    // this timer was pending. Never release two requests for the same domain.
-    if (state.active) {
+    // this timer was pending, or another queue may have extended the cooldown.
+    // Never release two requests for the same domain, nor during a cooldown.
+    if (state.active || cooldownRemaining(state.domain) > 0) {
       processQueue(key)
       return
     }
@@ -83,6 +123,41 @@ function processQueue(key: string): void {
       entry.run()
     }
   }, remaining)
+}
+
+/** Honor Retry-After when present, clamped so one header cannot stall or spin the channel. */
+function retryDelay(response: Response, delays: readonly number[], attempt: number): number {
+  const raw = response.headers.get('retry-after')
+  if (raw) {
+    const seconds = Number(raw)
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(Math.max(seconds * 1000, MIN_BACKOFF_MS), MAX_BACKOFF_MS)
+    }
+    const date = Date.parse(raw)
+    if (!Number.isNaN(date)) {
+      return Math.min(Math.max(date - Date.now(), MIN_BACKOFF_MS), MAX_BACKOFF_MS)
+    }
+  }
+  return delays[Math.min(attempt, delays.length - 1)]
+}
+
+/** Wait out a 429 backoff without leaving the queue, so siblings cannot hammer it. */
+function waitForBackoff(delay: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError())
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(abortError())
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, delay)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 export async function throttledFetch(
@@ -96,90 +171,66 @@ export async function throttledFetch(
   const queueKey = throttle?.queueKey ?? domain
 
   return new Promise<Response>((resolve, reject) => {
-    const state = getDomainState(queueKey)
-    const externalSignal = options?.signal
+    const state = getDomainState(queueKey, domain)
+    const externalSignal = options?.signal ?? undefined
     if (externalSignal?.aborted) {
-      const error = new Error('Aborted')
-      error.name = 'AbortError'
-      reject(error)
+      reject(abortError())
       return
     }
     logger.debug('throttle', 'request queued', { domain, url, pending: state.pending.length + 1, active: state.active })
 
-    const executeRequest = async () => {
+    const fetchOnce = async (): Promise<Response> => {
       const timeoutMs = throttle?.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS
       logger.debug('throttle', 'request executing', { domain, url })
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), timeoutMs)
       const abortFromCaller = () => controller.abort()
       externalSignal?.addEventListener('abort', abortFromCaller, { once: true })
-
       try {
-        let response: Response
-
-        const requestOptions: RequestInit = { ...options, signal: controller.signal }
-        response = await proxyFetch(url, requestOptions)
+        return await proxyFetch(url, { ...options, signal: controller.signal })
+      } finally {
         clearTimeout(timeout)
         externalSignal?.removeEventListener('abort', abortFromCaller)
+      }
+    }
 
-        if (response.status === 429) {
-          const delays = throttle?.backoffDelays ?? BACKOFF_DELAYS
-          const maxRetries = throttle?.maxRetries ?? MAX_RETRIES
-          const backoff = backoffStates.get(domain) || { attempt: 0, nextDelay: delays[0] }
-          logger.warn('throttle', 'rate limited, applying backoff', { domain, url, attempt: backoff.attempt, nextDelay: backoff.nextDelay })
+    const executeRequest = async () => {
+      const delays = throttle?.backoffDelays ?? BACKOFF_DELAYS
+      const maxRetries = throttle?.maxRetries ?? MAX_RETRIES
+      // Per-request: concurrent callers of one host must not consume each
+      // other's retry budget (the previous shared counter exhausted instantly).
+      let attempt = 0
+      try {
+        while (true) {
+          const response = await fetchOnce()
+          // A 429 is still a request: spacing must start from it as well.
+          state.lastRequestTime = Date.now()
 
-          if (backoff.attempt >= maxRetries) {
-            logger.warn('throttle', 'rate limit retries exhausted', { domain, url, maxRetries })
-            state.active = false
+          if (response.status !== 429) {
             backoffStates.delete(domain)
-            reject(new Error(
-              `Rate limited by ${domain} after ${maxRetries} retries. Manual intervention needed.`
-            ))
+            state.active = false
+            logger.debug('throttle', 'request complete', { domain, url, status: response.status })
+            resolve(response)
             processQueue(queueKey)
             return
           }
 
-          backoffStates.set(domain, backoff)
+          const delay = retryDelay(response, delays, attempt)
+          logger.warn('throttle', 'rate limited, applying backoff', { domain, url, attempt, nextDelay: delay })
+          backoffStates.set(domain, { attempt, nextDelay: delay, cooldownUntil: Date.now() + delay })
 
-          let retryTimer: ReturnType<typeof setTimeout>
-          const abortBackoff = () => {
-            clearTimeout(retryTimer)
-            backoffStates.delete(domain)
+          if (attempt >= maxRetries) {
+            logger.warn('throttle', 'rate limit retries exhausted', { domain, url, maxRetries })
             state.active = false
-            const error = new Error('Aborted')
-            error.name = 'AbortError'
-            reject(error)
+            reject(new RateLimitError(`Rate limited by ${domain} after ${maxRetries} retries`))
             processQueue(queueKey)
+            return
           }
-          externalSignal?.addEventListener('abort', abortBackoff, { once: true })
-          retryTimer = setTimeout(async () => {
-            externalSignal?.removeEventListener('abort', abortBackoff)
-            backoff.attempt++
-            backoff.nextDelay = delays[Math.min(backoff.attempt, delays.length - 1)]
-            state.active = false
 
-            try {
-              const retryResponse = await throttledFetch(domain, url, options, throttle)
-              backoffStates.delete(domain)
-              resolve(retryResponse)
-            } catch (err) {
-              backoffStates.delete(domain)
-              reject(err)
-            }
-          }, backoff.nextDelay)
-
-          return
+          attempt++
+          await waitForBackoff(delay, externalSignal)
         }
-
-        backoffStates.delete(domain)
-        state.active = false
-        state.lastRequestTime = Date.now()
-        logger.debug('throttle', 'request complete', { domain, url, status: response.status })
-        resolve(response)
-        processQueue(queueKey)
       } catch (err) {
-        clearTimeout(timeout)
-        externalSignal?.removeEventListener('abort', abortFromCaller)
         state.active = false
         state.lastRequestTime = Date.now()
         logger.warn('throttle', 'request failed', { domain, url, error: errorMessage(err) })
@@ -193,9 +244,7 @@ export async function throttledFetch(
       const index = state.pending.indexOf(queued)
       if (index >= 0) {
         state.pending.splice(index, 1)
-        const error = new Error('Aborted')
-        error.name = 'AbortError'
-        reject(error)
+        reject(abortError())
         processQueue(queueKey)
       }
     }
@@ -213,9 +262,9 @@ export async function throttledFetch(
 export function getThrottleStatus(): ThrottleStatus {
   const domains: ThrottleStatus['domains'] = {}
 
-  for (const [domain, state] of domainStates) {
-    const backoff = backoffStates.get(domain)
-    domains[domain] = {
+  for (const [key, state] of domainStates) {
+    const backoff = backoffStates.get(state.domain)
+    domains[key] = {
       pendingRequests: state.pending.length,
       active: state.active,
       backoffAttempt: backoff?.attempt ?? null,

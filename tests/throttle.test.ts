@@ -330,6 +330,154 @@ describe('registerThrottleIpc', () => {
   })
 })
 
+describe('429 backoff', () => {
+  const fast = { minDelay: 0, maxDelay: 0 }
+
+  it('holds the domain queue during a 429 backoff instead of hammering the host', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response('rate', { status: 429 }))
+      .mockResolvedValue(new Response('ok', { status: 200 }))
+    const options = { ...fast, backoffDelays: [1000], maxRetries: 1 }
+
+    const first = throttledFetch('hold.test', 'https://hold.test/1', undefined, options)
+    const second = throttledFetch('hold.test', 'https://hold.test/2', undefined, options)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(999)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain('https://hold.test/2')
+
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect((await first).status).toBe(200)
+    expect((await second).status).toBe(200)
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://hold.test/1', 'https://hold.test/1', 'https://hold.test/2'
+    ])
+  })
+
+  it('gives each request its own retry budget even on a shared host', async () => {
+    const calls: Record<string, number> = {}
+    // Each URL gets two 429s, then a success: both callers need their own
+    // full retry budget instead of consuming one shared attempt counter.
+    fetchMock.mockImplementation((url: string) => {
+      calls[url] = (calls[url] ?? 0) + 1
+      return Promise.resolve(new Response('ok', { status: calls[url] <= 2 ? 429 : 200 }))
+    })
+    const options = { ...fast, backoffDelays: [100], maxRetries: 2 }
+
+    const one = throttledFetch('shared-host.test', 'https://shared-host.test/1', undefined,
+      { ...options, queueKey: 'shared-host.test/one' })
+    const two = throttledFetch('shared-host.test', 'https://shared-host.test/2', undefined,
+      { ...options, queueKey: 'shared-host.test/two' })
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect((await one).status).toBe(200)
+    expect((await two).status).toBe(200)
+    expect(calls).toEqual({
+      'https://shared-host.test/1': 3,
+      'https://shared-host.test/2': 3
+    })
+  })
+
+  it('honors Retry-After instead of the configured schedule', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response('rate', { status: 429, headers: { 'Retry-After': '2' } }))
+      .mockResolvedValueOnce(new Response('ok', { status: 200 }))
+
+    const promise = throttledFetch('retry-after.test', 'https://retry-after.test/1', undefined,
+      { ...fast, backoffDelays: [100], maxRetries: 1 })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(1900)
+    expect((await promise).status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('accepts an HTTP-date Retry-After', async () => {
+    const retryAt = new Date(Date.now() + 1500).toUTCString()
+    fetchMock
+      .mockResolvedValueOnce(new Response('rate', { status: 429, headers: { 'Retry-After': retryAt } }))
+      .mockResolvedValueOnce(new Response('ok', { status: 200 }))
+
+    const promise = throttledFetch('retry-date.test', 'https://retry-date.test/1', undefined,
+      { ...fast, backoffDelays: [100], maxRetries: 1 })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(500)
+    expect((await promise).status).toBe(200)
+  })
+
+  it('clamps an oversized Retry-After and exposes the cooldown in the status panel', async () => {
+    fetchMock.mockResolvedValue(new Response('rate', { status: 429, headers: { 'Retry-After': '120' } }))
+    const controller = new AbortController()
+
+    const promise = throttledFetch('clamp.test', 'https://clamp.test/1',
+      { signal: controller.signal },
+      { ...fast, backoffDelays: [100], maxRetries: 1, queueKey: 'clamp.test/one' })
+    const assertion = expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(getThrottleStatus().domains['clamp.test/one']).toMatchObject({
+      backoffAttempt: 0, nextBackoffDelay: 10_000
+    })
+    controller.abort()
+    await assertion
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('still applies the domain spacing after a 429 response', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response('rate', { status: 429 }))
+      .mockResolvedValue(new Response('ok', { status: 200 }))
+    const options = { minDelay: 500, maxDelay: 500, backoffDelays: [100], maxRetries: 0 }
+
+    const first = throttledFetch('spacing.test', 'https://spacing.test/1', undefined, options)
+    const assertion = expect(first).rejects.toMatchObject({ code: 'ERR_RATE_LIMITED' })
+    const second = throttledFetch('spacing.test', 'https://spacing.test/2', undefined, options)
+    await vi.advanceTimersByTimeAsync(0)
+    await assertion
+
+    // The cooldown expires at 100ms, but the 429 response also starts the
+    // 500ms spacing clock, so no new request may leave before 500ms.
+    await vi.advanceTimersByTimeAsync(100)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(400)
+    await vi.advanceTimersByTimeAsync(1)
+    await second
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels a pending backoff when the caller aborts', async () => {
+    fetchMock.mockResolvedValue(new Response('rate', { status: 429 }))
+    const controller = new AbortController()
+    const promise = throttledFetch('backoff-abort.test', 'https://backoff-abort.test/1',
+      { signal: controller.signal }, { ...fast, backoffDelays: [1000], maxRetries: 3 })
+
+    const assertion = expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.advanceTimersByTimeAsync(0)
+    controller.abort()
+    await assertion
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects with a transient RateLimitError once retries are exhausted', async () => {
+    fetchMock.mockResolvedValue(new Response('rate', { status: 429 }))
+    const promise = throttledFetch('transient.test', 'https://transient.test/1', undefined,
+      { ...fast, backoffDelays: [100], maxRetries: 0 })
+    const assertion = expect(promise).rejects.toMatchObject({
+      code: 'ERR_RATE_LIMITED',
+      message: expect.not.stringContaining('Manual intervention')
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    await assertion
+  })
+})
+
 describe('queueKey', () => {
   it('lets two pages of one host run concurrently when they opt into separate queues', async () => {
     const resolvers: Array<(response: Response) => void> = []

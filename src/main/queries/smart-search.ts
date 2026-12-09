@@ -22,6 +22,7 @@ import { DIRECT_PRODUCT_CONFIGS, type DeterministicSmartSearchSite } from './sma
 import { resolveDirectProduct } from './resolvers/direct-product'
 import { createAbortError, throwIfAborted } from '../browser/abort'
 import { runPlatformQuery } from './runner'
+import { isRateLimitError } from '../throttle'
 import { invalidateQueryResult } from './cache'
 import { notFound } from './types'
 import { runLlmSiteSearch } from './llm-search'
@@ -211,6 +212,7 @@ async function runSmartSearchChain(
 
   const outcomes: Array<SmartSiteCandidate | null | undefined> = new Array(sites.length)
   const failures: string[] = []
+  const rateLimitedSites: string[] = []
   let pending = sites.length
   /** Site resolution only: a slow detail fill must not mark a full answer partial. */
   let searchPending = sites.length
@@ -245,7 +247,8 @@ async function runSmartSearchChain(
     )
       .then(undefined, err => {
         const message = errorMessage(err)
-        failures.push(`${site}: ${message}`)
+        if (isRateLimitError(err)) rateLimitedSites.push(site)
+        else failures.push(`${site}: ${message}`)
         logger.warn('queries.smartSearch', 'site search failed', { catalogNumber, site, error: message })
       })
       .finally(() => {
@@ -271,7 +274,10 @@ async function runSmartSearchChain(
   }
 
   const timedOut = searchPending > 0
-  onPartial(timedOut)
+  // A rate-limited site has not actually checked the catalog: never cache a
+  // partial answer as a full multi-site result. Ordinary site failures keep
+  // the existing cache contract.
+  onPartial(timedOut || rateLimitedSites.length > 0)
   const candidates = outcomes.filter((value): value is SmartSiteCandidate => !!value)
   if (timedOut) {
     logger.debug('queries.smartSearch', 'channel stopped with pending sites', {
@@ -291,6 +297,11 @@ async function runSmartSearchChain(
     // Nothing finished at all: a deadline hit, not a verified no-match. A
     // late site failure message would only obscure that fact.
     if (timedOut && completedOk === 0) throw new Error('Smart search timed out')
+    // A rate-limited fallback site is a transient skip, not a broken site:
+    // report it distinctly so the caller knows a later retry can succeed.
+    if (rateLimitedSites.length > 0 && failures.length === 0) {
+      throw new Error(`Smart search temporarily rate limited: ${rateLimitedSites.join(', ')}`)
+    }
     if (failures.length > 0) {
       throw new Error(`Smart search sites failed: ${failures.join('; ')}`)
     }

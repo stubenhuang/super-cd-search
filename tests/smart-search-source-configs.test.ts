@@ -72,8 +72,8 @@ describe('smart-search source configs', () => {
   it('passes every throttle option through to throttledFetch', () => {
     const config = SMART_SEARCH_SOURCE_CONFIGS.ndl
     expect(throttleOptions(config)).toEqual({
-      minDelay: 1000, maxDelay: 1200,
-      backoffDelays: [1200, 2400], maxRetries: 2
+      minDelay: 1500, maxDelay: 2000,
+      backoffDelays: [3000, 6000, 9000], maxRetries: 3
     })
   })
 })

@@ -10,6 +10,7 @@ vi.mock('../src/main/currency', () => ({ convertToUSDWithFallback: mocks.mockCon
 
 import { querySmartSearch, smartSearchCacheContext } from '../src/main/queries/smart-search'
 import { getCachedQueryResult } from '../src/main/queries/cache'
+import { RateLimitError } from '../src/main/throttle'
 import { SMART_SEARCH_SITE_LABELS } from '../src/shared/smart-search'
 import { keepOnePerSite, orderCandidates, type SmartSiteCandidate } from '../src/main/llm/smart-search'
 
@@ -76,6 +77,38 @@ describe('mixed smart-search sites', () => {
     expect(links.some(link => String(link).includes('/product/FAMC-154'))).toBe(true)
     expect(mocks.mockFetchPageHtml).not.toHaveBeenCalled()
     expect(mocks.mockChat).not.toHaveBeenCalled()
+  })
+
+  it('treats a 429-limited NDL site as a transient skip, never a cached full answer', async () => {
+    selectSites(['neowing', 'ndl'])
+    respondByUrl({ '/product/SICC-19060': { text: NEOWING_HTML } })
+    const respond = mocks.mockFetchHttpText.getMockImplementation()!
+    mocks.mockFetchHttpText.mockImplementation(async (url: string) => {
+      if (url.includes('opensearch')) {
+        throw new RateLimitError('Rate limited by ndlsearch.ndl.go.jp after 3 retries')
+      }
+      return respond(url)
+    })
+
+    const result = await querySmartSearch('SICC-19060')
+
+    expect(result.status).toBe('found')
+    expect(result.rawItems?.map(row => row.site)).toEqual([SMART_SEARCH_SITE_LABELS.neowing])
+    expect(getCachedQueryResult('smartSearch', 'SICC-19060', 'neowing+ndl')).toBeNull()
+  })
+
+  it('reports a distinct error when the only selected site is rate limited', async () => {
+    selectSites(['ndl'])
+    mocks.mockFetchHttpText.mockRejectedValue(
+      new RateLimitError('Rate limited by ndlsearch.ndl.go.jp after 3 retries')
+    )
+
+    const result = await querySmartSearch('SICC-19060')
+
+    expect(result).toMatchObject({ platform: 'smartSearch', status: 'error' })
+    expect(result.error).toContain('Smart search temporarily rate limited: ndl')
+    expect(result.error).not.toContain('Manual intervention')
+    expect(getCachedQueryResult('smartSearch', 'SICC-19060', 'ndl')).toBeNull()
   })
 
   it('keeps the cache context and canonical ordering stable with new sites', () => {

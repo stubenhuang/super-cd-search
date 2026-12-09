@@ -1,4 +1,13 @@
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { session } from 'electron'
+
+// The currency module fetches through the app's proxy session, so tests drive
+// the same in-memory session stub that throttle/proxy-session tests use.
+const fetchMock = session.fromPartition('app-proxy', { cache: false }).fetch as unknown as ReturnType<typeof vi.fn>
+
+beforeEach(() => {
+  fetchMock.mockReset()
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -10,12 +19,11 @@ async function loadCurrency() {
 }
 
 function mockRatesFetch() {
-  const fetchMock = vi.fn().mockResolvedValue(
+  fetchMock.mockResolvedValue(
     new Response(JSON.stringify({ rates: { JPY: 150, EUR: 0.92, GBP: 0.79, CNY: 7.2 } }), {
       status: 200
     })
   )
-  vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
 
@@ -25,12 +33,12 @@ describe('currency', () => {
     expect(await convertToUSD(42.5, 'USD')).toBe(42.5)
   })
 
-  it('fetches rates from the fast Frankfurter endpoint with a timeout', async () => {
-    const fetchMock = mockRatesFetch()
+  it('fetches rates from the fast Frankfurter endpoint through the proxy session', async () => {
+    const ratesFetch = mockRatesFetch()
     const { convertToUSD } = await loadCurrency()
     await convertToUSD(100, 'JPY')
-    expect(fetchMock.mock.calls[0][0]).toBe('https://api.frankfurter.dev/v1/latest?base=USD')
-    expect(fetchMock.mock.calls[0][1].signal).toBeDefined()
+    expect(ratesFetch.mock.calls[0][0]).toBe('https://api.frankfurter.dev/v1/latest?base=USD')
+    expect(ratesFetch.mock.calls[0][1].signal).toBeDefined()
   })
 
   it('convertToUSD converts using fetched exchange rates', async () => {
@@ -42,20 +50,28 @@ describe('currency', () => {
   })
 
   it('convertToUSD returns null when the fetch fails', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')))
+    fetchMock.mockRejectedValue(new Error('network down'))
     const { convertToUSD } = await loadCurrency()
     expect(await convertToUSD(100, 'JPY')).toBeNull()
   })
 
   it('convertToUSD returns null for non-ok responses and missing rates', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('bad', { status: 500 })))
+    fetchMock.mockResolvedValue(new Response('bad', { status: 500 }))
     const first = await loadCurrency()
     expect(await first.convertToUSD(100, 'JPY')).toBeNull()
 
     vi.resetModules()
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({}), { status: 200 })))
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
     const second = await loadCurrency()
     expect(await second.convertToUSD(100, 'JPY')).toBeNull()
+  })
+
+  it('does not retry the API immediately after a failed fetch', async () => {
+    fetchMock.mockRejectedValue(new Error('timeout'))
+    const { convertToUSD } = await loadCurrency()
+    expect(await convertToUSD(100, 'JPY')).toBeNull()
+    expect(await convertToUSD(200, 'JPY')).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('convertToUSDWithFallback uses API rates when available', async () => {
@@ -65,7 +81,7 @@ describe('currency', () => {
   })
 
   it('convertToUSDWithFallback falls back to static rates when the API fails', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
+    fetchMock.mockRejectedValue(new Error('down'))
     const { convertToUSDWithFallback } = await loadCurrency()
     // Fallback JPY rate is 0.0067
     expect(await convertToUSDWithFallback(1000, 'JPY')).toBe(6.7)
@@ -73,40 +89,38 @@ describe('currency', () => {
   })
 
   it('convertToUSDWithFallback passes USD through without hitting the API', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
+    fetchMock.mockRejectedValue(new Error('down'))
     const { convertToUSDWithFallback } = await loadCurrency()
     expect(await convertToUSDWithFallback(5, 'USD')).toBe(5)
   })
 
   it('convertToUSDWithFallback returns the original amount for unknown currencies', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
+    fetchMock.mockRejectedValue(new Error('down'))
     const { convertToUSDWithFallback } = await loadCurrency()
     expect(await convertToUSDWithFallback(7, 'GBP' as never)).toBe(8.89)
     expect(await convertToUSDWithFallback(7, 'ZZZ' as never)).toBe(7)
   })
 
   it('caches exchange rates within the cache window', async () => {
-    const fetchMock = mockRatesFetch()
+    const ratesFetch = mockRatesFetch()
     const { convertToUSD } = await loadCurrency()
     await convertToUSD(100, 'JPY')
     await convertToUSD(100, 'JPY')
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(ratesFetch).toHaveBeenCalledTimes(1)
   })
 
   it('dedupes concurrent rate fetches into a single request', async () => {
-    const fetchMock = mockRatesFetch()
+    const ratesFetch = mockRatesFetch()
     const { convertToUSD } = await loadCurrency()
     await Promise.all([
       convertToUSD(100, 'JPY'),
       convertToUSD(10, 'EUR'),
       convertToUSD(1, 'GBP')
     ])
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(ratesFetch).toHaveBeenCalledTimes(1)
   })
 
   it('getUsdToDisplayRate returns 1 for USD without fetching', async () => {
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
     const { getUsdToDisplayRate } = await loadCurrency()
     expect(await getUsdToDisplayRate('USD')).toBe(1)
     expect(fetchMock).not.toHaveBeenCalled()
@@ -119,7 +133,7 @@ describe('currency', () => {
   })
 
   it('getUsdToDisplayRate falls back to static rates when the API fails', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
+    fetchMock.mockRejectedValue(new Error('down'))
     const { getUsdToDisplayRate } = await loadCurrency()
     // FALLBACK_RATES.CNY = 0.14 -> usdToCny = 1/0.14
     expect(await getUsdToDisplayRate('CNY')).toBeCloseTo(1 / 0.14, 5)
@@ -128,8 +142,6 @@ describe('currency', () => {
 
 describe('convertFromUSD', () => {
   it('returns the amount unchanged for USD without fetching', async () => {
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
     const { convertFromUSD } = await loadCurrency()
     expect(await convertFromUSD(42.5, 'USD')).toBe(42.5)
     expect(fetchMock).not.toHaveBeenCalled()
@@ -149,7 +161,7 @@ describe('convertFromUSD', () => {
   })
 
   it('uses the static fallback table when the rate API fails', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
+    fetchMock.mockRejectedValue(new Error('down'))
     const { convertFromUSD } = await loadCurrency()
     // FALLBACK_RATES: CNY 0.14, JPY 0.0067
     expect(await convertFromUSD(10, 'CNY')).toBe(71.43)
@@ -158,13 +170,13 @@ describe('convertFromUSD', () => {
   })
 
   it('uses the static fallback table for a non-ok rate response', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('bad', { status: 500 })))
+    fetchMock.mockResolvedValue(new Response('bad', { status: 500 }))
     const { convertFromUSD } = await loadCurrency()
     expect(await convertFromUSD(10, 'CNY')).toBe(71.43)
   })
 
   it('returns the original amount for an unknown currency', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
+    fetchMock.mockRejectedValue(new Error('down'))
     const first = await loadCurrency()
     expect(await first.convertFromUSD(7, 'ZZZ' as never)).toBe(7)
 

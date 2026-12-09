@@ -58,9 +58,15 @@ const DIRECT_THROTTLE: SourceThrottle = {
   backoffDelays: [1000, 2000], maxRetries: 2
 }
 
+/**
+ * NDL Search answers 429 「同時アクセス数の上限」 when the shared egress IP is
+ * busy. Its cooldown is measured in seconds, not milliseconds: space requests
+ * further apart and back off for longer than the three-site channel's other
+ * sources. Four attempts still fit inside the default 30s channel deadline.
+ */
 const NDL_THROTTLE: SourceThrottle = {
-  minDelay: 1000, maxDelay: 1200,
-  backoffDelays: [1200, 2400], maxRetries: 2
+  minDelay: 1500, maxDelay: 2000,
+  backoffDelays: [3000, 6000, 9000], maxRetries: 3
 }
 
 const READER_THROTTLE: SourceThrottle = {
