@@ -30,8 +30,8 @@ const openGate: GateSettings = {
 }
 
 describe('smart-search web sites', () => {
-  it('holds the two selectable sources in canonical order, outside PLATFORMS', () => {
-    expect([...SMART_SEARCH_SITES]).toEqual(['kojima', 'cdjapan'])
+  it('holds the five selectable sources in canonical order, outside PLATFORMS', () => {
+    expect([...SMART_SEARCH_SITES]).toEqual(['kojima', 'cdjapan', 'neowing', 'yahooJina', 'ndl'])
     expect(PLATFORMS.filter(p => SMART_SEARCH_SITES.includes(p as never))).toEqual([])
     expect(isCredentialSearchPlatform('smartSearch')).toBe(false)
   })

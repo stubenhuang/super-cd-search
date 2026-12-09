@@ -30,6 +30,12 @@ export type Platform =
 export type SmartSearchSite =
   | 'kojima'
   | 'cdjapan'
+  | 'neowing'
+  | 'yahooJina'
+  | 'ndl'
+
+/** Sites still fetched through the Chrome-rendered HTML/LLM chain. */
+export type LegacySmartSearchSite = 'kojima' | 'cdjapan'
 
 export interface CDDetails {
   label: string | null

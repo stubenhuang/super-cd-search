@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { LLM_SEARCH_SOURCE_CONFIGS } from '../src/main/queries/llm-search-sources'
-import { SMART_SEARCH_SITE_LABELS } from '../src/shared/smart-search'
-import type { SmartSearchSite } from '../src/shared/types'
+import { LEGACY_SMART_SEARCH_SITES } from '../src/shared/smart-search'
+import type { LegacySmartSearchSite } from '../src/shared/types'
 
-const SITES = Object.keys(SMART_SEARCH_SITE_LABELS) as SmartSearchSite[]
+const SITES = Object.keys(LLM_SEARCH_SOURCE_CONFIGS) as LegacySmartSearchSite[]
 
 /** Real product-link shapes observed on each retailer. */
 const PRODUCT_LINKS: Record<string, string> = {
@@ -45,6 +45,11 @@ describe('LLM search source configs', () => {
       )
     }
     expect(LLM_SEARCH_SOURCE_CONFIGS.kojima.searchUrl('限定版')).toContain('%E9%99%90%E5%AE%9A%E7%89%88')
+  })
+
+  it('keeps only the two Chrome-rendered sites in the legacy table', () => {
+    expect([...SITES].sort()).toEqual([...LEGACY_SMART_SEARCH_SITES].sort())
+    for (const site of SITES) expect(LLM_SEARCH_SOURCE_CONFIGS[site].kind).toBe('html')
   })
 
   it('accepts the product-link shapes found on the live pages', () => {

@@ -269,7 +269,7 @@ describe('aggregateSmartSearchResults rawItems order and columns', () => {
       SMART_SEARCH_SITE_LABELS.cdjapan
     ])
     expect(result.rawItems?.map(row => row.confidence)).toEqual([0.9, 0.9])
-    expect(SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan'])
+    expect(SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan', 'neowing', 'yahooJina', 'ndl'])
   })
 
   it('orders by descending confidence regardless of input order', () => {

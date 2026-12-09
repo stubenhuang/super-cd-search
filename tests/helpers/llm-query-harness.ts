@@ -1,10 +1,11 @@
 import { vi } from 'vitest'
 import { clearAllCaches } from '../../src/main/queries/cache'
-import { SMART_SEARCH_SITE_LABELS } from '../../src/shared/smart-search'
+import { LEGACY_SMART_SEARCH_SITES, SMART_SEARCH_SITE_LABELS } from '../../src/shared/smart-search'
 
-const ALL_CONFIG_SITES = Object.keys(SMART_SEARCH_SITE_LABELS) as SmartSearchSite[]
+/** Only the Chrome-rendered sites have canned search/product pages here. */
+const ALL_CONFIG_SITES: readonly LegacySmartSearchSite[] = LEGACY_SMART_SEARCH_SITES
 import type { LLMClient } from '../../src/main/llm/client'
-import type { SmartSearchSettings, SmartSearchSite } from '../../src/shared/types'
+import type { LegacySmartSearchSite, SmartSearchSettings, SmartSearchSite } from '../../src/shared/types'
 
 /**
  * Shared wiring for the 智能搜索 query suites. Each test file declares its own
@@ -20,6 +21,7 @@ export const mocks = {
   mockAcquire: vi.fn(),
   mockRelease: vi.fn(),
   mockFetchPageHtml: vi.fn(),
+  mockFetchHttpText: vi.fn(),
   mockChat: vi.fn(),
   mockConvert: vi.fn(async (amount: number) => amount),
   mockGoto: vi.fn(),
@@ -35,17 +37,20 @@ export const fullLlmSettings: SmartSearchSettings = {
 
 export const COVER_URL = 'https://st.example.com/cover.jpg'
 
-const BASE_URLS: Record<SmartSearchSite, string> = {
+/** New deterministic sites are plain HTTP and have no Chrome fixtures here. */
+type FixtureMap = Partial<Record<SmartSearchSite, string>>
+
+const BASE_URLS: FixtureMap = {
   kojima: 'https://kojimarokuon.com',
   cdjapan: 'https://www.cdjapan.co.jp'
 }
 
-export const PRODUCT_URLS: Record<SmartSearchSite, string> = {
+export const PRODUCT_URLS: FixtureMap = {
   kojima: 'https://kojimarokuon.com/products/test-album',
   cdjapan: 'https://www.cdjapan.co.jp/product/X-1'
 }
 
-export const SEARCH_URLS: Record<SmartSearchSite, string> = {
+export const SEARCH_URLS: FixtureMap = {
   kojima: 'https://kojimarokuon.com/search/?q=X-1',
   cdjapan: 'https://www.cdjapan.co.jp/searchuni?q=X-1'
 }
@@ -56,13 +61,14 @@ export function siteForUrl(url: string): SmartSearchSite | null {
   if (byProduct) return byProduct
   const bySearch = ALL_CONFIG_SITES.find(site => url === SEARCH_URLS[site])
   if (bySearch) return bySearch
-  return ALL_CONFIG_SITES.find(site => url.startsWith(BASE_URLS[site])) ?? null
+  return ALL_CONFIG_SITES.find(site => !!BASE_URLS[site] && url.startsWith(BASE_URLS[site]!)) ?? null
 }
 
 /** A realistic-sized page: the pipeline rejects skeletons under 1200 chars. */
 export function cannedHtml(site: SmartSearchSite): string {
+  const link = PRODUCT_URLS[site] ?? PRODUCT_URLS.cdjapan ?? ''
   return '<html><head><title>Search results</title></head><body>' +
-    `<div class="card"><a href="${PRODUCT_URLS[site]}"><h3>Test Album</h3></a>` +
+    `<div class="card"><a href="${link}"><h3>Test Album</h3></a>` +
     `<img src="${COVER_URL}"><span>3000yen</span></div>` +
     '<p>search result metadata for the catalog number</p>'.repeat(30) +
     '</body></html>'
@@ -84,7 +90,7 @@ export function llmJson(site: SmartSearchSite, overrides: Record<string, unknown
     priceCurrency: 'JPY',
     priceText: '3000yen',
     coverUrl: COVER_URL,
-    link: PRODUCT_URLS[site],
+    link: PRODUCT_URLS[site] ?? null,
     releaseDate: '2026-06-03',
     format: 'CD',
     details: { label: 'Test Label', format: null, country: 'Japan', released: null, genre: null },
@@ -131,7 +137,7 @@ export function selectSites(sites: SmartSearchSite[]): void {
 export function applyQueryDefaults(site: SmartSearchSite = 'cdjapan', settings: SmartSearchSettings = fullLlmSettings) {
   vi.clearAllMocks()
   clearAllCaches()
-  let currentUrl = SEARCH_URLS[site]
+  let currentUrl = SEARCH_URLS[site] ?? SEARCH_URLS.cdjapan ?? ''
 
   mocks.mockGetSetting.mockImplementation((key: string) => key === 'llm' ? settings : undefined)
   mocks.mockGetSettings.mockImplementation(() => ({ llm: settings }))
@@ -152,6 +158,9 @@ export function applyQueryDefaults(site: SmartSearchSite = 'cdjapan', settings: 
     html: htmlForUrl(options.url, site),
     pageUrl: options.url
   }))
+  // Legacy suites are about the Chrome/LLM chain: the direct HTTP fast path
+  // resolves to a verified 404 so it never touches the throttle queue.
+  mocks.mockFetchHttpText.mockImplementation(async (url: string) => ({ text: '', status: 404, finalUrl: url }))
   mocks.mockChat.mockImplementation(async (messages: Array<{ content: string }>) =>
     defaultChatResponse(messages[0]?.content ?? '', site))
   mocks.mockConvert.mockImplementation(async (amount: number) => amount)

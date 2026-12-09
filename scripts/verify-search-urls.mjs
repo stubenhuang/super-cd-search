@@ -9,6 +9,10 @@
  *   npm run verify:search-urls [-- --proxy=127.0.0.1:1080]
  *                             [-- --catalogs=UICD-6234,SICP-6480]
  *                             [-- --only=cdjapan] [-- --json] [-- --reader]
+ *                             [-- --urls-only]
+ *
+ * --urls-only asserts URL templates, product-link whitelists and throttle
+ * budgets for both config tables offline: no Chrome, no network, no settings.
  *
  * --reader additionally fetches failing URLs through the public Jina Reader
  * service for diagnosis only: it separates "URL is wrong" from "this machine's
@@ -33,6 +37,7 @@ const proxy = arg('proxy', '')
 const only = arg('only', '')
 const asJson = args.includes('--json')
 const withReader = args.includes('--reader')
+const urlsOnly = args.includes('--urls-only')
 
 /** Region of this machine's egress IP: Japanese retailers block some regions. */
 async function egressRegion() {
@@ -65,6 +70,56 @@ const bundled = await build({
 const { LLM_SEARCH_SOURCE_CONFIGS: configs } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundled.outputFiles[0].text).toString('base64')
 )
+
+/** Offline check: no browser, no network requests, no settings/config reads. */
+if (urlsOnly) {
+  const deterministic = await build({
+    entryPoints: [resolve(REPO_ROOT, 'src/main/queries/smart-search-sources.ts')],
+    bundle: true, platform: 'node', format: 'esm', write: false
+  })
+  const {
+    DIRECT_PRODUCT_CONFIGS: direct, SMART_SEARCH_SOURCE_CONFIGS: sources
+  } = await import('data:text/javascript;base64,' + Buffer.from(deterministic.outputFiles[0].text).toString('base64'))
+
+  const checks = []
+  const check = (name, condition) => checks.push({ name, pass: Boolean(condition) })
+  for (const catalog of catalogs) {
+    for (const [site, config] of Object.entries(configs)) {
+      const url = config.searchUrl(catalog)
+      check(`${site}:${catalog} search url`, url.startsWith(config.baseUrl) && url.includes(catalog))
+      check(`${site}:${catalog} not a product link`, !config.productLinkPattern.test(url))
+    }
+    for (const [site, config] of Object.entries(direct)) {
+      const url = config.productUrl(catalog)
+      check(`${site}:${catalog} product url`, url === `${config.baseUrl}/product/${catalog}`)
+      check(`${site}:${catalog} product whitelist`, config.productLinkPattern.test(url))
+      check(`${site}:${catalog} rejects extra path`, !config.productLinkPattern.test(`${url}/extra`))
+    }
+    check(`yahooJina:${catalog} quoted via Reader`,
+      sources.yahooJina.searchUrl(catalog) === `https://r.jina.ai/https://search.yahoo.co.jp/search?p=%22${encodeURIComponent(catalog)}%22`)
+    check(`yahooJina:${catalog} whitelists tower.jp`,
+      sources.yahooJina.productLinkPattern.test('https://tower.jp/item/1'))
+    check(`yahooJina:${catalog} rejects lookalike host`,
+      !sources.yahooJina.productLinkPattern.test('https://tower.jp.evil.example/x'))
+    check(`ndl:${catalog} uses any= with cnt=10`,
+      sources.ndl.searchUrl(catalog) === `https://ndlsearch.ndl.go.jp/api/opensearch?any=${encodeURIComponent(catalog)}&cnt=10`)
+    check(`ndl:${catalog} bibliographic whitelist`,
+      sources.ndl.productLinkPattern.test('https://ndlsearch.ndl.go.jp/books/R1'))
+  }
+  for (const [site, config] of Object.entries(sources)) {
+    check(`${site} bounded throttle`, config.throttle.minDelay >= 800 &&
+      config.throttle.maxDelay <= 3500 && config.throttle.timeoutMs <= config.timeoutMs &&
+      config.timeoutMs <= 9000 && config.throttle.maxRetries > 0)
+  }
+
+  const failed = checks.filter(row => !row.pass)
+  if (asJson) console.log(JSON.stringify({ urlsOnly: true, checks }, null, 2))
+  else {
+    for (const row of checks) console.log(`${row.pass ? 'PASS' : 'FAIL'} ${row.name}`)
+    console.log(`${checks.length - failed.length}/${checks.length} URL checks passed (offline)`)
+  }
+  process.exit(failed.length > 0 ? 1 : 0)
+}
 
 const selected = Object.entries(configs).filter(([site]) => !only || only === site)
 

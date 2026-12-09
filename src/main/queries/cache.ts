@@ -106,7 +106,7 @@ const DETAIL_CACHE_MAX = 1000
  * previously cached results incomplete. Old entries are ignored and get
  * dropped on the next disk write.
  */
-export const QUERY_CACHE_VERSION = 9
+export const QUERY_CACHE_VERSION = 10
 const QUERY_CACHE_KEY_PREFIX = `v${QUERY_CACHE_VERSION}:`
 
 const queryResultCache = createTtlCache<string, QueryResult>(CACHE_TTL, QUERY_CACHE_MAX)

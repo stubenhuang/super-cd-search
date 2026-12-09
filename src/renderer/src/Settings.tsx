@@ -2,13 +2,23 @@ import { useState, useEffect, useCallback } from 'react'
 import type { Settings, BarcodeProvider, SettingsTransferResult } from './electron-api'
 import type { ApifySettings, FeishuSettings, SmartSearchSite } from '../../shared/types'
 import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
-import { SMART_SEARCH_LLM_ENDPOINT, SMART_SEARCH_LLM_MODEL, SMART_SEARCH_SITE_LABELS, SMART_SEARCH_SITES } from '../../shared/smart-search'
+import {
+  SMART_SEARCH_LLM_ENDPOINT, SMART_SEARCH_LLM_MODEL, SMART_SEARCH_SITE_LABELS,
+  SMART_SEARCH_SITES, SMART_SEARCH_SITE_KINDS, type SmartSearchSiteKind
+} from '../../shared/smart-search'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
-import { useI18n } from './i18n'
+import { useI18n, type TranslationKey } from './i18n'
 import { useUpdateState } from './hooks/useUpdateState'
 import { GITHUB_REPO_URL } from '../../shared/updater'
 import './Settings.css'
+
+/** Group the 拉取网页 checkboxes by how the source is fetched. */
+const SMART_SITE_GROUPS: Array<{ titleKey: TranslationKey; kinds: SmartSearchSiteKind[] }> = [
+  { titleKey: 'llm.kind.html', kinds: ['html', 'hybrid'] },
+  { titleKey: 'llm.kind.direct', kinds: ['direct'] },
+  { titleKey: 'llm.kind.metadata', kinds: ['reader', 'xml'] }
+]
 
 interface SettingsPanelProps {
   isOpen: boolean
@@ -696,20 +706,30 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
             <div className="st-section-desc" style={{ marginBottom: '12px' }}>
               {t('llm.smartSourcesHint')}
             </div>
-            <div className="st-platform-grid">
-              {SMART_SEARCH_SITES.map(site => (
-                <label key={site} className={`st-check-item ${smartSites.includes(site) ? 'checked' : ''}`}>
-                  <input
-                    type="checkbox"
-                    data-field={`smart-search-${site}`}
-                    checked={smartSites.includes(site)}
-                    onChange={() => toggleSmartSite(site)}
-                  />
-                  <span className="st-check-box"></span>
-                  <span className="st-check-name">{SMART_SEARCH_SITE_LABELS[site]}</span>
-                </label>
-              ))}
-            </div>
+            {SMART_SITE_GROUPS.map(group => {
+              const sites = SMART_SEARCH_SITES.filter(site => group.kinds.includes(SMART_SEARCH_SITE_KINDS[site]))
+              return (
+                <div key={group.titleKey} style={{ marginBottom: '12px' }}>
+                  <div className="st-field-group-title">
+                    <span className="st-icon">⇅</span> {t(group.titleKey)}
+                  </div>
+                  <div className="st-platform-grid">
+                    {sites.map(site => (
+                      <label key={site} className={`st-check-item ${smartSites.includes(site) ? 'checked' : ''}`}>
+                        <input
+                          type="checkbox"
+                          data-field={`smart-search-${site}`}
+                          checked={smartSites.includes(site)}
+                          onChange={() => toggleSmartSite(site)}
+                        />
+                        <span className="st-check-box"></span>
+                        <span className="st-check-name">{SMART_SEARCH_SITE_LABELS[site]}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
           </div>
         )
 

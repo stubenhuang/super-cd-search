@@ -5,6 +5,7 @@ import {
   SMART_SEARCH_LLM_ENDPOINT,
   SMART_SEARCH_LLM_MODEL,
   LEGACY_SMART_SEARCH_SITES,
+  SMART_SEARCH_SITE_KINDS,
   HIGH_CONFIDENCE_THRESHOLD,
   isHighConfidence,
   DEFAULT_SMART_SEARCH_SETTINGS,
@@ -21,9 +22,10 @@ const configured: SmartSearchSettings = {
 
 describe('smart-search constants', () => {
   it('lists the selectable web sites in canonical order with labels', () => {
-    expect(SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan'])
+    expect(SMART_SEARCH_SITES).toEqual(['kojima', 'cdjapan', 'neowing', 'yahooJina', 'ndl'])
     for (const site of SMART_SEARCH_SITES) {
       expect(SMART_SEARCH_SITE_LABELS[site]).toBeTypeOf('string')
+      expect(SMART_SEARCH_SITE_KINDS[site]).toBeTypeOf('string')
     }
     expect(SMART_SEARCH_SITE_LABELS.kojima).toBe('Kojima Rokuon')
     expect(SMART_SEARCH_SITE_LABELS.cdjapan).toBe('CDJapan')

@@ -267,7 +267,7 @@ describe('disk persistence', () => {
   })
 
   it('ignores query results written by an older cache version', () => {
-    expect(QUERY_CACHE_VERSION).toBe(9)
+    expect(QUERY_CACHE_VERSION).toBe(10)
     const file = join(dir, 'search-cache.json')
     writeFileSync(file, JSON.stringify({
       queryResults: {

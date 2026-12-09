@@ -23,6 +23,7 @@ import { initCachePersistence, flushCacheToDisk } from './queries/cache'
 import { prewarmExchangeRates } from './currency'
 import { isAllowedRendererNavigation, isSafeExternalUrl } from './security/urls'
 import { TITLE_BAR_OVERLAY_COLORS, TITLE_BAR_OVERLAY_HEIGHT } from '../shared/theme'
+import { LEGACY_SMART_SEARCH_SITES } from '../shared/smart-search'
 import { errorMessage } from '../shared/utils'
 import { getSetting } from './settings'
 
@@ -111,8 +112,9 @@ app.whenReady().then(async () => {
   // Warm the 智能搜索 browser slots while the UI is loading, so the first
   // catalog lookup starts its HTTP lookups without several Chrome launches
   // competing for the channel deadline. Only warm what the user actually selected.
+  // Deterministic HTTP sources never occupy a Chrome slot.
   const smartSites = getSetting('llm')?.sites ?? []
-  const legacyPoolKeys = ['kojima', 'cdjapan'].filter(key => (smartSites as readonly string[]).includes(key))
+  const legacyPoolKeys = LEGACY_SMART_SEARCH_SITES.filter(key => (smartSites as readonly string[]).includes(key))
   if (legacyPoolKeys.length > 0) browserPool.warmup(legacyPoolKeys)
   registerSettingsIpc()
   registerListingIpc()

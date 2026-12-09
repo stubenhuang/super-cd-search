@@ -148,6 +148,34 @@ describe('throttledFetch', () => {
     expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 
+  it('uses a custom backoff schedule and retry cap', async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response('rate', { status: 429 }))
+      .mockResolvedValueOnce(new Response('ok', { status: 200 }))
+
+    const promise = throttledFetch('custom-backoff.test', 'https://custom-backoff.test/1', undefined, {
+      minDelay: 0, maxDelay: 0, backoffDelays: [100, 200], maxRetries: 1
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    const response = await promise
+
+    expect(response.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops at the custom retry cap', async () => {
+    fetchMock.mockResolvedValue(new Response('rate', { status: 429 }))
+
+    const promise = throttledFetch('custom-cap.test', 'https://custom-cap.test/1', undefined, {
+      minDelay: 0, maxDelay: 0, backoffDelays: [100], maxRetries: 1
+    })
+    const assertion = expect(promise).rejects.toThrow(/Rate limited by custom-cap\.test after 1 retries/)
+    await vi.advanceTimersByTimeAsync(1000)
+
+    await assertion
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('rejects and propagates fetch errors', async () => {
     fetchMock.mockRejectedValue(new Error('network failure'))
 

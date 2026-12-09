@@ -19,11 +19,22 @@ const BLOCKED_PAGE_PATTERNS = [
   'cf-challenge-running',
   'Attention Required! | Cloudflare',
   'Access Denied',
-  '<title>500 Internal Server Error'
+  '<title>500 Internal Server Error',
+  // Plain-HTTP sources (Jina Reader Markdown / NDL RSS) are not HTML pages:
+  // these signatures catch their rate-limit and security-check bodies too.
+  'Warning: Target URL returned error',
+  '通常と異なるトラフィック',
+  '同時アクセス数の上限',
+  'Security check'
 ]
 
 export function isBlockedPage(html: string): boolean {
   return BLOCKED_PAGE_PATTERNS.some(pattern => html.includes(pattern))
+}
+
+/** Same guard for Markdown / XML text bodies returned by the HTTP sources. */
+export function isBlockedText(text: string): boolean {
+  return isBlockedPage(text)
 }
 
 /** Body HTML cap; the numbered URL/structured-data sections are appended afterwards. */

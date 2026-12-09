@@ -197,11 +197,14 @@ const zh = {
   'cache.clearFailed': '清空缓存失败',
 
   // LLM
-  'llm.desc': '「智能搜索」渠道固定使用腾讯云 TokenHub 广州站与 hy4-flash 解析被勾选网页的搜索结果，并拉取高置信结果的商品详情页。现有 2 个可勾选网页，都先渲染 HTML 后清洗，再交给同一个 LLM 挑选结果。',
+  'llm.desc': '「智能搜索」渠道固定使用腾讯云 TokenHub 广州站与 hy4-flash 解析被勾选网页的结果，并拉取高置信结果的商品详情页。现有 5 个可勾选网页：2 个走 Chrome 渲染 + LLM 解析（CDJapan 另会先尝试 /product/<目录号> 直达），3 个走纯 HTTP 确定性解析（Neowing 商品页直达、经 Jina Reader 转发的 Yahoo! JAPAN 精确摘要、NDL Search 书目）。',
   'llm.apiKey': 'API Key',
   'llm.endpointHint': '固定端点与模型，仅需填入 API Key；广州站与新加坡站 Key 不互通，且需先在控制台开通 hy4-flash 模型服务（未开通返回 402）',
   'llm.platformSelection': '拉取网页',
-  'llm.smartSourcesHint': '勾选的网页会被「智能搜索」渠道查询；未填 API Key、一个网页都没勾或代理未配时，该渠道在搜索页置灰不可用。LLM API 原生直连且已关闭深度思考，代理用于 Puppeteer 网页抓取与 HTTP 快路径；旧版 Yahoo / メルカリ / 駿河屋 勾选已下线，需重新勾选现有网页。',
+  'llm.smartSourcesHint': '勾选的网页会被「智能搜索」渠道查询；未填 API Key、一个网页都没勾或代理未配时，该渠道在搜索页置灰不可用。新增 3 个网页默认不勾，旧配置的勾选保持不变。纯 HTTP 源同样走 SOCKS 代理并各自按域节流：Neowing 只拼原格式目录号（13 位 JAN 不会拼进 /product/），Yahoo 摘要经 Jina Reader 转发且只发送编号、不发送凭据，NDL 只提供权威书目、无封面与实时价格。LLM API 原生直连且已关闭深度思考；旧版 Yahoo / メルカリ / 駿河屋 整站渠道已下线。',
+  'llm.kind.html': '网页渲染 + LLM 解析',
+  'llm.kind.direct': '纯 HTTP 商品页直达',
+  'llm.kind.metadata': '搜索摘要与权威书目',
 
   // Apify search sources
   'apify.desc': '淘宝与闲鱼都是「文字源跑完后」才执行的按次计费 Apify 渠道，请先在搜索页的「搜索源」下拉中勾选并填写 Apify API Token。淘宝取文字源结果的第一张公网封面图，交给 Lens visual_matches 做视觉匹配，再筛出淘宝/天猫镜像站结果、解析商品 ID、下载 alicdn 主图与封面做本地感知哈希定版；只有同版商品才会作为结果，价格留空、仅返回标题/主图/商品链接。闲鱼仍会把封面下载成 base64 传给图搜 Actor，取第一条 item 的图片作为结果卡片封面。',

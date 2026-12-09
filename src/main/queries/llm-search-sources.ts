@@ -1,10 +1,16 @@
 import type { Page } from 'puppeteer'
 import { JA_ACCEPT_LANGUAGE } from '../browser/headers'
 import { abortableDelay, raceWithSignal } from '../browser/abort'
-import type { SmartSearchSite } from '../../shared/types'
+import type { LegacySmartSearchSite } from '../../shared/types'
 
+/**
+ * Legacy Chrome-rendered HTML retailers only. Deterministic HTTP sources have
+ * their own config table in `smart-search-sources.ts`; keeping them out of this
+ * one also keeps `scripts/verify-search-urls.mjs` probing with Puppeteer only.
+ */
 export interface LlmSearchSourceConfig {
-  site: SmartSearchSite
+  kind: 'html'
+  site: LegacySmartSearchSite
   tag: string
   baseUrl: string
   searchUrl: (catalogNumber: string, page?: number) => string
@@ -39,8 +45,9 @@ const cdjapanWait: LlmSearchSourceConfig['wait'] = async (page, signal) => {
 
 const enc = (value: string) => encodeURIComponent(value)
 
-export const LLM_SEARCH_SOURCE_CONFIGS: Record<SmartSearchSite, LlmSearchSourceConfig> = {
+export const LLM_SEARCH_SOURCE_CONFIGS: Record<LegacySmartSearchSite, LlmSearchSourceConfig> = {
   kojima: {
+    kind: 'html',
     site: 'kojima',
     tag: 'queries.kojima',
     baseUrl: 'https://kojimarokuon.com',
@@ -50,6 +57,7 @@ export const LLM_SEARCH_SOURCE_CONFIGS: Record<SmartSearchSite, LlmSearchSourceC
     wait: settle
   },
   cdjapan: {
+    kind: 'html',
     site: 'cdjapan',
     tag: 'queries.cdjapan',
     baseUrl: 'https://www.cdjapan.co.jp',

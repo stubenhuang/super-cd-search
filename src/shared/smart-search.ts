@@ -5,12 +5,29 @@ import type { SmartSearchSettings, SmartSearchSite } from './types'
  * platforms: the channel aggregates them into one `smartSearch` QueryResult.
  */
 export const SMART_SEARCH_SITES = [
-  'kojima', 'cdjapan'
+  'kojima', 'cdjapan', 'neowing', 'yahooJina', 'ndl'
 ] as const
 
 export const SMART_SEARCH_SITE_LABELS: Record<SmartSearchSite, string> = {
   kojima: 'Kojima Rokuon',
-  cdjapan: 'CDJapan'
+  cdjapan: 'CDJapan',
+  neowing: 'Neowing',
+  yahooJina: 'Yahoo! JAPAN 摘要 (Jina)',
+  ndl: 'NDL Search'
+}
+
+/**
+ * How one web source is fetched. `html` uses the Puppeteer + LLM chain;
+ * `hybrid` tries an HTTP product page before falling back to it; the remaining
+ * kinds are deterministic plain-HTTP sources and never occupy a Chrome slot.
+ */
+export type SmartSearchSiteKind = 'html' | 'hybrid' | 'direct' | 'reader' | 'xml'
+export const SMART_SEARCH_SITE_KINDS: Record<SmartSearchSite, SmartSearchSiteKind> = {
+  kojima: 'html',
+  cdjapan: 'hybrid',
+  neowing: 'direct',
+  yahooJina: 'reader',
+  ndl: 'xml'
 }
 
 /** Sites the legacy `platformEnabled` shape knew about; newer sites stay opt-in. */

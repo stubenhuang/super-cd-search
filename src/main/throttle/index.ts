@@ -40,6 +40,10 @@ export interface ThrottleOptions {
    * still drives logging, proxy agents and 429 backoff.
    */
   queueKey?: string
+  /** Per-source 429 backoff schedule; defaults to BACKOFF_DELAYS. */
+  backoffDelays?: readonly number[]
+  /** Maximum 429 retries before giving up; defaults to MAX_RETRIES. */
+  maxRetries?: number
 }
 
 function getDomainState(domain: string): DomainState {
@@ -119,15 +123,17 @@ export async function throttledFetch(
         externalSignal?.removeEventListener('abort', abortFromCaller)
 
         if (response.status === 429) {
-          const backoff = backoffStates.get(domain) || { attempt: 0, nextDelay: BACKOFF_DELAYS[0] }
+          const delays = throttle?.backoffDelays ?? BACKOFF_DELAYS
+          const maxRetries = throttle?.maxRetries ?? MAX_RETRIES
+          const backoff = backoffStates.get(domain) || { attempt: 0, nextDelay: delays[0] }
           logger.warn('throttle', 'rate limited, applying backoff', { domain, url, attempt: backoff.attempt, nextDelay: backoff.nextDelay })
 
-          if (backoff.attempt >= MAX_RETRIES) {
-            logger.warn('throttle', 'rate limit retries exhausted', { domain, url, maxRetries: MAX_RETRIES })
+          if (backoff.attempt >= maxRetries) {
+            logger.warn('throttle', 'rate limit retries exhausted', { domain, url, maxRetries })
             state.active = false
             backoffStates.delete(domain)
             reject(new Error(
-              `Rate limited by ${domain} after ${MAX_RETRIES} retries. Manual intervention needed.`
+              `Rate limited by ${domain} after ${maxRetries} retries. Manual intervention needed.`
             ))
             processQueue(queueKey)
             return
@@ -149,7 +155,7 @@ export async function throttledFetch(
           retryTimer = setTimeout(async () => {
             externalSignal?.removeEventListener('abort', abortBackoff)
             backoff.attempt++
-            backoff.nextDelay = BACKOFF_DELAYS[Math.min(backoff.attempt, BACKOFF_DELAYS.length - 1)]
+            backoff.nextDelay = delays[Math.min(backoff.attempt, delays.length - 1)]
             state.active = false
 
             try {

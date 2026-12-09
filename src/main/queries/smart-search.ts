@@ -1,10 +1,12 @@
-import type { QueryResult, SmartSearchSite, SmartSearchSettings } from '../../shared/types'
+import type { LegacySmartSearchSite, QueryResult, SmartSearchSite, SmartSearchSettings } from '../../shared/types'
 import {
   HIGH_CONFIDENCE_THRESHOLD,
   isHighConfidence,
   isSmartSearchApiConfigured,
-  isSmartSearchSitesConfigured
+  isSmartSearchSitesConfigured,
+  SMART_SEARCH_SITE_KINDS
 } from '../../shared/smart-search'
+import { isJanCode } from '../../shared/catalog'
 import { emptyCDDetails, fillMissingDetails, hasAllDetailFields } from '../../shared/details'
 import { errorMessage } from '../../shared/utils'
 import { getSetting } from '../settings'
@@ -12,7 +14,11 @@ import { logger } from '../logger'
 import { LLMClient } from '../llm/client'
 import { tryExtractSiteDetails } from '../llm/detail'
 import { aggregateSmartSearchResults, type SmartSiteCandidate } from '../llm/smart-search'
-import { toSiteCandidate } from '../llm/search-result'
+import { toSiteCandidate, type LlmSearchExtraction } from '../llm/search-result'
+import { createCatalogHintBus, type CatalogHintBus } from './catalog-hints'
+import { runSiteResolver } from './smart-search-resolver'
+import { DIRECT_PRODUCT_CONFIGS, type DeterministicSmartSearchSite } from './smart-search-sources'
+import { resolveDirectProduct } from './resolvers/direct-product'
 import { createAbortError, throwIfAborted, withTimeout } from '../browser/abort'
 import { runPlatformQuery } from './runner'
 import { invalidateQueryResult } from './cache'
@@ -75,9 +81,10 @@ export async function querySmartSearch(
 }
 
 /**
- * One web site's chain: search page → confidence gate → optional detail fill.
- * `onCandidate` publishes the card as soon as it is validated, so a slow detail
- * page can never hide an otherwise usable result from the deadline aggregator.
+ * One web site's chain: dispatch by source kind → confidence gate → optional
+ * detail fill. `onCandidate` publishes the card as soon as it is validated, so
+ * a slow detail page can never hide an otherwise usable result from the
+ * deadline aggregator.
  */
 async function runSiteChain(
   catalogNumber: string,
@@ -85,10 +92,52 @@ async function runSiteChain(
   client: LLMClient,
   signal: AbortSignal,
   deadlineAt: number,
-  onCandidate: (candidate: SmartSiteCandidate) => void
+  onCandidate: (candidate: SmartSiteCandidate) => void,
+  hintBus: CatalogHintBus
 ): Promise<void> {
-  const config = LLM_SEARCH_SOURCE_CONFIGS[site]
-  const extraction = await runLlmSiteSearch(catalogNumber, signal, config, client)
+  const kind = SMART_SEARCH_SITE_KINDS[site]
+  let extraction: LlmSearchExtraction | null = null
+  let fromFastPath = false
+
+  // CDJapan's search index omits out-of-print discs while their /product/ page
+  // still exists. Try the plain-HTTP page first; a verified 404 falls back to
+  // the Chrome-rendered search page, and a JAN never enters the search index.
+  if (kind === 'hybrid') {
+    try {
+      const fast = await withTimeout(
+        fastSignal => resolveDirectProduct({
+          config: DIRECT_PRODUCT_CONFIGS.cdjapan,
+          site,
+          catalogNumber,
+          signal: fastSignal,
+          deadlineAt,
+          hintBus
+        }),
+        Math.min(DIRECT_PRODUCT_CONFIGS.cdjapan.timeoutMs, Math.max(1, deadlineAt - Date.now())),
+        'cdjapan direct fast path timed out',
+        signal
+      )
+      if (fast.found && isHighConfidence(fast.confidence)) {
+        extraction = fast
+        fromFastPath = true
+      } else if (isJanCode(catalogNumber)) {
+        return
+      }
+    } catch (err) {
+      logger.debug('queries.smartSearch', 'direct fast path failed', {
+        catalogNumber, site, error: errorMessage(err)
+      })
+    }
+  }
+
+  if (!extraction) {
+    extraction = kind === 'html' || kind === 'hybrid'
+      ? await runLlmSiteSearch(catalogNumber, signal, LLM_SEARCH_SOURCE_CONFIGS[site as LegacySmartSearchSite], client)
+      : await runSiteResolver({
+        site: site as DeterministicSmartSearchSite,
+        catalogNumber, signal, deadlineAt, hintBus
+      })
+  }
   throwIfAborted(signal)
   if (!extraction.found || !isHighConfidence(extraction.confidence)) {
     logger.debug('queries.smartSearch', 'site candidate discarded', {
@@ -105,6 +154,10 @@ async function runSiteChain(
   if (!candidate) return
   // Publish the verified card immediately; detail enrichment is a bonus.
   onCandidate(candidate)
+
+  // Deterministic sources already parsed their spec/bibliographic fields;
+  // never point the Chrome pool or LLM at an external search-result link.
+  if (kind !== 'html' && !(kind === 'hybrid' && !fromFastPath)) return
 
   const known = emptyCDDetails()
   fillMissingDetails(known, candidate.details)
@@ -145,6 +198,9 @@ async function runSmartSearchChain(
   signal?.addEventListener('abort', forwardAbort, { once: true })
   const chainSignal = controller.signal
   const deadlineAt = Date.now() + SMART_SEARCH_DEADLINE_MS
+  // Yahoo snippets may map a 13-digit JAN back to a 品番 for A1, inside this
+  // channel invocation only: no cache, settings or persistent state involved.
+  const hintBus = createCatalogHintBus({ expectsPublisher: sites.includes('yahooJina') })
 
   const outcomes: Array<SmartSiteCandidate | null | undefined> = new Array(sites.length)
   const failures: string[] = []
@@ -169,7 +225,8 @@ async function runSmartSearchChain(
     // after the channel has already returned.
     void runSiteChain(
       catalogNumber, site, client, chainSignal, deadlineAt,
-      candidate => { outcomes[index] = candidate }
+      candidate => { outcomes[index] = candidate },
+      hintBus
     )
       .then(() => { completedOk++ }, err => {
         const message = errorMessage(err)

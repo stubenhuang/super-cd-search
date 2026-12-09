@@ -3,6 +3,7 @@ import { mocks, applyQueryDefaults, selectSites, SEARCH_URLS, llmJson } from './
 
 vi.mock('../src/main/settings', () => ({ getSetting: mocks.mockGetSetting, getSettings: mocks.mockGetSettings }))
 vi.mock('../src/main/browser/fetch-html', () => ({ fetchPageHtml: mocks.mockFetchPageHtml }))
+vi.mock('../src/main/network/http-text', () => ({ fetchHttpText: mocks.mockFetchHttpText }))
 vi.mock('../src/main/llm/legacy-result', () => ({ legacySiteExtraction: () => null }))
 vi.mock('../src/main/browser/pool', () => ({ browserPool: { acquire: mocks.mockAcquire, release: mocks.mockRelease } }))
 vi.mock('../src/main/llm/client', () => ({ LLMClient: class { chat = mocks.mockChat } }))
