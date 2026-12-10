@@ -1,57 +1,45 @@
 import type { ApifySettings } from './types'
 
 /**
- * Defaults for the Apify search sources. Actor ids use the `~` form accepted by
- * the Apify REST API; slash-form ids entered in settings are normalized before
- * use. The sources stay disabled by default (they are not in
- * DEFAULT_SEARCH_PLATFORMS) and require a token.
- *
- * Taobao runs a Lens visual-matches chain (johnvc~google-lens-api, Limited
- * permissions) and resolves a release by comparing the Discogs cover with the
- * alicdn main image of a Taobao mirror listing. Xianyu is the legacy
- * reverse-image source. Both are paid.
+ * Defaults for the only remaining Apify source: Xianyu reverse-image search.
+ * Taobao no longer uses Apify — it runs a local-session 拍立淘 image search.
+ * The source stays disabled by default (not in DEFAULT_SEARCH_PLATFORMS).
  */
 export const DEFAULT_APIFY_SETTINGS: ApifySettings = {
   token: '',
-  lensActor: 'johnvc~google-lens-api',
   xianyuActor: 'zen-studio~goofish-xianyu-visual-search-scraper',
-  num: 50,
   maxItems: 3,
   timeoutMs: 180_000
 }
 
-/** Lens `max_results` bounds: the actor bills at least 50 matches per image and caps at 400. */
-export const LENS_MIN_RESULTS = 50
-export const LENS_MAX_RESULTS = 400
+/** Xianyu `maxItems` bounds. */
+export const XIANYU_MIN_ITEMS = 1
+export const XIANYU_MAX_ITEMS = 1500
+/** Wall-clock bounds for one actor run. */
+export const APIFY_MIN_TIMEOUT_MS = 10_000
+export const APIFY_MAX_TIMEOUT_MS = 600_000
 
-/**
- * Actor ids from the retired keyword / reverse-image experiments. Reading the
- * settings migrates them to the Lens actor; a deliberately custom id is kept.
- */
-const LEGACY_TAOBAO_ACTORS = [
-  'zen-studio~taobao-search-scraper',
-  'apivault_labs~1688-image-search',
-  'dev00~taobao-reverse-image-search'
-]
+function normalizeActorId(value: unknown, fallback: string): string {
+  const text = typeof value === 'string' ? value.trim().replace(/\//g, '~') : ''
+  return text || fallback
+}
 
-function normalizeActorId(value: string): string {
-  return value.trim().replace(/\//g, '~')
+function clamp(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value)
+  return Number.isFinite(num) ? Math.min(max, Math.max(min, Math.round(num))) : fallback
 }
 
 /**
- * Merge saved config over defaults. Known legacy ids are migrated to the Lens
- * default without overwriting a custom id. `num` is normalized to the Lens
- * 50..400 range so the configured value is exactly the `max_results` sent to
- * the actor.
+ * Explicit field picking (not `{...raw}`): backups from the retired Lens era
+ * still carry `lensActor` / `num`, and those must never leak into getSettings()
+ * or a subsequent settings save.
  */
-export function resolveApifySettings(raw?: Partial<ApifySettings>): ApifySettings {
-  const settings = { ...DEFAULT_APIFY_SETTINGS, ...raw }
-  if (LEGACY_TAOBAO_ACTORS.includes(normalizeActorId(settings.lensActor))) {
-    settings.lensActor = DEFAULT_APIFY_SETTINGS.lensActor
+export function resolveApifySettings(raw?: Partial<ApifySettings> | null): ApifySettings {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  return {
+    token: typeof source.token === 'string' ? source.token : '',
+    xianyuActor: normalizeActorId(source.xianyuActor, DEFAULT_APIFY_SETTINGS.xianyuActor),
+    maxItems: clamp(source.maxItems, XIANYU_MIN_ITEMS, XIANYU_MAX_ITEMS, DEFAULT_APIFY_SETTINGS.maxItems),
+    timeoutMs: clamp(source.timeoutMs, APIFY_MIN_TIMEOUT_MS, APIFY_MAX_TIMEOUT_MS, DEFAULT_APIFY_SETTINGS.timeoutMs)
   }
-  const num = Number(settings.num)
-  settings.num = Number.isFinite(num)
-    ? Math.min(LENS_MAX_RESULTS, Math.max(LENS_MIN_RESULTS, Math.round(num)))
-    : DEFAULT_APIFY_SETTINGS.num
-  return settings
 }

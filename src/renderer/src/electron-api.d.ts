@@ -42,6 +42,7 @@ import type {
   FeishuSyncResult,
   FeishuTestResult
 } from '../../shared/feishu'
+import type { TaobaoRiskEvent, TaobaoViewBounds } from '../../shared/taobao-search'
 
 export type {
   UpdateState,
@@ -79,7 +80,9 @@ export type {
   ListingTabView,
   ListingViewBounds,
   ListingNavigateAction,
-  ListingActionResult
+  ListingActionResult,
+  TaobaoRiskEvent,
+  TaobaoViewBounds
 }
 
 // Extended progress type for received messages (includes event)
@@ -170,6 +173,10 @@ export interface IElectronAPI {
   activateListingTab: (tabId: string) => Promise<ListingBrowserState>
   closeListingTab: (tabId: string) => Promise<ListingBrowserState>
   navigateListing: (action: ListingNavigateAction, value?: string) => Promise<ListingBrowserState>
+  /** Place the hidden 拍立淘 view inside the manual-verification dialog slot. */
+  setTaobaoRiskBounds: (bounds: TaobaoViewBounds | null) => Promise<boolean>
+  cancelTaobaoRisk: (reason?: 'cancel' | 'timeout') => Promise<boolean>
+  getTaobaoRiskState: () => Promise<TaobaoRiskEvent>
 }
 
 declare global {

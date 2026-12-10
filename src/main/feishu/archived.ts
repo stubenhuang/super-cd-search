@@ -158,14 +158,17 @@ export function mergeResults(
 }
 
 /**
- * A Taobao result from the retired keyword era has a price range and/or a
- * non-canonical item link. Reusing it would permanently skip the Lens chain,
- * so only identity-only results pointing at `item.taobao.com` are reusable.
+ * Only results from the current local 拍立淘 chain are reused: their rawItems
+ * carry `stage` and a real `priceCNY`. The retired keyword era had a price but
+ * no rows, and the Lens era had `dhashDistance` rows with no price — reusing
+ * either would permanently skip the new lookups.
  */
 function isReusableTaobaoResult(result: QueryResult): boolean {
   if (result.platform !== 'taobao') return true
-  return result.priceMin === null && result.priceMax === null &&
-    /^https:\/\/item\.taobao\.com\/item\.htm\?id=\d{9,15}$/.test(result.link ?? '')
+  return (result.rawItems ?? []).some(row =>
+    typeof row.stage === 'string' && row.stage.length > 0 &&
+    typeof row.priceCNY === 'number' && row.priceCNY > 0
+  )
 }
 
 /** Only `found` results (of the current shape) are reused permanently. */

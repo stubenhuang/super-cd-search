@@ -25,6 +25,7 @@ import {
 } from '../../shared/feishu'
 import { useUpdateState } from './hooks/useUpdateState'
 import { UpdateBanner } from './UpdateBanner'
+import { TaobaoRiskDialog } from './TaobaoRiskDialog'
 import { useI18n } from './i18n'
 import './App.css'
 
@@ -773,6 +774,7 @@ function App() {
         )}
       </main>
       <UpdateBanner state={updateState} onInstall={() => void installUpdate()} />
+      <TaobaoRiskDialog />
       <LanPanel isOpen={showLanPanel} onClose={() => setShowLanPanel(false)} />
       <SettingsPanel isOpen={showSettings} onClose={() => { setShowSettings(false); refreshGateSettings() }} onSettingsCommitted={refreshGateSettings} section={settingsSection} />
       {showArchiveModal && selectedCatalog && (

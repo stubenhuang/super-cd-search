@@ -181,8 +181,8 @@ export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
   /** One row per fetched web site; `site`/`confidence` identify the source. */
   smartSearch: ['site', 'confidence', 'name', 'artist', 'coverUrl', 'link', 'price', 'priceText', 'priceCurrency', 'releaseDate', 'format', 'released', 'label', 'country', 'storeName'],
   xianyu: ['title', 'priceCNY', 'url', 'coverUrl'],
-  /** One row per Lens mirror candidate; dhashDistance/confidence explain the edition match. */
-  taobao: ['title', 'itemId', 'source', 'url', 'mirrorUrl', 'coverUrl', 'position', 'dhashDistance', 'confidence']
+  /** One row per 拍立淘 listing; `stage`/`editionScore` explain the local-session match. */
+  taobao: ['title', 'itemId', 'priceCNY', 'priceUSD', 'url', 'coverUrl', 'shopName', 'paidCount', 'stage', 'source', 'editionScore', 'anchorCNY', 'priceMedianCNY', 'priceAvgCNY']
 }
 
 /** The per-platform raw column holding the listing image (used by the UI and as an image candidate). */

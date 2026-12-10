@@ -14,6 +14,8 @@ import { downloadImage } from '../image'
 import { broadcastToWindows } from '../window-broadcast'
 import { loadArchivedFoundResults } from '../feishu/archived'
 import { getSetting } from '../settings'
+import { beginPhaseOne, drainTaobaoQueue, endPhaseOne } from '../taobao-search/queue'
+import { onTaobaoBatchEnd } from '../taobao-search/risk'
 import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
 import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
 
@@ -109,20 +111,20 @@ function resolveImageSearchCover(results: QueryResult[]): string | null {
   return null
 }
 
-/** Phase-two dispatch: each image-driven platform needs a different payload. */
+/** Phase-two dispatch: image actor needs a base64 payload; Taobao runs its own serial queue. */
 type PhaseTwoQuery = (
   catalogNumber: string,
   coverUrl: string,
   imageBase64: string | null,
-  signal: AbortSignal
+  signal: AbortSignal,
+  textResults: readonly QueryResult[]
 ) => Promise<QueryResult>
 
 const PHASE_TWO_QUERIES: Partial<Record<Platform, PhaseTwoQuery>> = {
-  xianyu: (catalogNumber, _coverUrl, imageBase64, signal) => queryXianyu(catalogNumber, imageBase64 ?? '', signal),
-  taobao: (catalogNumber, coverUrl, _imageBase64, signal) => queryTaobao(catalogNumber, coverUrl, signal)
+  xianyu: (catalogNumber, _coverUrl, imageBase64, signal) => queryXianyu(catalogNumber, imageBase64 ?? '', signal)
 }
 
-/** Only Xianyu's actor takes a base64 payload; Taobao's Lens chain takes the URL. */
+/** Only Xianyu's actor takes a base64 payload. */
 const NEEDS_COVER_BASE64: Platform[] = ['xianyu']
 
 /** Build the generic "unknown error" placeholder for one platform. */
@@ -176,11 +178,17 @@ async function queryAllPlatforms(
   // Phase one: run every text platform concurrently. The smart-search channel
   // internally uses one independent two-slot Chrome group per web site, while
   // the official-API channels are bounded by the per-domain throttles.
-  const settled = await Promise.allSettled(
-    enabledText.map(({ name, query }) =>
-      runPlatformQuery(catalogNumber, signal, name, queryOrArchived(catalogNumber, name, archived, query))
+  beginPhaseOne()
+  let settled: PromiseSettledResult<QueryResult>[]
+  try {
+    settled = await Promise.allSettled(
+      enabledText.map(({ name, query }) =>
+        runPlatformQuery(catalogNumber, signal, name, queryOrArchived(catalogNumber, name, archived, query))
+      )
     )
-  )
+  } finally {
+    endPhaseOne()
+  }
 
   if (signal.aborted) {
     logger.debug('orchestrator', 'query all platforms aborted', { catalogNumber, durationMs: Date.now() - catalogStartedAt })
@@ -198,10 +206,10 @@ async function queryAllPlatforms(
     return errorResult(platform.name, message)
   })
 
-  // Phase two: every image-driven platform needs the cover from phase one
-  // (which may itself be archived). They run concurrently and abort-aware. A
-  // channel already found in Feishu skips its prerequisite entirely; a missing
-  // prerequisite produces an uncached not_found so a transient gap never sticks.
+  // Phase two: the remaining image-driven actor needs the cover from phase one
+  // (which may itself be archived). It runs abort-aware. A channel already found
+  // in Feishu skips its prerequisite entirely; a missing prerequisite produces
+  // an uncached not_found so a transient gap never sticks.
   let phaseTwoResults: QueryResult[] = []
   if (enabledImages.length > 0 && !signal.aborted) {
     const pending = enabledImages.filter(name => !archived.has(name))
@@ -236,7 +244,7 @@ async function queryAllPlatforms(
         continue
       }
       const url = coverUrl
-      entries.push({ name, query: () => query(catalogNumber, url, imageBase64, signal) })
+      entries.push({ name, query: () => query(catalogNumber, url, imageBase64, signal, textResults) })
     }
 
     const settled = await Promise.allSettled(
@@ -250,6 +258,20 @@ async function queryAllPlatforms(
         : 'Unknown error'
       return errorResult(name, message)
     }))
+  }
+
+  // Taobao runs after the actor phase through its own global serial queue (see
+  // main/taobao-search/queue.ts): one hidden WebContentsView, random pacing and
+  // no overlap with the overseas text sources. Archived results still skip it.
+  if (enabledPlatforms.includes('taobao') && !signal.aborted) {
+    const taobao = await runPlatformQuery(
+      catalogNumber,
+      signal,
+      'taobao',
+      queryOrArchived(catalogNumber, 'taobao', archived,
+        () => queryTaobao(catalogNumber, textResults, signal))
+    )
+    phaseTwoResults.push(taobao)
   }
 
   if (signal.aborted) {
@@ -279,11 +301,12 @@ export function cancelBatchQuery(): void {
     logger.debug('orchestrator', 'cancel batch query requested')
     abortController.abort()
     abortController = null
+    onTaobaoBatchEnd()
   }
 }
 
-// Default to the free text platforms. Taobao is a paid Apify source and must
-// stay opt-in even though it is now a text/catalog-number platform.
+// Default to the free text platforms. Taobao (local 拍立淘 session) and Xianyu
+// (paid Apify actor) stay opt-in.
 export async function executeBatchQuery(catalogNumbers: string[], platforms: Platform[] = DEFAULT_SEARCH_PLATFORMS): Promise<BatchQueryResult[]> {
   const batchStartedAt = Date.now()
   logger.debug('orchestrator', 'execute batch query start', { requestedCatalogNumbers: catalogNumbers, platforms })
@@ -388,5 +411,9 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
     if (abortController?.signal === signal) {
       abortController = null
     }
+    // Drop waiting Taobao jobs so a cancelled/finished batch cannot leave the
+    // serial queue paused or blocked behind a stale signal.
+    drainTaobaoQueue('batch-end')
+    onTaobaoBatchEnd()
   }
 }

@@ -38,8 +38,10 @@ describe('PLATFORMS', () => {
 })
 
 describe('IMAGE_PLATFORMS', () => {
-  it('runs both cover-driven sources in phase two, in canonical order', () => {
-    expect(IMAGE_PLATFORMS).toEqual(['xianyu', 'taobao'])
+  it('keeps only the Apify-driven image source in phase two, in canonical order', () => {
+    expect(IMAGE_PLATFORMS).toEqual(['xianyu'])
+    // 淘宝改用本地会话的拍立淘，不再属于 Apify 以图搜物阶段。
+    expect(IMAGE_PLATFORMS).not.toContain('taobao')
     expect(PLATFORMS.filter(p => IMAGE_PLATFORMS.includes(p))).toEqual(IMAGE_PLATFORMS)
   })
 })

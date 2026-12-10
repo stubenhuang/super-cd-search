@@ -74,7 +74,11 @@ describe('visibleColumns', () => {
   it('equals the curated Feishu detail columns for the platform', () => {
     expect(visibleColumns('discogs')).toEqual(PLATFORM_TABLE_FIELDS.discogs)
     expect(visibleColumns('taobao')).toEqual(PLATFORM_TABLE_FIELDS.taobao)
-    expect(visibleColumns('taobao')).toContain('dhashDistance')
+    // 拍立淘时代的列：不再有 Lens 的 dhashDistance / confidence。
+    expect(visibleColumns('taobao')).toContain('stage')
+    expect(visibleColumns('taobao')).toContain('editionScore')
+    expect(visibleColumns('taobao')).not.toContain('dhashDistance')
+    expect(visibleColumns('taobao')).not.toContain('confidence')
   })
 
   it('shows the 智能搜索 union columns with site/confidence identity', () => {

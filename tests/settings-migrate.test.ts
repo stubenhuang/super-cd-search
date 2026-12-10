@@ -50,6 +50,43 @@ describe('migrateImportedSettings', () => {
     expect(migrateImportedSettings({ searchPlatforms: [] })).toEqual({ searchPlatforms: [] })
   })
 
+  it('drops retired Lens Apify fields but keeps the current Xianyu config', () => {
+    const legacy = {
+      apify: {
+        token: 'xianyu-token',
+        xianyuActor: 'me~my-actor',
+        maxItems: 5,
+        timeoutMs: 60_000,
+        lensActor: 'johnvc~google-lens-api',
+        num: 400
+      },
+      discogsToken: 'token'
+    }
+    const snapshot = JSON.parse(JSON.stringify(legacy)) as typeof legacy
+    const migrated = migrateImportedSettings(legacy)
+
+    expect(migrated).toEqual({
+      ...legacy,
+      apify: { token: 'xianyu-token', xianyuActor: 'me~my-actor', maxItems: 5, timeoutMs: 60_000 }
+    })
+    expect(migrated.apify).not.toHaveProperty('lensActor')
+    expect(migrated.apify).not.toHaveProperty('num')
+    // Pure: a fresh apify object, no mutation of the decoded backup, idempotent.
+    expect(migrated.apify).not.toBe(legacy.apify)
+    expect(legacy).toEqual(snapshot)
+    expect(migrateImportedSettings(migrated)).toEqual(migrated)
+  })
+
+  it('never invents an apify key or rewrites a non-object apify value', () => {
+    expect(migrateImportedSettings({})).not.toHaveProperty('apify')
+    expect(migrateImportedSettings({ apify: null })).toEqual({ apify: null })
+    const withArray = { apify: ['legacy'], searchPlatforms: ['kojima'] }
+    const migrated = migrateImportedSettings(withArray)
+    expect(migrated.apify).toBe(withArray.apify)
+    expect(migrated.searchPlatforms).toEqual(['smartSearch'])
+    expect(migrateImportedSettings(migrated)).toEqual(migrated)
+  })
+
   it('is pure: returns a fresh object and never mutates the decoded backup', () => {
     const decoded = { searchPlatforms: ['kojima', 'cdjapan'], discogsToken: 'token' }
     const snapshot = { ...decoded, searchPlatforms: [...decoded.searchPlatforms] }

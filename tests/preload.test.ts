@@ -53,6 +53,7 @@ describe('preload API', () => {
     api.receive('updater:state', fn)
     api.receive('listing:tabs', fn)
     api.receive('feishu:progress', fn)
+    api.receive('taobao:risk', fn)
     // Removed with detail enrichment and the standard/deep mode flows.
     api.receive('detail:enrich-progress', fn)
     api.receive('lan:flow-close', fn)
@@ -60,8 +61,9 @@ describe('preload API', () => {
     api.receive('lan:flow-confirm', fn)
     api.receive('lan:flow-skip', fn)
     api.receive('danger', fn)
-    expect(ipcRenderer.on).toHaveBeenCalledTimes(10)
+    expect(ipcRenderer.on).toHaveBeenCalledTimes(11)
     expect(ipcRenderer.on).toHaveBeenCalledWith('query:progress', expect.any(Function))
+    expect(ipcRenderer.on).toHaveBeenCalledWith('taobao:risk', expect.any(Function))
     expect(vi.mocked(ipcRenderer.on).mock.calls.map(([channel]) => channel))
       .not.toContain('detail:enrich-progress')
   })
@@ -161,6 +163,27 @@ describe('preload API', () => {
     vi.mocked(ipcRenderer.invoke).mockResolvedValue({ exists: false })
     await api.getFeishuRecord('X-1')
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('feishu:record', 'X-1')
+  })
+
+  it('forwards Taobao risk-dialog bounds, cancellation and state calls', async () => {
+    api = await loadPreload()
+    vi.mocked(ipcRenderer.invoke).mockResolvedValue(true)
+
+    const bounds = { x: 10, y: 20, width: 640, height: 480 }
+    await api.setTaobaoRiskBounds(bounds)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:risk:bounds', bounds)
+
+    await api.setTaobaoRiskBounds(null)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:risk:bounds', null)
+
+    await api.cancelTaobaoRisk()
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:risk:cancel', undefined)
+
+    await api.cancelTaobaoRisk('timeout')
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:risk:cancel', 'timeout')
+
+    await api.getTaobaoRiskState()
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:risk:state')
   })
 
   it('forwards LAN connection calls to ipcRenderer.invoke', async () => {

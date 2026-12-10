@@ -24,6 +24,7 @@ import type {
   ListingNavigateAction,
   ListingActionResult
 } from '../shared/listing'
+import { TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
 
 const validSendChannels = ['toMain', 'renderer:log'] as const
 const validReceiveChannels = [
@@ -36,7 +37,8 @@ const validReceiveChannels = [
   'listing:tabs',
   'listing:cover-progress',
   'listing:archive-invalidated',
-  'feishu:progress'
+  'feishu:progress',
+  TAOBAO_RISK_CHANNEL
 ] as const
 
 const validLogLevels = new Set(['debug', 'info', 'warn', 'error'])
@@ -170,5 +172,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   closeListingTab: (tabId: string): Promise<ListingBrowserState> =>
     ipcRenderer.invoke('listing:close-tab', tabId),
   navigateListing: (action: ListingNavigateAction, value?: string): Promise<ListingBrowserState> =>
-    ipcRenderer.invoke('listing:navigate', action, value)
+    ipcRenderer.invoke('listing:navigate', action, value),
+  setTaobaoRiskBounds: (bounds: TaobaoViewBounds | null): Promise<boolean> =>
+    ipcRenderer.invoke('taobao:risk:bounds', bounds),
+  cancelTaobaoRisk: (reason?: 'cancel' | 'timeout'): Promise<boolean> =>
+    ipcRenderer.invoke('taobao:risk:cancel', reason),
+  getTaobaoRiskState: (): Promise<TaobaoRiskEvent> =>
+    ipcRenderer.invoke('taobao:risk:state')
 })

@@ -78,16 +78,12 @@ export interface FeishuSettings {
   tableId: string
 }
 
-/** Settings for the Apify-powered reverse-image-search sources. */
+/** Settings for the remaining Apify reverse-image source (Xianyu only). */
 export interface ApifySettings {
   /** Apify API token; sent as an Authorization: Bearer header, never logged. */
   token: string
-  /** Actor id for the Taobao Lens visual-search chain, e.g. `johnvc~google-lens-api`. The request input is tailored to this actor. */
-  lensActor: string
   /** Actor id for Xianyu image search, e.g. `zen-studio~goofish-xianyu-visual-search-scraper`. */
   xianyuActor: string
-  /** Lens `max_results` per run (50-400); the actor bills at least 50 visual matches per image. */
-  num: number
   /** Max Xianyu listings per run (1-1500). */
   maxItems: number
   /** Wall-clock ceiling for the whole async image-search run, in milliseconds. */

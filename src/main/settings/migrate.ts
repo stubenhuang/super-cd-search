@@ -18,5 +18,13 @@ export function migrateImportedSettings(decoded: Record<string, unknown>): Recor
     // PLATFORMS.filter gives canonical order, de-duplicates and drops retired ids.
     migrated.searchPlatforms = PLATFORMS.filter(platform => projected.includes(platform))
   }
+  // Backups from the retired Taobao Lens chain still carry two Apify keys.
+  // Drop them only when an apify object exists: absent keys must keep whatever
+  // value the user currently has (including their Xianyu token).
+  const apify = decoded.apify
+  if (apify && typeof apify === 'object' && !Array.isArray(apify)) {
+    const { lensActor: _lensActor, num: _num, ...rest } = apify as Record<string, unknown>
+    migrated.apify = rest
+  }
   return migrated
 }

@@ -51,8 +51,16 @@ let attachedTabId: string | null = null
 let lastBounds: ListingViewBounds | null = null
 let stateError: string | null = null
 let tabSeq = 0
-/** A renderer overlay is open; the native view must step aside. */
-let overlayOpen = false
+/**
+ * A renderer overlay is open; the native view must step aside. Multiple owners
+ * (账号管理 and the Taobao risk dialog) can overlap, so a set prevents one
+ * dialog closing from restoring a view that the other still needs hidden.
+ */
+const overlayOwners = new Set<string>()
+
+function overlayOpen(): boolean {
+  return overlayOwners.size > 0
+}
 
 function getAccounts(): ListingAccount[] {
   return normalizeListingAccounts(getSetting('listingAccounts'))
@@ -198,10 +206,10 @@ function applyBounds(): void {
   // An overlay (账号管理) lives in the renderer DOM, which a WebContentsView
   // always paints above. While it is open the view shrinks to 1x1; `lastBounds`
   // is kept so closing the overlay restores the exact same slot.
-  const usable = !overlayOpen && isUsableBounds(lastBounds)
+  const usable = !overlayOpen() && isUsableBounds(lastBounds)
   // Narrow inline: `lastBounds` is mutable, so a boolean alias does not keep
   // the type guard alive for TypeScript.
-  const bounds: ListingViewBounds = !overlayOpen && isUsableBounds(lastBounds)
+  const bounds: ListingViewBounds = !overlayOpen() && isUsableBounds(lastBounds)
     ? lastBounds
     : hiddenBounds()
   try {
@@ -222,12 +230,18 @@ function applyBounds(): void {
 /**
  * Hide/show the attached native view while a renderer overlay is open. Tabs,
  * sessions and scroll positions stay alive; only the on-screen rect changes.
+ * `owner` keeps the 账号管理 dialog and the Taobao risk dialog independent.
  */
-export function setListingOverlayOpen(open: boolean): boolean {
-  overlayOpen = open === true
-  logger.debug('listing.view', 'overlay visibility changed', { overlayOpen })
+export function setListingOverlayReason(owner: 'accounts' | 'taobao-risk', open: boolean): boolean {
+  if (open) overlayOwners.add(owner)
+  else overlayOwners.delete(owner)
+  logger.debug('listing.view', 'overlay visibility changed', { owner, overlayOpen: overlayOpen() })
   applyBounds()
-  return overlayOpen
+  return overlayOpen()
+}
+
+export function setListingOverlayOpen(open: boolean): boolean {
+  return setListingOverlayReason('accounts', open === true)
 }
 
 function persist(): void {
@@ -595,7 +609,7 @@ export function disposeListingViews(): void {
   }
   releaseResizeHook()
   lastBounds = null
-  overlayOpen = false
+  overlayOwners.clear()
   tabs.clear()
   orderByAccount.clear()
   activeByAccount.clear()
