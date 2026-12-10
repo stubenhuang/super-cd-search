@@ -15,6 +15,10 @@ import { logger } from '../logger'
 const MAX_CAPTURE_BODIES = 40
 const MAX_BODY_CHARS = 2_000_000
 const BODY_RETRY_DELAY_MS = 250
+/** Fail fast on a view whose page target is not ready (20s was a full stall). */
+const ENABLE_TIMEOUT_MS = 5_000
+const ENABLE_METHODS = ['Network.enable', 'Page.enable', 'Runtime.enable', 'DOM.enable'] as const
+const REQUIRED_ENABLES: readonly string[] = ['Network.enable', 'Page.enable']
 
 export interface ResponseMeta extends CaptureResponseMeta {
   requestId: string
@@ -36,7 +40,12 @@ export interface CaptureOutcome<T> {
 }
 
 export interface NetworkCapture {
+  /** Idempotent: attach the debugger listener and enable CDP agents. */
   attach(): Promise<boolean>
+  /** Re-enable CDP agents on a fresh page target after navigation. */
+  refresh(): Promise<boolean>
+  /** Mark the current target stale so the next attach()/refresh() re-enables. */
+  invalidate(): void
   detach(): void
   capture<T>(req: CaptureRequest<T>, work: () => Promise<void>, signal?: AbortSignal): Promise<CaptureOutcome<T>>
   onRisk?: (kind: RiskKind, meta: ResponseMeta) => void
@@ -91,34 +100,61 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
   const hosts = new Set<string>()
   const paths = new Set<string>()
   const keys = new Set<string>()
+  // A freshly created WebContentsView has no page target yet: CDP `*.enable`
+  // commands hang until the first navigation completes. Navigation replaces the
+  // target, so the agents must be enabled again on every fresh page.
+  let generation = 0
+  let enabledGeneration = -1
+
+  async function enableAgents(): Promise<boolean> {
+    if (!dbg || !ensureAttached(dbg)) {
+      logger.warn(tag, 'debugger unavailable; network capture disabled')
+      return false
+    }
+    for (const method of ENABLE_METHODS) {
+      try {
+        await cdp(dbg, method, undefined, undefined, ENABLE_TIMEOUT_MS)
+      } catch (err) {
+        logger.warn(tag, 'CDP enable failed', { method, error: errorMessage(err) })
+        // Network/Page are required for capture and file-chooser interception.
+        // A failure here means the target is not usable yet; let the caller
+        // retry from a clean attach instead of silently running half-enabled.
+        if (REQUIRED_ENABLES.includes(method)) return false
+      }
+    }
+    enabledGeneration = generation
+    return true
+  }
+
   const api: NetworkCapture = {
     attach: async () => {
       if (!dbg || !ensureAttached(dbg)) {
         logger.warn(tag, 'debugger unavailable; network capture disabled')
         return false
       }
-      if (listener) return true
-      listener = (...args: unknown[]) => {
-        const method = String(args[1] ?? '')
-        const params = (args[2] && typeof args[2] === 'object' ? args[2] : {}) as Record<string, unknown>
-        const sessionId = typeof args[3] === 'string' && args[3] ? args[3] : undefined
-        if (method === 'Network.responseReceived') onResponseReceived(params)
-        else if (method === 'Network.loadingFinished') void onLoadingFinished(params, sessionId)
-      }
-      dbg.on('message', listener)
-      for (const method of ['Network.enable', 'Page.enable', 'Runtime.enable', 'DOM.enable']) {
-        try {
-          await cdp(dbg, method)
-        } catch (err) {
-          logger.warn(tag, 'CDP enable failed', { method, error: errorMessage(err) })
+      if (!listener) {
+        listener = (...args: unknown[]) => {
+          const method = String(args[1] ?? '')
+          const params = (args[2] && typeof args[2] === 'object' ? args[2] : {}) as Record<string, unknown>
+          const sessionId = typeof args[3] === 'string' && args[3] ? args[3] : undefined
+          if (method === 'Network.responseReceived') onResponseReceived(params)
+          else if (method === 'Network.loadingFinished') void onLoadingFinished(params, sessionId)
         }
+        dbg.on('message', listener)
       }
-      return true
+      if (enabledGeneration === generation) return true
+      return enableAgents()
+    },
+    refresh: () => enableAgents(),
+    invalidate: () => {
+      generation++
+      metas.clear()
     },
     detach: () => {
       if (dbg && listener) dbg.removeListener('message', listener)
       listener = null
       active = null
+      enabledGeneration = -1
       metas.clear()
     },
     capture: async <T>(req: CaptureRequest<T>, work: () => Promise<void>, signal?: AbortSignal) => {

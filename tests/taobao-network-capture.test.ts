@@ -129,12 +129,17 @@ describe('createNetworkCapture / CDP lifecycle', () => {
     expect(dbg.attach).toHaveBeenCalledWith('1.3')
   })
 
-  it('survives a failing enable command but reports a missing debugger', async () => {
-    const { wc, dbg } = fakeWebContents()
+  it('fails fast on a required enable failure and retries after a fresh target', async () => {
+    const { wc, dbg, listeners } = fakeWebContents()
     dbg.sendCommand.mockRejectedValueOnce(new Error('Network.enable blocked'))
     const capture = createNetworkCapture(wc, TAG)
-    expect(await capture.attach()).toBe(true)
+    expect(await capture.attach()).toBe(false)
     expect(mockLogger.warn).toHaveBeenCalledWith(TAG, 'CDP enable failed', expect.objectContaining({ method: 'Network.enable' }))
+    // The listener stays registered: a later attach on a loaded page retries
+    // the enable sequence without adding a second listener.
+    expect(listeners.size).toBe(1)
+    expect(await capture.attach()).toBe(true)
+    expect(dbg.on).toHaveBeenCalledTimes(1)
 
     const bare = createNetworkCapture({} as WebContents, TAG)
     expect(await bare.attach()).toBe(false)
@@ -159,6 +164,24 @@ describe('createNetworkCapture / CDP lifecycle', () => {
 
     expect(await capture.attach()).toBe(true)
     expect(dbg.on).toHaveBeenCalledTimes(2)
+  })
+
+  it('re-enables CDP agents after navigation invalidates the page target', async () => {
+    const { wc, dbg, listeners } = fakeWebContents()
+    const capture = createNetworkCapture(wc, TAG)
+    expect(await capture.attach()).toBe(true)
+    expect(dbg.sendCommand).toHaveBeenCalledTimes(4)
+
+    // Navigation calls invalidate(); the next attach/refresh must re-enable
+    // on the fresh target instead of returning the cached success.
+    capture.invalidate()
+    expect(await capture.refresh()).toBe(true)
+    expect(dbg.sendCommand.mock.calls.slice(4).map(([method]) => method)).toEqual([
+      'Network.enable', 'Page.enable', 'Runtime.enable', 'DOM.enable'
+    ])
+    expect(await capture.attach()).toBe(true)
+    expect(dbg.sendCommand).toHaveBeenCalledTimes(8)
+    expect(listeners.size).toBe(1)
   })
 })
 

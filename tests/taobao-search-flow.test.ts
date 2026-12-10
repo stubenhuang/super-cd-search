@@ -4,6 +4,7 @@ import type { QueryResult } from '../src/shared/types'
 const mocks = vi.hoisted(() => ({
   ensureReady: vi.fn(async () => {}),
   navigate: vi.fn(async () => {}),
+  refreshCapture: vi.fn(async () => true),
   injectFile: vi.fn(async () => true),
   capture: vi.fn(),
   getTaobaoSession: vi.fn(),
@@ -67,6 +68,7 @@ describe('runTaobaoSearch', () => {
     mocks.getTaobaoSession.mockReturnValue({
       ensureReady: mocks.ensureReady,
       navigate: mocks.navigate,
+      refreshCapture: mocks.refreshCapture,
       injectFile: mocks.injectFile,
       capture: mocks.capture
     })
@@ -125,6 +127,7 @@ describe('runImageStage', () => {
     ensureReady: mocks.ensureReady,
     navigate: mocks.navigate,
     capture: mocks.capture,
+    refreshCapture: mocks.refreshCapture,
     injectFile: mocks.injectFile
   }) as never
 
@@ -148,5 +151,13 @@ describe('runImageStage', () => {
     const req = mocks.capture.mock.calls[0][0]
     expect(req.timeoutMs).toBeGreaterThan(0)
     expect(req.parse('', {} as never)).toEqual([])
+    expect(mocks.refreshCapture).toHaveBeenCalledTimes(1)
+    expect(mocks.navigate.mock.invocationCallOrder[0]).toBeLessThan(mocks.refreshCapture.mock.invocationCallOrder[0])
+  })
+
+  it('does not inject when CDP agents cannot be re-enabled after navigation', async () => {
+    mocks.refreshCapture.mockResolvedValue(false)
+    await runImageStage(context(), session())
+    expect(mocks.injectFile).not.toHaveBeenCalled()
   })
 })

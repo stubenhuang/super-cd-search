@@ -35,6 +35,14 @@ export async function runImageStage(
     timeoutMs: TAOBAO_LIMITS.imageTimeoutMs
   }, async () => {
     await session.navigate(TAOBAO_IMAGE_SEARCH_URL, signal)
+    // Navigation replaces the page target: re-enable CDP agents before the
+    // upload control is clicked, otherwise no Network events are emitted.
+    if (!await session.refreshCapture()) {
+      logger.warn('taobao.image', 'CDP agents unavailable after navigation', {
+        catalogNumber: ctx.catalogNumber
+      })
+      return
+    }
     const injected = await session.injectFile(image, signal)
     if (!injected) logger.warn('taobao.image', 'upload control injection did not succeed', {
       catalogNumber: ctx.catalogNumber

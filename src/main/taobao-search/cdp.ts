@@ -29,12 +29,13 @@ export async function cdp(
   dbg: DebuggerLike,
   method: string,
   params?: Record<string, unknown>,
-  sessionId?: string
+  sessionId?: string,
+  timeoutMs = CDP_TIMEOUT_MS
 ): Promise<unknown> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(`CDP ${method} timed out`)), CDP_TIMEOUT_MS)
+      timer = setTimeout(() => reject(new Error(`CDP ${method} timed out`)), timeoutMs)
     })
     // Electron reports the root target's sessionId as undefined or ''. Passing
     // an empty one makes Chromium reject the command (see cover-injector).

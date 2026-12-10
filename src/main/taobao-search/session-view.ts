@@ -35,6 +35,8 @@ export interface TaobaoSession {
   ensureReady(signal?: AbortSignal): Promise<void>
   navigate(url: string, signal?: AbortSignal): Promise<void>
   capture<T>(req: CaptureRequest<T>, work: () => Promise<void>, signal?: AbortSignal): Promise<CaptureOutcome<T>>
+  /** Re-enable the CDP agents on the fresh target after `navigate()`. */
+  refreshCapture(): Promise<boolean>
   injectFile(image: InjectionImage, signal?: AbortSignal): Promise<boolean>
   setVisibleRect(bounds: TaobaoViewBounds | null): void
   isLoginUrl(): boolean
@@ -149,6 +151,8 @@ export async function navigateSession(
     await current.wc.loadURL(url)
     await loaded
   }, NAVIGATION_TIMEOUT_MS, '淘宝页面加载超时', signal)
+  // A new page target needs CDP agents re-enabled (see main/taobao-search/capture.ts).
+  current.capture.invalidate()
 }
 
 export function getTaobaoSession(): TaobaoSession {
@@ -165,14 +169,18 @@ export function getTaobaoSession(): TaobaoSession {
   return {
     ensureReady: async (signal?: AbortSignal) => {
       if (current.ready) return
+      // A fresh WebContentsView has no page target yet: attaching the debugger
+      // and issuing *.enable before the first load completes makes every CDP
+      // command hang. Navigate first, then enable on the live target.
+      await navigateSession(current, TAOBAO_IMAGE_SEARCH_URL, signal)
       const attached = await current.capture.attach()
       if (!attached) throw new Error('淘宝搜索视图的调试通道不可用')
-      await navigateSession(current, TAOBAO_IMAGE_SEARCH_URL, signal)
       current.ready = true
     },
     navigate: (url: string, signal?: AbortSignal) => navigateSession(current, url, signal),
     capture: <T>(req: CaptureRequest<T>, work: () => Promise<void>, signal?: AbortSignal) =>
       current.capture.capture(req, work, signal),
+    refreshCapture: () => current.capture.refresh(),
     injectFile: (image, signal) => injectFile(current, image, signal),
     setVisibleRect: bounds => applyBounds(current.view, bounds),
     isLoginUrl: () => isLoginUrl(current.wc.getURL()),
