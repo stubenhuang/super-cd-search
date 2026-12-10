@@ -12,6 +12,16 @@ import type { TaobaoItem } from './items'
 
 export interface EditionContext {
   catalogNumber: string
+  identityTokens?: readonly string[]
+}
+
+/** Distinctive album-name words actually present in a 拍立淘 title. */
+export function identityScore(item: TaobaoItem, ctx: EditionContext): number {
+  const tokens = ctx.identityTokens ?? []
+  if (tokens.length === 0) return 0
+  const title = item.title.toLowerCase()
+  const hits = tokens.reduce((sum, token) => sum + (title.includes(token.toLowerCase()) ? 1 : 0), 0)
+  return Math.min(15, hits * 5)
 }
 
 export interface PriceStats {
@@ -41,7 +51,7 @@ export function editionScore(item: TaobaoItem, ctx: EditionContext): number {
     const compact = comparableCatalogNumber(catalog)
     if (compact && comparableCatalogNumber(title).includes(compact)) score += 4
   }
-  return score
+  return score + identityScore(item, ctx)
 }
 
 /** Drop carrier/引流 words and order by edition confidence, then price. */
@@ -132,15 +142,21 @@ export async function itemsToQueryResult(
   const anchorCNY = ctx.internationalPriceUsd
     ? ctx.internationalPriceUsd * usdToCny
     : null
-  const ranked = rankAndFilter(items, { catalogNumber: ctx.catalogNumber })
+  const rankCtx: EditionContext = { catalogNumber: ctx.catalogNumber, identityTokens: ctx.identityTokens }
+  const ranked = rankAndFilter(items, rankCtx)
   const kept = rejectOutlierPrices(ranked, anchorCNY)
   if (kept.length === 0) {
     return { ...notFound('taobao'), error: '拍立淘未返回有效的 CD 商品' }
   }
-  const stats = priceStatsCNY(kept)
+  // Price statistics should describe the target release, not every visually
+  // similar item in the 拍立淘 feed. Fall back to all rows when no title shares
+  // an album-name word (e.g. a fully translated title).
+  const relevant = kept.filter(item => identityScore(item, rankCtx) > 0)
+  const priced = relevant.length > 0 ? relevant : kept
+  const stats = priceStatsCNY(priced)
   const priceMin = stats.min === null ? null : await convertToUSDWithFallback(stats.min, 'CNY')
   const priceMax = stats.max === null ? null : await convertToUSDWithFallback(stats.max, 'CNY')
-  const primary = kept[0]
+  const primary = priced[0]
   const annotated = kept.map(item => ({
     ...item,
     anchorCNY,

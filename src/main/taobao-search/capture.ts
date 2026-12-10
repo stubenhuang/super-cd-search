@@ -9,10 +9,11 @@ import {
 } from '../../shared/taobao-search'
 import { cdp, debuggerOf, ensureAttached, type DebuggerLike } from './cdp'
 import { abortableDelay, throwIfAborted } from '../browser/abort'
+import { describeBodyShape } from './items'
 import { errorMessage } from '../../shared/utils'
 import { logger } from '../logger'
 
-const MAX_CAPTURE_BODIES = 40
+const MAX_CAPTURE_BODIES = 80
 const MAX_BODY_CHARS = 2_000_000
 const BODY_RETRY_DELAY_MS = 250
 /** Fail fast on a view whose page target is not ready (20s was a full stall). */
@@ -44,6 +45,8 @@ export interface NetworkCapture {
   attach(): Promise<boolean>
   /** Re-enable CDP agents on a fresh page target after navigation. */
   refresh(): Promise<boolean>
+  /** Accept result rows only after the 拍立淘 search was actually submitted. */
+  arm(): void
   /** Mark the current target stale so the next attach()/refresh() re-enables. */
   invalidate(): void
   detach(): void
@@ -65,6 +68,12 @@ interface CdpResponseBody {
 }
 
 function hostAndPath(raw: string): string {
+  // The 拍立淘 page uploads the injected image as a data: URL; never put its
+  // base64 payload into diagnostics.
+  if (raw.startsWith('data:')) {
+    const semi = raw.indexOf(';')
+    return `data:${raw.slice(5, semi > 5 ? semi : 30)}`
+  }
   try {
     const url = new URL(raw)
     return `${url.hostname}${url.pathname}`
@@ -100,11 +109,14 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
   const hosts = new Set<string>()
   const paths = new Set<string>()
   const keys = new Set<string>()
+  const interesting = new Set<string>()
+  const typeCounts: Record<string, number> = {}
   // A freshly created WebContentsView has no page target yet: CDP `*.enable`
   // commands hang until the first navigation completes. Navigation replaces the
   // target, so the agents must be enabled again on every fresh page.
   let generation = 0
   let enabledGeneration = -1
+  let armed = false
 
   async function enableAgents(): Promise<boolean> {
     if (!dbg || !ensureAttached(dbg)) {
@@ -146,6 +158,7 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
       return enableAgents()
     },
     refresh: () => enableAgents(),
+    arm: () => { armed = true },
     invalidate: () => {
       generation++
       metas.clear()
@@ -154,6 +167,7 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
       if (dbg && listener) dbg.removeListener('message', listener)
       listener = null
       active = null
+      armed = false
       enabledGeneration = -1
       metas.clear()
     },
@@ -165,10 +179,13 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
       bodies = 0
       bytes = 0
       markerHits = 0
+      armed = false
       metas.clear()
       hosts.clear()
       paths.clear()
       keys.clear()
+      interesting.clear()
+      for (const key of Object.keys(typeCounts)) delete typeCounts[key]
       const items: T[] = []
       let settleResolve: (() => void) | null = null
       const settled = new Promise<void>(resolve => { settleResolve = resolve })
@@ -181,9 +198,22 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
           active = null
         },
         push: (body, meta, _rule) => {
+          if (!armed) {
+            // Homepage recommendation feeds use the same mtop API as the
+            // 拍立淘 results; only accept rows after the submit click.
+            logger.debug(tag, 'ignoring pre-submit response', { location: hostAndPath(meta.url) })
+            return
+          }
           try {
             const rows = req.parse(body, meta)
             for (const row of rows) items.push(row)
+            if (rows.length === 0) {
+              logger.debug(tag, 'matched body has no item rows', {
+                location: hostAndPath(meta.url), shape: describeBodyShape(body)
+              })
+            } else {
+              logger.debug(tag, 'matched response', { location: hostAndPath(meta.url), type: meta.type, rows: rows.length })
+            }
             // A JS bundle whose URL happens to contain `imgsearch` must not
             // count as a recovered Taobao result response.
             if (rows.length > 0) api.onNormalResponse?.(meta)
@@ -195,9 +225,15 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
       }
       let workError: unknown = null
       const workPromise = work().catch(err => { workError = err })
+      // settle() is elapsed-based too, so it must run even when no response
+      // body ever matched (otherwise the caller waits the full timeout).
+      const settlePoll = setInterval(() => {
+        if (active?.settle?.(items, Date.now() - startedAt)) active.resolve()
+      }, 1000)
       try {
         await Promise.race([settled, abortableDelay(req.timeoutMs, signal)])
       } finally {
+        clearInterval(settlePoll)
         active = null
       }
       if (workError && items.length === 0) throw workError
@@ -208,7 +244,9 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
         `markerHits=${markerHits}`,
         `bytes=${bytes}`,
         `hosts=${[...hosts].slice(0, 8).join(',')}`,
-        `keys=${[...keys].slice(0, 12).join(',')}`
+        `keys=${[...keys].slice(0, 12).join(',')}`,
+        `types=${JSON.stringify(typeCounts)}`,
+        `interesting=${[...interesting].slice(0, 20).join(',')}`
       ].join(' ')
       if (items.length === 0) {
         logger.warn(tag, 'no matching response', {
@@ -216,6 +254,10 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
         })
       } else {
         logger.debug(tag, 'captured results', { diagnostics })
+      }
+      const interestingList = [...interesting].slice(0, 60)
+      for (let i = 0; i < interestingList.length; i += 10) {
+        logger.debug(tag, 'interesting paths', { paths: interestingList.slice(i, i + 10).map(p => p.slice(0, 160)) })
       }
       return { items, matched: items.length, responses, diagnostics }
     }
@@ -244,8 +286,14 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
     if (!requestId) return
     responses++
     metas.set(requestId, meta)
-    hosts.add(hostAndPath(url).split('/')[0] ?? '')
-    paths.add(hostAndPath(url))
+    const location = hostAndPath(url)
+    hosts.add(location.split('/')[0] ?? '')
+    paths.add(location)
+    typeCounts[meta.type || 'unknown'] = (typeCounts[meta.type || 'unknown'] ?? 0) + 1
+    // Query strings can carry mtop `sign`/`appKey`; keep host+pathname only.
+    if (meta.type === 'XHR' || meta.type === 'Fetch' || /mtop|imgsearch|itemlist|h5api|upload|pailitao/i.test(url)) {
+      interesting.add(location)
+    }
     const kind = detectRiskSignal({ url, headers })
     if (kind) {
       markerHits++
@@ -259,9 +307,13 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
     const meta = metas.get(requestId)
     if (!meta) return
     metas.delete(requestId)
-    // Only JSON-ish responses can be a 拍立淘 result; skip images/fonts/html.
-    const looksJson = /json|javascript|text/i.test(meta.mimeType) || /\.json|mtop|imgsearch|itemlist/i.test(meta.url)
-    if (!looksJson) return
+    // Static JS/CSS/fonts used to consume the whole body budget before the
+    // 拍立淘 XHR arrived. Only XHR/Fetch, JSON and mtop-ish URLs are worth a
+    // getResponseBody call; JSONP scripts are admitted by their URL hint.
+    const xhr = meta.type === 'XHR' || meta.type === 'Fetch'
+    const jsonMime = /json|text\/plain/i.test(meta.mimeType)
+    const apiHint = /mtop|imgsearch|itemlist|h5api|pailitao|\.json/i.test(meta.url)
+    if (!xhr && !jsonMime && !apiHint) return
     let result: CdpResponseBody | null = null
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -291,6 +343,11 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
     }
     const rule = matchCaptureRule(meta, body)
     if (rule) active?.push(body, meta, rule)
+    else if (apiHint || xhr) {
+      logger.debug(tag, 'candidate body shape', {
+        location: hostAndPath(meta.url), type: meta.type, shape: describeBodyShape(body)
+      })
+    }
   }
 
   return api

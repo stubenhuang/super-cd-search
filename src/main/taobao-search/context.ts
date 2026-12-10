@@ -9,6 +9,8 @@ export interface TaobaoSearchContext {
   preferredCoverUrl: string | null
   /** Median international price (USD) used to anchor the CNY price band. */
   internationalPriceUsd: number | null
+  /** Distinctive words from the text-platform album name, for result ranking. */
+  identityTokens: readonly string[]
 }
 
 const RAW_IMAGE_KEYS = ['coverUrl', 'imageUrl', 'cover_image', 'image', 'pic_url', 'img'] as const
@@ -57,6 +59,27 @@ export function internationalPriceAnchor(textResults: readonly QueryResult[]): n
   return prices.length % 2 === 1 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2
 }
 
+const GENERIC_IDENTITY_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'album', 'music', 'japan', 'japanese', 'new',
+  'cd', 'disc', 'sacd', 'edition', 'remaster', 'limited', 'music', 'cd音乐'
+])
+
+/**
+ * 拍立淘 sorts by visual similarity, so the same cover returns other albums.
+ * Distinctive words of the first (most authoritative) text-source album name
+ * let us lift the real release above unrelated "日版首版全新" listings.
+ */
+export function buildIdentityTokens(textResults: readonly QueryResult[]): string[] {
+  for (const result of textResults) {
+    if (result.status !== 'found') continue
+    const source = result.name ?? ''
+    const tokens = source.toLowerCase().match(/[a-z0-9一-鿿]{3,}/g) ?? []
+    const useful = [...new Set(tokens.filter(token => !GENERIC_IDENTITY_WORDS.has(token)))]
+    if (useful.length > 0) return useful.slice(0, 8)
+  }
+  return []
+}
+
 export function buildTaobaoSearchContext(
   catalogNumber: string,
   textResults: readonly QueryResult[]
@@ -65,6 +88,7 @@ export function buildTaobaoSearchContext(
     catalogNumber,
     textResults,
     preferredCoverUrl: resolveTaobaoCover(textResults),
-    internationalPriceUsd: internationalPriceAnchor(textResults)
+    internationalPriceUsd: internationalPriceAnchor(textResults),
+    identityTokens: buildIdentityTokens(textResults)
   }
 }

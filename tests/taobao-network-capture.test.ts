@@ -98,6 +98,17 @@ async function flush(): Promise<void> {
 }
 
 const TAG = 'taobao.capture'
+/** Production arms the capture inside work() after the 拍立淘 submit click. */
+function makeCapture(wc: WebContents, tag = TAG) {
+  const capture = createNetworkCapture(wc, tag)
+  const run = capture.capture.bind(capture)
+  capture.capture = (req, work, signal) => run(req, async () => {
+    capture.arm()
+    await work()
+  }, signal)
+  return capture
+}
+
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -106,7 +117,7 @@ beforeEach(() => {
 describe('createNetworkCapture / CDP lifecycle', () => {
   it('enables the four domains in order and is idempotent', async () => {
     const { wc, dbg, listeners } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
 
     expect(await capture.attach()).toBe(true)
     expect(dbg.on).toHaveBeenCalledWith('message', expect.any(Function))
@@ -123,7 +134,7 @@ describe('createNetworkCapture / CDP lifecycle', () => {
   it('attaches the debugger with protocol 1.3 when it is not attached yet', async () => {
     const { wc, dbg } = fakeWebContents()
     dbg.isAttached.mockReturnValue(false)
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
 
     expect(await capture.attach()).toBe(true)
     expect(dbg.attach).toHaveBeenCalledWith('1.3')
@@ -132,7 +143,7 @@ describe('createNetworkCapture / CDP lifecycle', () => {
   it('fails fast on a required enable failure and retries after a fresh target', async () => {
     const { wc, dbg, listeners } = fakeWebContents()
     dbg.sendCommand.mockRejectedValueOnce(new Error('Network.enable blocked'))
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     expect(await capture.attach()).toBe(false)
     expect(mockLogger.warn).toHaveBeenCalledWith(TAG, 'CDP enable failed', expect.objectContaining({ method: 'Network.enable' }))
     // The listener stays registered: a later attach on a loaded page retries
@@ -141,19 +152,19 @@ describe('createNetworkCapture / CDP lifecycle', () => {
     expect(await capture.attach()).toBe(true)
     expect(dbg.on).toHaveBeenCalledTimes(1)
 
-    const bare = createNetworkCapture({} as WebContents, TAG)
+    const bare = makeCapture({} as WebContents, TAG)
     expect(await bare.attach()).toBe(false)
     await expect(bare.capture({ parse: () => [], timeoutMs: 20 }, async () => {}))
       .rejects.toThrow('淘宝搜索视图的调试通道不可用')
 
     dbg.isAttached.mockImplementation(() => { throw new Error('view gone') })
-    const broken = createNetworkCapture(wc, TAG)
+    const broken = makeCapture(wc, TAG)
     expect(await broken.attach()).toBe(false)
   })
 
   it('detaches once and can be attached again', async () => {
     const { wc, dbg, listeners } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     await capture.attach()
 
     capture.detach()
@@ -168,7 +179,7 @@ describe('createNetworkCapture / CDP lifecycle', () => {
 
   it('re-enables CDP agents after navigation invalidates the page target', async () => {
     const { wc, dbg, listeners } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     expect(await capture.attach()).toBe(true)
     expect(dbg.sendCommand).toHaveBeenCalledTimes(4)
 
@@ -186,9 +197,37 @@ describe('createNetworkCapture / CDP lifecycle', () => {
 })
 
 describe('response capture chain', () => {
+  it('ignores homepage recommendation rows until the 拍立淘 submit click arms it', async () => {
+    const { wc, emitMessage, setBody } = fakeWebContents()
+    const capture = createNetworkCapture(wc, TAG)
+    setBody('r-1', { body: '{"itemList":[1]}' })
+    setBody('r-2', { body: '{"itemList":[2]}' })
+    const parse = vi.fn((body: string) => JSON.parse(body).itemList as number[])
+    const outcome = await capture.capture(
+      { parse, settle: items => items.length >= 1, timeoutMs: 300 },
+      async () => {
+        emitMessage('Network.responseReceived', responseMeta())
+        emitMessage('Network.loadingFinished', { requestId: 'r-1' })
+        await flush()
+        capture.arm()
+        emitMessage('Network.responseReceived', {
+          requestId: 'r-2', type: 'XHR',
+          response: {
+            url: 'https://h5api.m.taobao.com/h5/mtop.relationrecommend.wirelessrecommend.recommend/2.0/',
+            status: 200, mimeType: 'application/json', headers: {}
+          }
+        })
+        emitMessage('Network.loadingFinished', { requestId: 'r-2' })
+        await flush()
+      }
+    )
+    expect(outcome.items).toEqual([2])
+    expect(parse).toHaveBeenCalledTimes(1)
+  })
+
   it('captures JSONP rows from responseReceived -> loadingFinished -> getResponseBody', async () => {
     const { wc, emitMessage, setBody, commands } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     capture.onNormalResponse = vi.fn()
     capture.onRisk = vi.fn()
     const jsonp = 'mtopjsonp1({"itemList":[{"title":"CD A","price":"70.00"}],"auctions":[]})'
@@ -219,7 +258,7 @@ describe('response capture chain', () => {
     expect(outcome.diagnostics).toContain('matched=1')
     expect(outcome.diagnostics).toContain('hosts=h5api.m.taobao.com')
     // JSONP is not top-level JSON, so the diagnostics key list stays empty.
-    expect(outcome.diagnostics).toMatch(/keys=\s*$/)
+    expect(outcome.diagnostics).toMatch(/keys=\s+types=/)
     expect(parse).toHaveBeenCalledTimes(1)
     expect(capture.onNormalResponse).toHaveBeenCalledTimes(1)
     expect(capture.onRisk).not.toHaveBeenCalled()
@@ -231,7 +270,7 @@ describe('response capture chain', () => {
 
   it('decodes base64 bodies and skips non-JSON mime types', async () => {
     const { wc, emitMessage, setBody, commands } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     const body = 'callback({"itemList":[{"title":"base64"}],"resultList":[]})'
     setBody('r-1', { body: Buffer.from(body).toString('base64'), base64Encoded: true })
     const parse = vi.fn((_body: string) => ['decoded'] as string[])
@@ -257,7 +296,7 @@ describe('response capture chain', () => {
 
   it('stops early on settle and ignores later responses', async () => {
     const { wc, emitMessage, setBody } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     setBody('r-1', { body: '{"itemList":[1]}' })
     setBody('r-2', { body: '{"itemList":[2]}' })
     const parse = vi.fn((body: string) => JSON.parse(body).itemList as number[])
@@ -283,7 +322,7 @@ describe('response capture chain', () => {
 
   it('retries getResponseBody once after 250ms', async () => {
     const { wc, emitMessage, setBody, commands } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     let calls = 0
     setBody('r-1', () => {
       calls++
@@ -307,7 +346,7 @@ describe('response capture chain', () => {
 
   it('gives up when both getResponseBody attempts fail', async () => {
     const { wc, emitMessage, setBody, commands } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     setBody('r-1', new Error('body gone'))
     const parse = vi.fn(() => [] as string[])
 
@@ -326,7 +365,7 @@ describe('response capture chain', () => {
 
   it('matches opaque URLs by body markers and clamps bodies to 2M chars', async () => {
     const { wc, emitMessage, setBody } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     setBody('r-1', { body: `{"itemList":[],"auctions":[],"padding":"${'x'.repeat(2_100_000)}"}` })
     const parse = vi.fn((body: string) => [body.length] as number[])
 
@@ -347,7 +386,7 @@ describe('response capture chain', () => {
 
   it('times out and logs a no-match diagnostic with hosts, paths and top-level keys', async () => {
     const { wc, emitMessage, setBody } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     setBody('r-1', { body: '{"payload":{"irrelevant":true}}' })
     const parse = vi.fn(() => [] as string[])
 
@@ -376,7 +415,7 @@ describe('response capture chain', () => {
 
   it('propagates a work error when nothing was captured', async () => {
     const { wc } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     await expect(capture.capture(
       { parse: () => [], timeoutMs: 20 },
       async () => { throw new Error('upload failed') }
@@ -385,7 +424,7 @@ describe('response capture chain', () => {
 
   it('keeps captured rows when work fails afterwards', async () => {
     const { wc, emitMessage, setBody } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     setBody('r-1', { body: '{"itemList":["ok"]}' })
     const outcome = await capture.capture(
       { parse: (body: string) => JSON.parse(body).itemList as string[], settle: () => true, timeoutMs: 300 },
@@ -399,7 +438,7 @@ describe('response capture chain', () => {
 
   it('rejects an aborted capture before starting it', async () => {
     const { wc } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     const controller = new AbortController()
     controller.abort()
     await expect(capture.capture(
@@ -411,7 +450,7 @@ describe('response capture chain', () => {
 describe('risk signals during capture', () => {
   it('reports a login redirect from responseReceived metadata', async () => {
     const { wc, emitMessage } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     const onRisk = vi.fn()
     capture.onRisk = onRisk
 
@@ -434,7 +473,7 @@ describe('risk signals during capture', () => {
 
   it('reports an x5sec header signal', async () => {
     const { wc, emitMessage } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     capture.onRisk = vi.fn()
     await capture.capture({ parse: () => [], timeoutMs: 30 }, async () => {
       emitMessage('Network.responseReceived', {
@@ -450,7 +489,7 @@ describe('risk signals during capture', () => {
 
   it('skips a body carrying a validate marker instead of parsing it', async () => {
     const { wc, emitMessage, setBody } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     const onRisk = vi.fn()
     capture.onRisk = onRisk
     const parse = vi.fn(() => ['row'] as string[])
@@ -472,7 +511,7 @@ describe('risk signals during capture', () => {
 
   it('tolerates a parse failure without breaking the capture', async () => {
     const { wc, emitMessage, setBody } = fakeWebContents()
-    const capture = createNetworkCapture(wc, TAG)
+    const capture = makeCapture(wc, TAG)
     setBody('r-1', { body: '{"itemList":[1]}' })
     const outcome = await capture.capture(
       { parse: () => { throw new Error('bad shape') }, timeoutMs: 60 },

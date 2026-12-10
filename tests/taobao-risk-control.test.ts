@@ -35,10 +35,11 @@ async function freshRisk(): Promise<RiskModule> {
   return import('../src/main/taobao-search/risk')
 }
 
-function adapter(isLoginUrl = false) {
+function adapter(isLoginUrl = false, isLoggedIn = false) {
   return {
     setVisibleRect: vi.fn(),
-    isLoginUrl: vi.fn(() => isLoginUrl)
+    isLoginUrl: vi.fn(() => isLoginUrl),
+    isLoggedIn: vi.fn(async () => isLoggedIn)
   }
 }
 
@@ -238,6 +239,19 @@ describe('recovery and terminal states', () => {
     })
   })
 
+  it('recovers from QR login via the cookie poll even while still on the login domain', async () => {
+    const r = await freshRisk()
+    const view = adapter(true, true)
+    r.registerRiskViewAdapter(view)
+    r.reportTaobaoRisk('login')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(view.isLoggedIn).toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS)
+    expect(r.getTaobaoRiskState()).toMatchObject({ phase: 'done', reason: 'recovered' })
+    expect(mockSetOverlay).toHaveBeenLastCalledWith('taobao-risk', false)
+    expect(mockResume).toHaveBeenCalled()
+  })
+
   it('is a no-op to cancel while idle', async () => {
     const r = await freshRisk()
     r.cancelTaobaoRisk('cancel')
@@ -286,18 +300,22 @@ describe('recovery and terminal states', () => {
     expect(mockSetOverlay).toHaveBeenCalledTimes(overlayCalls)
   })
 
-  it('onTaobaoBatchEnd cancels an active dialog and resumes once per terminal phase', async () => {
+  it('onTaobaoBatchEnd keeps an active dialog open and only resumes in terminal phases', async () => {
     const r = await freshRisk()
     r.reportTaobaoRisk('login')
     r.onTaobaoBatchEnd()
-    expect(r.getTaobaoRiskState()).toMatchObject({ phase: 'cancelled', reason: 'abort' })
-    expect(mockSetOverlay).toHaveBeenLastCalledWith('taobao-risk', false)
-    // cancel -> finalize already resumed the queue; no double resume.
-    expect(mockResume).toHaveBeenCalledTimes(1)
+    // The batch ending must not cancel a dialog the user still needs: the
+    // active search waits for recovery and then retries the catalog.
+    expect(r.getTaobaoRiskState()).toMatchObject({ phase: 'login', reason: 'login' })
+    expect(mockSetOverlay).toHaveBeenLastCalledWith('taobao-risk', true)
+    expect(mockResume).not.toHaveBeenCalled()
 
+    r.cancelTaobaoRisk('cancel')
+    expect(r.getTaobaoRiskState().phase).toBe('cancelled')
+    expect(mockSetOverlay).toHaveBeenLastCalledWith('taobao-risk', false)
+    expect(mockResume).toHaveBeenCalledTimes(1)
     r.onTaobaoBatchEnd()
     expect(mockResume).toHaveBeenCalledTimes(2)
-    expect(r.getTaobaoRiskState().phase).toBe('cancelled')
   })
 
   it('returns a copy from getTaobaoRiskState', async () => {

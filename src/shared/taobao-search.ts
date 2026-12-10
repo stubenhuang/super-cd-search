@@ -29,9 +29,17 @@ export const TAOBAO_IMAGE_SEARCH_URL = 'https://s.taobao.com/'
 /** Tried in order when looking for the 拍立淘 upload control. */
 export const TAOBAO_UPLOAD_SELECTORS: readonly string[] = [
   'input[type="file"][accept*="image"]',
+  '#image-search-custom-file-input',
   '.imgsearch-upload input[type="file"]',
   '.search-img-upload input[type="file"]',
   'input[type="file"]'
+]
+/** After the bytes are injected the page shows a preview with a confirm button. */
+export const TAOBAO_CONFIRM_SELECTORS: readonly string[] = [
+  '.upload-button.upload-button-active',
+  '[class*="upload-button"][class*="active"]',
+  '.image-search-panel button[type="button"]',
+  '[class*="imgsearch"] [class*="search-btn"]'
 ]
 
 export const TAOBAO_ITEM_URL_PREFIX = 'https://item.taobao.com/item.htm?id='
@@ -207,7 +215,11 @@ export function coverSourceRank(url: string): number {
       host === 'neowing.co.jp' || host.endsWith('.neowing.co.jp')) return 5
   if (host === 'hmv.co.jp' || host.endsWith('.hmv.co.jp')) return 4
   if (host === 'tower.jp' || host.endsWith('.tower.jp')) return 3
-  if (host.includes('yahoo') || host.includes('yimg')) return 2
+  // `i.ebayimg.com` also contains "yimg": only real Yahoo image hosts count.
+  if (host === 'yimg.jp' || host.endsWith('.yimg.jp') ||
+      host === 'yahoo.co.jp' || host.endsWith('.yahoo.co.jp') ||
+      host === 'yahoo.com' || host.endsWith('.yahoo.com') ||
+      host === 'yimg.com' || host.endsWith('.yimg.com')) return 2
   if (host === 'discogs.com' || host.endsWith('.discogs.com') || host.includes('discogs')) return 1
   return 0
 }

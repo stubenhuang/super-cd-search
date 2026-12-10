@@ -10,6 +10,8 @@ import type { TaobaoSearchContext } from './context'
 /** Enough rows for a CD price band; otherwise wait for a short quiet window. */
 const SETTLE_ITEMS = 8
 const SETTLE_QUIET_MS = 12_000
+/** A page with no 拍立淘 response must not hold the serial queue for 90s. */
+const SETTLE_MAX_MS = 25_000
 
 /** `null` means no usable cover: no upload, no paid/anti-risk request. */
 export async function runImageStage(
@@ -31,7 +33,9 @@ export async function runImageStage(
   const outcome = await session.capture({
     parse: parseTaobaoItems,
     settle: (items, elapsedMs) =>
-      items.length >= SETTLE_ITEMS || (items.length > 0 && elapsedMs >= SETTLE_QUIET_MS),
+      items.length >= SETTLE_ITEMS ||
+      (items.length > 0 && elapsedMs >= SETTLE_QUIET_MS) ||
+      elapsedMs >= SETTLE_MAX_MS,
     timeoutMs: TAOBAO_LIMITS.imageTimeoutMs
   }, async () => {
     await session.navigate(TAOBAO_IMAGE_SEARCH_URL, signal)
@@ -44,9 +48,19 @@ export async function runImageStage(
       return
     }
     const injected = await session.injectFile(image, signal)
-    if (!injected) logger.warn('taobao.image', 'upload control injection did not succeed', {
+    if (!injected) {
+      logger.warn('taobao.image', 'upload control injection did not succeed', {
+        catalogNumber: ctx.catalogNumber
+      })
+      return
+    }
+    // The page shows an image preview with a "按图片搜索" confirm button. The
+    // result request only happens after clicking it.
+    const confirmed = await session.confirmImageSearch()
+    if (!confirmed) logger.warn('taobao.image', 'image search confirm button not found', {
       catalogNumber: ctx.catalogNumber
     })
+    else session.armCapture()
   }, signal)
   logger.debug('taobao.image', 'image stage finished', {
     catalogNumber: ctx.catalogNumber,

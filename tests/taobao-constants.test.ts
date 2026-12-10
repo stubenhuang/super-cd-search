@@ -8,6 +8,7 @@ import {
   TAOBAO_RECOVERY_QUIET_MS,
   TAOBAO_IMAGE_SEARCH_URL,
   TAOBAO_UPLOAD_SELECTORS,
+  TAOBAO_CONFIRM_SELECTORS,
   TAOBAO_ITEM_URL_PREFIX,
   TAOBAO_CAPTURE_RULES,
   TAOBAO_ITEM_ARRAY_KEYS,
@@ -29,10 +30,12 @@ describe('taobao search constants', () => {
     expect(TAOBAO_ITEM_URL_PREFIX).toBe('https://item.taobao.com/item.htm?id=')
     expect([...TAOBAO_UPLOAD_SELECTORS]).toEqual([
       'input[type="file"][accept*="image"]',
+      '#image-search-custom-file-input',
       '.imgsearch-upload input[type="file"]',
       '.search-img-upload input[type="file"]',
       'input[type="file"]'
     ])
+    expect([...TAOBAO_CONFIRM_SELECTORS]).toContain('.upload-button.upload-button-active')
   })
 
   it('keeps the wall-clock ceilings and pacing in a consistent order', () => {
@@ -138,6 +141,8 @@ describe('coverSourceRank', () => {
     expect(coverSourceRank(yahooHost)).toBe(2)
     expect(coverSourceRank(discogs)).toBe(1)
     expect(coverSourceRank(other)).toBe(0)
+    // eBay image hosts contain "yimg" but are not Yahoo official covers.
+    expect(coverSourceRank('https://i.ebayimg.com/images/g/abc/s-l225.jpg')).toBe(0)
     const ranks = [cdjapan, hmv, tower, yahoo, discogs, other].map(coverSourceRank)
     expect([...ranks].sort((a, b) => b - a)).toEqual(ranks)
   })

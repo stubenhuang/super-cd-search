@@ -46,7 +46,8 @@ const ctx = (internationalPriceUsd: number | null, catalogNumber = 'TWSA-1137'):
   catalogNumber,
   textResults: [],
   preferredCoverUrl: null,
-  internationalPriceUsd
+  internationalPriceUsd,
+  identityTokens: []
 })
 
 describe('isBlacklisted', () => {
@@ -318,5 +319,25 @@ describe('itemsToQueryResult', () => {
       expect(result.rawItems).toBeUndefined()
     }
     expect(convertToUSDWithFallback).not.toHaveBeenCalled()
+  })
+})
+
+describe('identity-weighted ranking', () => {
+  it('lifts the real album above visually similar "日版首版全新" listings', async () => {
+    const context = { ...ctx(20, 'SICP-6480'), identityTokens: ['animals', '2018', 'remix'] }
+    const rows = [
+      item('111111', 'Opeth - The Last Will And Testament 日版首版全新不拆封', 168),
+      item('222222', 'Pink Floyd ANIMALS 2018 REMIX 平克弗洛伊德CD音乐专辑 新未拆', 108),
+      item('333333', '重庆老照片装饰画挂画', 63.6)
+    ]
+    const result = await itemsToQueryResult(rows, context)
+    expect(result.status).toBe('found')
+    expect(result.name).toContain('ANIMALS 2018 REMIX')
+    expect(result.link).toContain('222222')
+    // Only identity-relevant rows feed the price band.
+    expect(result.priceMin).toBe(Math.round((108 / 7) * 100) / 100)
+    expect(result.priceMax).toBe(Math.round((108 / 7) * 100) / 100)
+    expect(result.rawItems).toHaveLength(3)
+    expect(result.rawItems?.[0]).toMatchObject({ itemId: '222222' })
   })
 })

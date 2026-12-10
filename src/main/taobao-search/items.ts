@@ -154,6 +154,36 @@ export function normalizeTaobaoItem(row: unknown, stage: TaobaoItemStage = 'imag
   }
 }
 
+/**
+ * Structure-only diagnostics for a captured response: never logs values, only
+ * array keys/lengths and the key names of their first row. Used to calibrate
+ * the capture rules after a Taobao page redesign.
+ */
+export function describeBodyShape(body: string): string {
+  let parsed: unknown
+  try { parsed = JSON.parse(stripJsonp(body)) } catch { return 'non-json' }
+  const arrays: string[] = []
+  const walk = (node: unknown, depth: number): void => {
+    if (depth > 7 || !node || typeof node !== 'object' || arrays.length >= 20) return
+    if (Array.isArray(node)) {
+      if (node.length > 0 && node[0] && typeof node[0] === 'object' && !Array.isArray(node[0])) {
+        arrays.push(`${node.length}:[${Object.keys(node[0] as Record<string, unknown>).slice(0, 24).join('|')}]`)
+      }
+      for (const child of node.slice(0, 5)) walk(child, depth + 1)
+      return
+    }
+    for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
+      if (Array.isArray(child) && child.length > 0) arrays.push(`${key}=${child.length}`)
+      if (child && typeof child === 'object') walk(child, depth + 1)
+    }
+  }
+  walk(parsed, 0)
+  const root = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? Object.keys(parsed as Record<string, unknown>).slice(0, 20).join('|')
+    : 'array'
+  return `root=${root} arrays=${arrays.slice(0, 20).join(';')}`
+}
+
 /** Parse one captured 拍立淘 response body into flat, de-duplicated rows. */
 export function parseTaobaoItems(body: string, _meta: ResponseMeta): TaobaoItem[] {
   let parsed: unknown

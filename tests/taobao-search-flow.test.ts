@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   ensureReady: vi.fn(async () => {}),
   navigate: vi.fn(async () => {}),
   refreshCapture: vi.fn(async () => true),
+  confirmImageSearch: vi.fn(async () => true),
+  armCapture: vi.fn(),
   injectFile: vi.fn(async () => true),
   capture: vi.fn(),
   getTaobaoSession: vi.fn(),
@@ -69,6 +71,8 @@ describe('runTaobaoSearch', () => {
       ensureReady: mocks.ensureReady,
       navigate: mocks.navigate,
       refreshCapture: mocks.refreshCapture,
+      confirmImageSearch: mocks.confirmImageSearch,
+      armCapture: mocks.armCapture,
       injectFile: mocks.injectFile,
       capture: mocks.capture
     })
@@ -128,7 +132,9 @@ describe('runImageStage', () => {
     navigate: mocks.navigate,
     capture: mocks.capture,
     refreshCapture: mocks.refreshCapture,
-    injectFile: mocks.injectFile
+    injectFile: mocks.injectFile,
+    confirmImageSearch: mocks.confirmImageSearch,
+    armCapture: mocks.armCapture
   }) as never
 
   it('returns null and never injects when there is no cover', async () => {
@@ -152,6 +158,8 @@ describe('runImageStage', () => {
     expect(req.timeoutMs).toBeGreaterThan(0)
     expect(req.parse('', {} as never)).toEqual([])
     expect(mocks.refreshCapture).toHaveBeenCalledTimes(1)
+    expect(mocks.confirmImageSearch).toHaveBeenCalledTimes(1)
+    expect(mocks.armCapture).toHaveBeenCalledTimes(1)
     expect(mocks.navigate.mock.invocationCallOrder[0]).toBeLessThan(mocks.refreshCapture.mock.invocationCallOrder[0])
   })
 
@@ -159,5 +167,6 @@ describe('runImageStage', () => {
     mocks.refreshCapture.mockResolvedValue(false)
     await runImageStage(context(), session())
     expect(mocks.injectFile).not.toHaveBeenCalled()
+    expect(mocks.confirmImageSearch).not.toHaveBeenCalled()
   })
 })

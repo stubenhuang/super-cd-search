@@ -1,6 +1,7 @@
 import { session, WebContentsView, type WebContents, type WebContentsView as WebContentsViewType } from 'electron'
 import {
   TAOBAO_IMAGE_SEARCH_URL,
+  TAOBAO_CONFIRM_SELECTORS,
   TAOBAO_SEARCH_PARTITION,
   TAOBAO_UPLOAD_SELECTORS,
   isUsableTaobaoBounds,
@@ -38,6 +39,10 @@ export interface TaobaoSession {
   /** Re-enable the CDP agents on the fresh target after `navigate()`. */
   refreshCapture(): Promise<boolean>
   injectFile(image: InjectionImage, signal?: AbortSignal): Promise<boolean>
+  /** Accept result rows only after the 拍立淘 submit click. */
+  armCapture(): void
+  /** Click the 拍立淘 preview's confirm button to actually submit the search. */
+  confirmImageSearch(): Promise<boolean>
   setVisibleRect(bounds: TaobaoViewBounds | null): void
   isLoginUrl(): boolean
   getUrl(): string
@@ -128,13 +133,25 @@ function createState(): SessionState {
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
   })
   wc.on('did-navigate', (_event: unknown, url: string) => {
+    // Taobao navigates by itself after the 拍立淘 confirm click; the CDP
+    // agents must be re-enabled for that fresh target.
+    capture.invalidate()
+    void capture.refresh().catch(() => {})
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
     else reportNormalTaobaoResponse()
   })
   wc.on('did-redirect-navigation', (_event: unknown, url: string) => {
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
   })
-  wc.setWindowOpenHandler(() => ({ action: 'deny' } as const))
+  wc.setWindowOpenHandler(({ url }: { url: string }) => {
+    // 拍立淘 opens its results in a new tab. Only one hidden view exists, so
+    // navigate that view to the allowed URL instead of dropping the page.
+    if (isSearchUrlAllowed(url)) {
+      logger.debug(TAG, 'redirecting new window into hidden view', { location: hostOf(url) })
+      void wc.loadURL(url).catch(() => {})
+    }
+    return { action: 'deny' } as const
+  })
 
   logger.debug(TAG, 'hidden search view created', { partition: TAOBAO_SEARCH_PARTITION })
   return { view, wc, capture, ready: false }
@@ -162,7 +179,15 @@ export function getTaobaoSession(): TaobaoSession {
       setVisibleRect: bounds => {
         if (state) applyBounds(state.view, bounds)
       },
-      isLoginUrl: () => state ? isLoginUrl(state.wc.getURL()) : false
+      isLoginUrl: () => state ? isLoginUrl(state.wc.getURL()) : false,
+      isLoggedIn: async () => {
+        try {
+          const cookies = await session.fromPartition(TAOBAO_SEARCH_PARTITION).cookies.get({ name: 'lgc' })
+          return cookies.length > 0
+        } catch {
+          return false
+        }
+      }
     })
   }
   const current = state
@@ -182,10 +207,41 @@ export function getTaobaoSession(): TaobaoSession {
       current.capture.capture(req, work, signal),
     refreshCapture: () => current.capture.refresh(),
     injectFile: (image, signal) => injectFile(current, image, signal),
+    armCapture: () => current.capture.arm(),
+    confirmImageSearch: () => confirmImageSearch(current),
     setVisibleRect: bounds => applyBounds(current.view, bounds),
     isLoginUrl: () => isLoginUrl(current.wc.getURL()),
     getUrl: () => current.wc.getURL(),
     dispose: () => dispose()
+  }
+}
+
+/** Click the 拍立淘 preview's confirm button after the file was injected. */
+export async function confirmImageSearch(current: SessionState): Promise<boolean> {
+  const dbg = debuggerOf(current.wc)
+  if (!dbg || !ensureAttached(dbg)) return false
+  const expression = `(function () {
+    var selectors = ${JSON.stringify([...TAOBAO_CONFIRM_SELECTORS])};
+    for (var i = 0; i < selectors.length; i++) {
+      var el;
+      try { el = document.querySelector(selectors[i]) } catch (e) { continue }
+      if (!el) continue;
+      el.click();
+      return { clicked: true, selector: selectors[i], text: String(el.innerText || '').slice(0, 60) };
+    }
+    return { clicked: false };
+  })()`
+  try {
+    const result = await cdp(dbg, 'Runtime.evaluate', { expression, returnByValue: true, userGesture: true }) as
+      { result?: { value?: { clicked?: boolean; selector?: string; text?: string } } }
+    const value = result?.result?.value
+    logger.debug(TAG, 'image search confirm', {
+      clicked: value?.clicked === true, selector: value?.selector, text: value?.text
+    })
+    return value?.clicked === true
+  } catch (err) {
+    logger.warn(TAG, 'image search confirm failed', { error: errorMessage(err) })
+    return false
   }
 }
 
@@ -199,8 +255,18 @@ async function injectFile(current: SessionState, image: InjectionImage, signal?:
     mimeType: image.mimeType,
     lastModifiedMs: Date.now()
   }
-  const selectorExpression = `(${JSON.stringify([...TAOBAO_UPLOAD_SELECTORS])}).map(function (s) { try { return document.querySelector(s) } catch (e) { return null } }).find(Boolean)`
-  const expression = `(function () { var input = ${selectorExpression}; if (input) { input.click(); return true } return false })()`
+  const expression = `(function () {
+    var selectors = ${JSON.stringify([...TAOBAO_UPLOAD_SELECTORS])};
+    for (var i = 0; i < selectors.length; i++) {
+      var input;
+      try { input = document.querySelector(selectors[i]) } catch (e) { continue }
+      if (!input) continue;
+      input.click();
+      return { found: true, selector: selectors[i], accept: input.accept || '', name: input.name || '',
+        outer: String(input.outerHTML || '').slice(0, 240), page: location.hostname + location.pathname };
+    }
+    return { found: false, page: location.hostname + location.pathname };
+  })()`
 
   return withTimeout(async () => {
     let chooserListener: ((...args: unknown[]) => void) | null = null
@@ -218,9 +284,14 @@ async function injectFile(current: SessionState, image: InjectionImage, signal?:
         dbg.on('message', chooserListener)
       })
       await cdp(dbg, 'Page.setInterceptFileChooserDialog', { enabled: true })
-      const clicked = await cdp(dbg, 'Runtime.evaluate', { expression, returnByValue: true, userGesture: true }) as { result?: { value?: boolean } }
-      if (!clicked?.result?.value) {
-        logger.warn(TAG, 'upload control not found')
+      const clicked = await cdp(dbg, 'Runtime.evaluate', { expression, returnByValue: true, userGesture: true }) as
+        { result?: { value?: { found?: boolean; selector?: string; accept?: string; outer?: string; page?: string } } }
+      const info = clicked?.result?.value
+      logger.debug(TAG, 'upload control probe', {
+        found: info?.found === true, selector: info?.selector, accept: info?.accept, page: info?.page, outer: info?.outer
+      })
+      if (!info?.found) {
+        logger.warn(TAG, 'upload control not found', { page: info?.page })
         return false
       }
       const params = await Promise.race([

@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   resolveTaobaoCover,
   internationalPriceAnchor,
-  buildTaobaoSearchContext
+  buildTaobaoSearchContext,
+  buildIdentityTokens
 } from '../src/main/taobao-search/context'
 import type { QueryResult, Platform, RawItem } from '../src/shared/types'
 
@@ -138,7 +139,8 @@ describe('buildTaobaoSearchContext', () => {
       catalogNumber: 'TWSA-1137',
       textResults: results,
       preferredCoverUrl: CDJAPAN,
-      internationalPriceUsd: 20
+      internationalPriceUsd: 20,
+      identityTokens: []
     })
     expect(results).toEqual(snapshot)
   })
@@ -150,5 +152,17 @@ describe('buildTaobaoSearchContext', () => {
     expect(context.preferredCoverUrl).toBeNull()
     expect(context.internationalPriceUsd).toBeNull()
     expect(context.catalogNumber).toBe('')
+  })
+})
+
+describe('buildIdentityTokens', () => {
+  it('extracts distinctive album words and drops generic marketplace words', () => {
+    const results: QueryResult[] = [
+      result(DISCOGS, { name: 'Animals (2018 Remix)', platform: 'discogs' as Platform }),
+      result(null, { name: 'Pink Floyd Animals 2018 Remix Japan Music CD', platform: 'ebay' as Platform })
+    ]
+    expect(buildIdentityTokens(results)).toEqual(['animals', '2018', 'remix'])
+    expect(buildIdentityTokens([result(DISCOGS, { name: null })])).toEqual([])
+    expect(buildIdentityTokens([])).toEqual([])
   })
 })
