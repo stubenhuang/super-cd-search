@@ -397,7 +397,10 @@ describe('429 backoff', () => {
   })
 
   it('accepts an HTTP-date Retry-After', async () => {
-    const retryAt = new Date(Date.now() + 1500).toUTCString()
+    // UTCString truncates milliseconds, so +1500ms could round down to under
+    // 1000ms and make the first advance flaky depending on the wall clock.
+    // +2500ms always leaves a 2000..2500ms delay.
+    const retryAt = new Date(Date.now() + 2500).toUTCString()
     fetchMock
       .mockResolvedValueOnce(new Response('rate', { status: 429, headers: { 'Retry-After': retryAt } }))
       .mockResolvedValueOnce(new Response('ok', { status: 200 }))
@@ -407,7 +410,7 @@ describe('429 backoff', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(2000)
     expect((await promise).status).toBe(200)
   })
 

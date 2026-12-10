@@ -2,8 +2,6 @@ import type { ApifySettings } from '../../shared/types'
 import { resolveApifySettings } from '../../shared/apify'
 import { getSetting } from '../settings'
 import { createAbortError, throwIfAborted, abortableDelay, withTimeout } from '../browser/abort'
-import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
-import { normalizeLensRows, type LensRow } from './lens-rows'
 import { logger } from '../logger'
 import { proxyFetch } from '../network/proxy-session'
 
@@ -17,7 +15,7 @@ const XIANYU_DETAIL_LEVEL = 'summary'
 /** Rank visual matches by similarity so the first item is the closest match. */
 const XIANYU_SORT_BY = 'relevance'
 
-const ACTOR_LABELS = { lens: '淘宝 Lens 图搜', xianyu: '闲鱼' } as const
+const ACTOR_LABELS = { xianyu: '闲鱼' } as const
 type ActorLogTag = keyof typeof ACTOR_LABELS
 
 /** A single listing returned by either image-search actor, normalized. */
@@ -381,8 +379,8 @@ interface ActorRun {
 }
 
 /**
- * Both Apify sources (Lens visual matches for Taobao, Xianyu image search) run
- * longer than the synchronous endpoint allows: start a run, poll its status,
+ * The Xianyu image-search actor runs longer than the synchronous endpoint
+ * allows: start a run, poll its status, then read the default dataset.
  * then read the default dataset. The whole chain is bounded by one wall-clock
  * timeout and stays abortable so cancelling a batch stops further polling.
  *
@@ -466,27 +464,6 @@ async function runActorQuery<T>(
     `${label}查询超过 ${Math.round(settings.timeoutMs / 1000)} 秒未完成，请稍后重试`,
     signal
   )
-}
-
-/**
- * Lens `visual_matches` for the Taobao chain. `image_url` must be a public URL
- * (the phase-one cover already is); `num` is normalized to 50..400 by
- * resolveApifySettings, matching the actor's per-image billing minimum.
- */
-export async function searchLensVisualMatches(imageUrl: string, signal?: AbortSignal): Promise<LensRow[]> {
-  const settings = apifySettings()
-  if (!isSafeExternalUrl(imageUrl) || isPrivateNetworkUrl(imageUrl)) {
-    throw new ApifyClientError('封面图地址不可用于 Lens 图搜', 'invalid_response')
-  }
-  const token = requireToken(settings)
-  let host = ''
-  try { host = new URL(imageUrl).hostname } catch { /* guarded above */ }
-  logger.debug('apify', 'lens visual search start', { actor: settings.lensActor, host })
-  return runActorQuery(settings, token, settings.lensActor, {
-    image_url: imageUrl,
-    search_type: 'visual_matches',
-    max_results: settings.num
-  }, 'lens', normalizeLensRows, signal)
 }
 
 /** Xianyu (Goofish) visual search; the first item is the closest match. */

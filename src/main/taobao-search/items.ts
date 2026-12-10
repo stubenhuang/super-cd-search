@@ -1,0 +1,177 @@
+import {
+  TAOBAO_ITEM_ARRAY_KEYS,
+  TAOBAO_ITEM_URL_PREFIX
+} from '../../shared/taobao-search'
+import type { ResponseMeta } from './capture'
+
+export type TaobaoItemStage = 'image:pailitao'
+
+export interface TaobaoItem {
+  title: string
+  itemId: string
+  priceCNY: number | null
+  picUrl: string | null
+  shopName: string | null
+  paidCount: number | null
+  url: string | null
+  stage: TaobaoItemStage
+  editionScore: number
+  priceMedianCNY: number | null
+  priceAvgCNY: number | null
+  anchorCNY: number | null
+}
+
+const MAX_ITEMS_PER_RESPONSE = 60
+const TITLE_KEYS = ['title', 'raw_title', 'itemTitle', 'item_title', 'name']
+const ID_KEYS = ['nid', 'itemId', 'item_id', 'id', 'itemNumId']
+const PRICE_KEYS = ['price', 'view_price', 'priceText', 'priceCny', 'priceCNY', 'viewPrice']
+const PIC_KEYS = ['pic_url', 'picUrl', 'image', 'img', 'picUrlFull', 'mainPic', 'coverUrl']
+const SHOP_KEYS = ['shopName', 'nick', 'sellerNick', 'shop', 'storeName']
+const PAID_KEYS = ['view_sales', 'sold', 'payCount', 'soldQuantity', 'paidCount', 'biz30day']
+
+function firstString(row: Record<string, unknown>, keys: readonly string[]): string | null {
+  for (const key of keys) {
+    const value = row[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  }
+  return null
+}
+
+function cleanTitle(raw: string): string {
+  return raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300)
+}
+
+/** mtop returns `mtopjsonp1({...})`; plain JSON is passed through unchanged. */
+export function stripJsonp(body: string): string {
+  const text = String(body ?? '').trim()
+  if (!text) return ''
+  if (text.startsWith('{') || text.startsWith('[')) return text
+  const open = text.indexOf('(')
+  const close = text.lastIndexOf(')')
+  if (open > 0 && close > open) return text.slice(open + 1, close).trim()
+  return text
+}
+
+/** Parse "¥1,280" / "88元" / "1.2万" / "88-120" into a CNY number. */
+export function parsePriceCNY(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  if (!text) return null
+  const first = text.split(/[-~—]/)[0]
+  const wan = /万/.test(first)
+  const match = first.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/)
+  if (!match) return null
+  const num = Number(match[1]) * (wan ? 10_000 : 1)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
+function parsePaidCount(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null
+  if (typeof value !== 'string') return null
+  const match = value.replace(/,/g, '').match(/(\d+(?:\.\d+)?)\s*(万)?/)
+  if (!match) return null
+  const num = Number(match[1]) * (match[2] ? 10_000 : 1)
+  return Number.isFinite(num) ? Math.round(num) : null
+}
+
+function normalizeImageUrl(raw: string | null): string | null {
+  if (!raw) return null
+  const text = raw.trim()
+  if (!text) return null
+  const candidate = text.startsWith('//') ? `https:${text}` : text.replace(/^http:/, 'https:')
+  try {
+    const url = new URL(candidate)
+    return url.protocol === 'https:' ? url.toString() : null
+  } catch {
+    return null
+  }
+}
+
+function looksLikeItem(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const row = value as Record<string, unknown>
+  const hasTitle = TITLE_KEYS.some(key => typeof row[key] === 'string' && String(row[key]).trim())
+  const hasId = ID_KEYS.some(key => row[key] !== undefined && row[key] !== null)
+  return hasTitle && hasId
+}
+
+/** Depth-bounded search for arrays of item-shaped rows in mtop payloads. */
+export function pickItemArrays(value: unknown, maxDepth = 6): unknown[][] {
+  const out: unknown[][] = []
+  const seen = new Set<unknown[]>()
+  const walk = (node: unknown, depth: number): void => {
+    if (depth > maxDepth || node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      if (node.length > 0 && node.some(looksLikeItem) && !seen.has(node)) {
+        seen.add(node)
+        out.push(node)
+      }
+      for (const child of node.slice(0, 80)) {
+        if (child && typeof child === 'object') walk(child, depth + 1)
+      }
+      return
+    }
+    const row = node as Record<string, unknown>
+    for (const key of TAOBAO_ITEM_ARRAY_KEYS) {
+      const child = row[key]
+      if (Array.isArray(child)) walk(child, depth + 1)
+      else if (child && typeof child === 'object') walk(child, depth + 1)
+    }
+    for (const [key, child] of Object.entries(row)) {
+      if (TAOBAO_ITEM_ARRAY_KEYS.includes(key)) continue
+      if (child && typeof child === 'object') walk(child, depth + 1)
+    }
+  }
+  walk(value, 0)
+  return out
+}
+
+export function normalizeTaobaoItem(row: unknown, stage: TaobaoItemStage = 'image:pailitao'): TaobaoItem | null {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null
+  const source = row as Record<string, unknown>
+  const title = cleanTitle(firstString(source, TITLE_KEYS) ?? '')
+  const idRaw = firstString(source, ID_KEYS)
+  const itemId = idRaw ? idRaw.replace(/\D/g, '').slice(0, 20) : ''
+  if (!title || !itemId || itemId.length < 6) return null
+  const priceCNY = PRICE_KEYS.map(key => parsePriceCNY(source[key])).find(v => v !== null) ?? null
+  const picUrl = normalizeImageUrl(firstString(source, PIC_KEYS))
+  const paidCount = PAID_KEYS.map(key => parsePaidCount(source[key])).find(v => v !== null) ?? null
+  return {
+    title,
+    itemId,
+    priceCNY,
+    picUrl,
+    shopName: firstString(source, SHOP_KEYS),
+    paidCount,
+    url: `${TAOBAO_ITEM_URL_PREFIX}${itemId}`,
+    stage,
+    editionScore: 0,
+    priceMedianCNY: null,
+    priceAvgCNY: null,
+    anchorCNY: null
+  }
+}
+
+/** Parse one captured 拍立淘 response body into flat, de-duplicated rows. */
+export function parseTaobaoItems(body: string, _meta: ResponseMeta): TaobaoItem[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stripJsonp(body))
+  } catch {
+    return []
+  }
+  const items: TaobaoItem[] = []
+  const seen = new Set<string>()
+  for (const array of pickItemArrays(parsed)) {
+    for (const row of array) {
+      const item = normalizeTaobaoItem(row)
+      if (!item || seen.has(item.itemId)) continue
+      seen.add(item.itemId)
+      items.push(item)
+      if (items.length >= MAX_ITEMS_PER_RESPONSE) return items
+    }
+  }
+  return items
+}

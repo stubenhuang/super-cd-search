@@ -177,14 +177,41 @@ describe('foundByPlatform', () => {
     expect(map.get('discogs')?.name).toBe('First')
   })
 
-  it('does not reuse a keyword-era Taobao result, but keeps identity-only Lens results', () => {
-    const legacy = result('taobao', 'found', { priceMin: 10, priceMax: 20, link: 'https://example/a' })
-    expect(foundByPlatform([legacy]).has('taobao')).toBe(false)
-    expect(foundByPlatform([result('taobao', 'found', { priceMin: null, priceMax: null }) ]).has('taobao')).toBe(false)
+  it('reuses a 拍立淘-era Taobao result whose raw row carries stage + priceCNY', () => {
     const current = result('taobao', 'found', {
-      priceMin: null, priceMax: null, link: 'https://item.taobao.com/item.htm?id=662037619770'
+      priceMin: null, priceMax: null,
+      link: 'https://item.taobao.com/item.htm?id=662037619770',
+      rawItems: [{ title: 'CD', itemId: '662037619770', stage: 'detail', priceCNY: 88 }]
     })
-    expect(foundByPlatform([current]).get('taobao')).toEqual(current)
+    // The archive is the real entry point: rawItems must survive the JSON round trip.
+    const [archived] = parseArchivedResults(serializeResults([current])!)
+    expect(foundByPlatform([archived]).get('taobao')).toEqual(archived)
+    expect(foundByPlatform([current, result('discogs')]).size).toBe(2)
+  })
+
+  it('does not reuse keyword-era or Lens-era Taobao results', () => {
+    // 关键词时代：有价格、没有 rawItems；Lens 时代：dhashDistance/confidence 行、价格为空。
+    const keywordEra = result('taobao', 'found', { priceMin: 10, priceMax: 20, link: 'https://example/a' })
+    const lensEra = result('taobao', 'found', {
+      priceMin: null, priceMax: null,
+      link: 'https://item.taobao.com/item.htm?id=662037619770',
+      rawItems: [{ title: 'CD', dhashDistance: 3, confidence: 0.82 }]
+    })
+    const archived = parseArchivedResults(serializeResults([keywordEra, lensEra])!)
+    expect(foundByPlatform(archived).has('taobao')).toBe(false)
+    expect(foundByPlatform([keywordEra]).has('taobao')).toBe(false)
+    expect(foundByPlatform([lensEra]).has('taobao')).toBe(false)
+  })
+
+  it('requires a non-empty stage and a positive priceCNY on the same raw row', () => {
+    const incomplete = [
+      result('taobao', 'found', { rawItems: [{ stage: 'detail' }] }),
+      result('taobao', 'found', { rawItems: [{ priceCNY: 88 }] }),
+      result('taobao', 'found', { rawItems: [{ stage: '', priceCNY: 88 }] }),
+      result('taobao', 'found', { rawItems: [{ stage: 'detail', priceCNY: 0 }] }),
+      result('taobao', 'found', { rawItems: [{ stage: 'detail' }, { priceCNY: 88 }] })
+    ]
+    expect(foundByPlatform(parseArchivedResults(serializeResults(incomplete)!)).has('taobao')).toBe(false)
   })
 })
 

@@ -1,0 +1,72 @@
+.taobao-risk-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--overlay-bg, rgba(12, 14, 18, 0.72));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.taobao-risk-modal {
+  width: min(1000px, calc(100vw - 64px));
+  height: min(640px, calc(100vh - 64px));
+  display: flex;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--panel-bg, #171a21);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
+}
+
+.taobao-risk-side {
+  width: 280px;
+  flex: 0 0 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.taobao-risk-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.taobao-risk-desc,
+.taobao-risk-hint,
+.taobao-risk-catalog {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-muted, #a7acb8);
+}
+
+.taobao-risk-catalog {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.taobao-risk-cancel {
+  margin-top: auto;
+  align-self: flex-start;
+  padding: 8px 16px;
+  border: 1px solid var(--border-color, #343a46);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.taobao-risk-cancel:hover {
+  background: var(--hover-bg, rgba(255, 255, 255, 0.06));
+}
+
+/* Nothing opaque here: the native WebContentsView is painted above this div. */
+.taobao-risk-view-slot {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  border: 1px solid var(--border-color, #343a46);
+  border-radius: 10px;
+  background: transparent;
+}

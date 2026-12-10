@@ -13,12 +13,11 @@ export const PLATFORMS: Platform[] = [
 ]
 
 /**
- * Image-driven sources. They need a cover image from the text sources, so the
- * orchestrator runs them in a second phase after the text platforms. Both
- * Taobao (Lens visual matches + cover comparison) and Xianyu (reverse-image
- * actor) belong here; the phase-two dispatcher picks the right query per name.
+ * Image-driven sources that need the phase-one cover in the second dispatch.
+ * Only Xianyu belongs here now: Taobao runs its own serial local-session 拍立淘
+ * queue after this phase (see orchestrator / main/taobao-search).
  */
-export const IMAGE_PLATFORMS: Platform[] = ['xianyu', 'taobao']
+export const IMAGE_PLATFORMS: Platform[] = ['xianyu']
 
 export const PLATFORM_LABELS: Record<Platform, string> = {
   discogs: 'Discogs',
@@ -40,7 +39,7 @@ export function platformLabel(platform: Platform): string {
 
 /**
  * Platforms selected by default in the search-page source picker. Paid Apify
- * sources (Taobao / Xianyu) stay opt-in.
+ * sources (Xianyu) and the local-session Taobao source stay opt-in.
  */
 export const DEFAULT_SEARCH_PLATFORMS: Platform[] = ['discogs', 'ebay']
 

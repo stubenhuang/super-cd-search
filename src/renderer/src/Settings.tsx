@@ -497,17 +497,6 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
               </div>
               <div className="st-field">
                 <label className="st-label">
-                  <span className="st-label-icon">◈</span> {t('apify.lensActor')}
-                </label>
-                <input
-                  type="text"
-                  className="st-input"
-                  value={apify.lensActor}
-                  onChange={e => setApify(prev => ({ ...prev, lensActor: e.target.value }))}
-                />
-              </div>
-              <div className="st-field">
-                <label className="st-label">
                   <span className="st-label-icon">◈</span> {t('apify.xianyuActor')}
                 </label>
                 <input
@@ -523,25 +512,6 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
             <div className="st-field-group">
               <div className="st-field-group-title">
                 <span className="st-icon">◈</span> {t('apify.limits')}
-              </div>
-              <div className="st-field">
-                <label className="st-label">
-                  <span className="st-label-icon">◈</span> {t('apify.num')}
-                </label>
-                <input
-                  type="number"
-                  min={50}
-                  max={400}
-                  className="st-input"
-                  value={apify.num}
-                  onChange={e => {
-                    const value = e.target.valueAsNumber
-                    if (!Number.isNaN(value)) {
-                      setApify(prev => ({ ...prev, num: Math.min(400, Math.max(50, Math.round(value))) }))
-                    }
-                  }}
-                />
-                <div className="st-field-hint">{t('apify.numHint')}</div>
               </div>
               <div className="st-field">
                 <label className="st-label">

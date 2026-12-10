@@ -12,6 +12,7 @@ import {
   setListingAccounts,
   setListingBounds,
   setListingOverlayOpen,
+  setListingOverlayReason,
   listingZoomFactor,
   LISTING_DESIGN_WIDTH
 } from '../src/main/listing/browser-shell'
@@ -220,6 +221,73 @@ describe('listing overlay visibility', () => {
     expect(setListingOverlayOpen(false)).toBe(false)
     expect(added.setBounds).toHaveBeenLastCalledWith(bounds)
 
+    disposeListingViews()
+    setMainWindow(null)
+  })
+
+  it('keeps multiple overlay owners independent until the last one closes', () => {
+    const win = {
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+      on: vi.fn(),
+      removeListener: vi.fn(),
+      isDestroyed: vi.fn(() => false)
+    }
+    disposeListingViews()
+    setMainWindow(win as unknown as BrowserWindow)
+    setListingAccounts(ACCOUNTS)
+    expect(openListingBrowser('xy-shop').open).toBe(true)
+    const added = win.contentView.addChildView.mock.calls.at(-1)?.[0] as {
+      setBounds: ReturnType<typeof vi.fn>
+      webContents: { setZoomFactor: ReturnType<typeof vi.fn> }
+    }
+    expect(added).toBeDefined()
+
+    const bounds = { x: 400, y: 100, width: 700, height: 600 }
+    setListingBounds(bounds)
+    expect(added.setBounds).toHaveBeenLastCalledWith(bounds)
+    const visibleCalls = added.setBounds.mock.calls.length
+
+    expect(setListingOverlayReason('accounts', true)).toBe(true)
+    expect(setListingOverlayReason('taobao-risk', true)).toBe(true)
+    expect(added.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 1, height: 1 })
+    // Opening the same owner twice must not release the other owner.
+    expect(setListingOverlayReason('accounts', true)).toBe(true)
+    expect(setListingOverlayOpen(false)).toBe(true)
+    expect(added.setBounds).toHaveBeenLastCalledWith({ x: 0, y: 0, width: 1, height: 1 })
+    expect(added.setBounds.mock.calls.slice(visibleCalls).every(([rect]) => rect.width === 1 && rect.height === 1)).toBe(true)
+    const zoomCalls = added.webContents.setZoomFactor.mock.calls.length
+    expect(setListingOverlayReason('taobao-risk', false)).toBe(false)
+    expect(added.setBounds).toHaveBeenLastCalledWith(bounds)
+    // Restoring the slot re-applies scale-to-fit without churning while hidden.
+    expect(added.webContents.setZoomFactor).toHaveBeenLastCalledWith(0.55)
+    expect(added.webContents.setZoomFactor.mock.calls.length).toBe(zoomCalls)
+
+    disposeListingViews()
+    setMainWindow(null)
+  })
+
+  it('clears every overlay owner when all views are disposed', () => {
+    const win = {
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+      on: vi.fn(),
+      removeListener: vi.fn(),
+      isDestroyed: vi.fn(() => false)
+    }
+    disposeListingViews()
+    setMainWindow(win as unknown as BrowserWindow)
+    setListingAccounts(ACCOUNTS)
+    expect(openListingBrowser('xy-shop').open).toBe(true)
+    expect(setListingOverlayReason('accounts', true)).toBe(true)
+    expect(setListingOverlayReason('taobao-risk', true)).toBe(true)
+
+    disposeListingViews()
+    setMainWindow(win as unknown as BrowserWindow)
+    expect(openListingBrowser('xy-shop').open).toBe(true)
+    const added = win.contentView.addChildView.mock.calls.at(-1)?.[0] as {
+      setBounds: ReturnType<typeof vi.fn>
+    }
+    setListingBounds({ x: 10, y: 20, width: 640, height: 480 })
+    expect(added.setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 640, height: 480 })
     disposeListingViews()
     setMainWindow(null)
   })

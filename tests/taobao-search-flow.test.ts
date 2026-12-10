@@ -1,0 +1,152 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { QueryResult } from '../src/shared/types'
+
+const mocks = vi.hoisted(() => ({
+  ensureReady: vi.fn(async () => {}),
+  navigate: vi.fn(async () => {}),
+  injectFile: vi.fn(async () => true),
+  capture: vi.fn(),
+  getTaobaoSession: vi.fn(),
+  waitForImageSlot: vi.fn(async () => {}),
+  markImageSearchStarted: vi.fn(),
+  loadTaobaoCover: vi.fn(),
+  createRiskGuard: vi.fn(),
+  itemsToQueryResult: vi.fn()
+}))
+
+vi.mock('../src/main/taobao-search/session-view', () => ({
+  getTaobaoSession: mocks.getTaobaoSession
+}))
+vi.mock('../src/main/taobao-search/queue', () => ({
+  waitForImageSlot: mocks.waitForImageSlot,
+  markImageSearchStarted: mocks.markImageSearchStarted
+}))
+vi.mock('../src/main/taobao-search/image-payload', () => ({
+  loadTaobaoCover: mocks.loadTaobaoCover,
+  cropToSquareJpeg: vi.fn()
+}))
+vi.mock('../src/main/taobao-search/risk', () => ({
+  createRiskGuard: mocks.createRiskGuard,
+  TaobaoChallengeError: class extends Error {}
+}))
+vi.mock('../src/main/taobao-search/clean', () => ({
+  itemsToQueryResult: mocks.itemsToQueryResult
+}))
+
+import { runTaobaoSearch, TAOBAO_CACHE_CONTEXT } from '../src/main/taobao-search/search'
+import { runImageStage } from '../src/main/taobao-search/image'
+import { buildTaobaoSearchContext } from '../src/main/taobao-search/context'
+import type { TaobaoItem } from '../src/main/taobao-search/items'
+
+const COVER = 'https://img.discogs.com/cover.jpg'
+
+function context(coverUrl: string | null = COVER) {
+  return buildTaobaoSearchContext('UICD-6234', coverUrl
+    ? [{ platform: 'discogs', name: null, artist: null, priceMin: 20, priceMax: 30,
+        coverUrl, link: null, status: 'found' }]
+    : [])
+}
+
+function item(id: string): TaobaoItem {
+  return {
+    title: `CD ${id}`, itemId: id, priceCNY: 150, picUrl: null, shopName: null,
+    paidCount: null, url: null, stage: 'image:pailitao', editionScore: 0,
+    priceMedianCNY: null, priceAvgCNY: null, anchorCNY: null
+  }
+}
+
+const foundResult: QueryResult = {
+  platform: 'taobao', name: 'CD', artist: null, priceMin: 21, priceMax: 25,
+  coverUrl: null, link: null, status: 'found'
+}
+
+describe('runTaobaoSearch', () => {
+  const dispose = vi.fn()
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.getTaobaoSession.mockReturnValue({
+      ensureReady: mocks.ensureReady,
+      navigate: mocks.navigate,
+      injectFile: mocks.injectFile,
+      capture: mocks.capture
+    })
+    mocks.createRiskGuard.mockReturnValue({ promise: new Promise<never>(() => {}), dispose })
+    mocks.loadTaobaoCover.mockResolvedValue({ buffer: Buffer.from('jpeg'), mimeType: 'image/jpeg' })
+    mocks.capture.mockImplementation(async (req: { settle?: (items: unknown[]) => boolean }, work: () => Promise<void>) => {
+      await work()
+      req.settle?.([item('123456789')])
+      return { items: [item('123456789')], matched: 1, responses: 1, diagnostics: '' }
+    })
+    mocks.itemsToQueryResult.mockResolvedValue(foundResult)
+  })
+
+  it('exports a fixed cache context that isolates the retired Lens cache', () => {
+    expect(TAOBAO_CACHE_CONTEXT).toBe('taobao-pailitao-v1')
+  })
+
+  it('returns not_found without creating the hidden view when no cover exists', async () => {
+    const result = await runTaobaoSearch(context(null))
+    expect(result.status).toBe('not_found')
+    expect(result.error).toContain('封面')
+    expect(mocks.getTaobaoSession).not.toHaveBeenCalled()
+    expect(mocks.ensureReady).not.toHaveBeenCalled()
+  })
+
+  it('runs the image stage and converts rows into a priced result', async () => {
+    const ctx = context()
+    const result = await runTaobaoSearch(ctx)
+    expect(mocks.ensureReady).toHaveBeenCalledTimes(1)
+    expect(mocks.navigate).toHaveBeenCalledTimes(1)
+    expect(mocks.injectFile).toHaveBeenCalledTimes(1)
+    expect(mocks.itemsToQueryResult).toHaveBeenCalledWith([expect.objectContaining({ itemId: '123456789' })], ctx)
+    expect(result).toEqual(foundResult)
+    expect(dispose).toHaveBeenCalled()
+  })
+
+  it('uses image-stage pacing only for a real upload', async () => {
+    await runTaobaoSearch(context())
+    expect(mocks.waitForImageSlot).toHaveBeenCalledTimes(1)
+    expect(mocks.markImageSearchStarted).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('runImageStage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.loadTaobaoCover.mockResolvedValue({ buffer: Buffer.from('jpeg'), mimeType: 'image/jpeg' })
+    mocks.capture.mockImplementation(async (req: { settle?: (items: unknown[]) => boolean }, work: () => Promise<void>) => {
+      await work()
+      req.settle?.([item('123456789')])
+      return { items: [item('123456789')], matched: 1, responses: 1, diagnostics: '' }
+    })
+  })
+
+  const session = () => ({
+    ensureReady: mocks.ensureReady,
+    navigate: mocks.navigate,
+    capture: mocks.capture,
+    injectFile: mocks.injectFile
+  }) as never
+
+  it('returns null and never injects when there is no cover', async () => {
+    expect(await runImageStage(context(null), session())).toBeNull()
+    expect(mocks.loadTaobaoCover).not.toHaveBeenCalled()
+    expect(mocks.capture).not.toHaveBeenCalled()
+  })
+
+  it('returns null when cover preprocessing fails', async () => {
+    mocks.loadTaobaoCover.mockResolvedValue(null)
+    expect(await runImageStage(context(), session())).toBeNull()
+    expect(mocks.injectFile).not.toHaveBeenCalled()
+  })
+
+  it('navigates, injects and captures 拍立淘 rows', async () => {
+    const rows = await runImageStage(context(), session())
+    expect(rows).toEqual([item('123456789')])
+    expect(mocks.navigate).toHaveBeenCalledTimes(1)
+    expect(mocks.injectFile).toHaveBeenCalledWith({ buffer: Buffer.from('jpeg'), mimeType: 'image/jpeg' }, undefined)
+    const req = mocks.capture.mock.calls[0][0]
+    expect(req.timeoutMs).toBeGreaterThan(0)
+    expect(req.parse('', {} as never)).toEqual([])
+  })
+})

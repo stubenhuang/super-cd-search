@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { BrowserWindow } from 'electron'
 import type { Platform } from '../src/shared/types'
 import { MAX_SEARCH_INPUT_CATALOGS } from '../src/shared/search'
+import { PLATFORMS } from '../src/shared/platforms'
 
 /** Explicit platform list so these tests don't depend on the default picker selection. */
 const ALL_TEXT_PLATFORMS: Platform[] = [
@@ -213,7 +214,7 @@ describe('executeBatchQuery', () => {
     // A cancelled batch must not write anything to Feishu (manual 入库 only).
   })
 
-  it('runs Taobao (Lens) and Xianyu as second-phase image sources', async () => {
+  it('runs Taobao after the phase-two image source and merges results in canonical order', async () => {
     const coverUrl = 'https://cover.example/x.jpg'
     const calls: string[] = []
     mockQueryDiscogs.mockImplementation(async () => {
@@ -225,82 +226,139 @@ describe('executeBatchQuery', () => {
 
     const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu'])
 
-    expect(calls[0]).toBe('discogs')
-    expect(calls).toContain('taobao')
-    expect(calls).toContain('xianyu')
-    // Both are image-driven phase-two sources; Xianyu is registered first.
-    expect(calls.indexOf('taobao')).toBeGreaterThan(calls.indexOf('discogs'))
-    expect(calls.indexOf('xianyu')).toBeGreaterThan(calls.indexOf('discogs'))
-    expect(calls.indexOf('xianyu')).toBeLessThan(calls.indexOf('taobao'))
+    // Xianyu is the only phase-two actor; Taobao runs after its dispatch settles.
+    expect(calls).toEqual(['discogs', 'xianyu', 'taobao'])
     expect(mockDownloadImage).toHaveBeenCalledTimes(1)
     expect(mockDownloadImage).toHaveBeenCalledWith(coverUrl, 1000)
-    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', coverUrl, expect.anything())
     expect(mockQueryXianyu).toHaveBeenCalledWith('X-1', 'BASE64', expect.anything())
+    // Taobao now consumes the phase-one results (used by 拍立淘 to pick a cover
+    // and a price anchor), not the cover URL.
+    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [{ ...found('discogs'), coverUrl }], expect.anything())
     expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'xianyu', 'taobao'])
     expect(sendMock.mock.calls.filter(([, data]) => data.event === 'query:complete')).toHaveLength(1)
   })
 
-  it('passes the phase-one cover URL to Taobao without downloading base64', async () => {
+  it('passes the phase-one text results to Taobao without downloading base64', async () => {
     const coverUrl = 'https://cover.example/x.jpg'
     mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
 
     await executeBatchQuery(['X-1'], ['discogs', 'taobao'])
 
-    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', coverUrl, expect.anything())
+    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [{ ...found('discogs'), coverUrl }], expect.anything())
     // Only Xianyu's actor needs the 1000px JPEG base64.
     expect(mockDownloadImage).not.toHaveBeenCalled()
   })
 
-  it('runs Taobao on the cover URL even when the base64 download fails', async () => {
+  it('runs Taobao with text results even when the base64 download fails', async () => {
     const coverUrl = 'https://cover.example/x.jpg'
     mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
     mockDownloadImage.mockResolvedValue(null)
 
     const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu'])
 
-    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', coverUrl, expect.anything())
+    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [{ ...found('discogs'), coverUrl }], expect.anything())
     expect(mockQueryXianyu).not.toHaveBeenCalled()
     expect(results[0].results.find(r => r.platform === 'xianyu'))
       .toMatchObject({ status: 'not_found', error: '封面图下载失败，无法执行以图搜物' })
     expect(results[0].results.find(r => r.platform === 'taobao')?.status).toBe('found')
   })
 
-  it('skips both image sources with a clear not_found when no cover is available', async () => {
+  it('still calls Taobao with text results when no cover is available', async () => {
     const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu'])
 
+    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [found('discogs')], expect.anything())
+    expect(mockQueryXianyu).not.toHaveBeenCalled()
+    expect(mockDownloadImage).not.toHaveBeenCalled()
+    // Only the image actor is short-circuited; Taobao handles cover selection itself.
+    expect(results[0].results.find(r => r.platform === 'xianyu'))
+      .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
+    expect(results[0].results.find(r => r.platform === 'taobao')?.status).toBe('found')
+  })
+
+  it('does not short-circuit Taobao when no image platform is enabled', async () => {
+    const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao'])
+
+    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [found('discogs')], expect.anything())
+    expect(mockDownloadImage).not.toHaveBeenCalled()
+    expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'taobao'])
+    expect(results[0].results.find(r => r.platform === 'taobao')).toMatchObject({ status: 'found' })
+  })
+
+  it('waits for the phase-two dispatch to settle before starting Taobao', async () => {
+    const coverUrl = 'https://cover.example/x.jpg'
+    let resolveXianyu: (value: unknown) => void = () => {}
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
+    mockQueryXianyu.mockImplementation(() => new Promise(resolve => { resolveXianyu = resolve }))
+    mockQueryTaobao.mockResolvedValue(found('taobao'))
+
+    const promise = executeBatchQuery(['X-1'], ['discogs', 'xianyu', 'taobao'])
+    await vi.waitFor(() => expect(mockQueryXianyu).toHaveBeenCalled())
     expect(mockQueryTaobao).not.toHaveBeenCalled()
+
+    resolveXianyu(found('xianyu'))
+    const results = await promise
+
+    expect(mockQueryTaobao).toHaveBeenCalledTimes(1)
+    expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'xianyu', 'taobao'])
+  })
+
+  it('merges the Taobao result in canonical PLATFORMS order', async () => {
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' })
+    mockQueryXianyu.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return found('xianyu')
+    })
+    mockQueryTaobao.mockResolvedValue({ ...found('taobao'), name: 'Taobao Listing' })
+
+    const results = await executeBatchQuery(['X-1'], PLATFORMS)
+
+    expect(results[0].results.map(r => r.platform)).toEqual(PLATFORMS)
+    expect(results[0].results.find(r => r.platform === 'taobao')?.name).toBe('Taobao Listing')
+  })
+
+  it('passes every phase-one result to Taobao, including error placeholders', async () => {
+    mockQueryEbay.mockRejectedValue(new Error('eBay is down'))
+
+    await executeBatchQuery(['X-1'], ['discogs', 'ebay', 'taobao'])
+
+    const [, textResults] = mockQueryTaobao.mock.calls[0] as unknown as [
+      string,
+      Array<{ platform: string; status: string; error?: string }>,
+      AbortSignal
+    ]
+    expect(textResults.map(r => r.platform)).toEqual(['discogs', 'ebay'])
+    expect(textResults.find(r => r.platform === 'ebay'))
+      .toMatchObject({ status: 'error', error: 'eBay is down' })
+  })
+
+  it('rejects a private-network cover URL before it reaches the paid image source', async () => {
+    const coverUrl = 'http://127.0.0.1/x.jpg'
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
+
+    const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu'])
+
     expect(mockQueryXianyu).not.toHaveBeenCalled()
     expect(mockDownloadImage).not.toHaveBeenCalled()
     expect(results[0].results.find(r => r.platform === 'xianyu'))
       .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
-    expect(results[0].results.find(r => r.platform === 'taobao'))
-      .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
+    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [{ ...found('discogs'), coverUrl }], expect.anything())
+    expect(results[0].results.find(r => r.platform === 'taobao')?.status).toBe('found')
   })
 
-  it('rejects a private-network cover URL before it reaches the paid sources', async () => {
-    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'http://127.0.0.1/x.jpg' })
-
-    const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu'])
-
-    expect(mockQueryTaobao).not.toHaveBeenCalled()
-    expect(mockQueryXianyu).not.toHaveBeenCalled()
-    expect(results[0].results.find(r => r.platform === 'taobao'))
-      .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
-  })
-
-  it('keeps the default platform set free of paid Apify sources', async () => {
+  it('keeps the default platform set free of opt-in sources', async () => {
     await executeBatchQuery(['X-1'])
     expect(mockQueryTaobao).not.toHaveBeenCalled()
     expect(mockQueryXianyu).not.toHaveBeenCalled()
   })
 
-  it('contains an Apify source failure without breaking the batch', async () => {
+  it('contains a Taobao failure without breaking the batch', async () => {
     mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' })
-    mockQueryTaobao.mockRejectedValue(new Error('Apify down'))
+    mockQueryTaobao.mockRejectedValue(new Error('Taobao session down'))
 
     const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu'])
 
-    expect(results[0].results.find(r => r.platform === 'taobao')).toMatchObject({ status: 'error', error: 'Apify down' })
+    expect(results[0].results.find(r => r.platform === 'taobao'))
+      .toMatchObject({ status: 'error', error: 'Taobao session down' })
     expect(results[0].results.find(r => r.platform === 'xianyu')?.status).toBe('found')
   })
 
@@ -341,7 +399,7 @@ describe('executeBatchQuery', () => {
       expect(payloads.some(p => p.platform === 'discogs' && p.event === 'query:result')).toBe(true)
     })
 
-    it('skips cover download and both paid Apify calls when phase two is archived', async () => {
+    it('skips the cover download, Xianyu and Taobao when their phase-two results are archived', async () => {
       mockLoadArchivedFoundResults.mockResolvedValue(new Map([
         ['X-1', new Map([['xianyu', found('xianyu')], ['taobao', found('taobao')]])]
       ]))
@@ -355,7 +413,7 @@ describe('executeBatchQuery', () => {
         .toHaveLength(2)
     })
 
-    it('still resolves prerequisites for phase-two channels that are not archived', async () => {
+    it('still prepares the Xianyu cover when only Taobao is archived', async () => {
       mockLoadArchivedFoundResults.mockResolvedValue(new Map([
         ['X-1', new Map([['taobao', found('taobao')]])]
       ]))

@@ -11,6 +11,8 @@ import { registerClipboardIpc } from './ipc/clipboard'
 import { registerListingIpc } from './ipc/listing'
 import { initListingTabsStore } from './listing/tabs-store'
 import { disposeListingViews } from './listing/browser-shell'
+import { registerTaobaoSearchIpc } from './ipc/taobao-search'
+import { disposeTaobaoSession } from './taobao-search/session-view'
 import { setMainWindow } from './window-ref'
 import { registerUpdaterIpc } from './ipc/updater'
 import { initUpdater, disposeUpdater } from './updater'
@@ -118,6 +120,7 @@ app.whenReady().then(async () => {
   if (legacyPoolKeys.length > 0) browserPool.warmup(legacyPoolKeys)
   registerSettingsIpc()
   registerListingIpc()
+  registerTaobaoSearchIpc()
   registerOrchestratorIpc()
   registerLoggingIpc()
   registerImageIpc()
@@ -176,6 +179,7 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   logger.debug('main', 'all windows closed, tearing down browser/session resources')
   disposeListingViews()
+  disposeTaobaoSession()
   setMainWindow(null)
   void browserPool.closeAll().catch(err => logger.warn('main', 'browser pool close failed', { error: errorMessage(err) }))
   if (process.platform !== 'darwin') {

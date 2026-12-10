@@ -11,7 +11,9 @@ import { useI18n } from './i18n'
 import type { TranslationKey } from './i18n'
 
 /** Apify-backed sources are billed per run, so they get a visible hint. */
-const PAID_PLATFORMS: Platform[] = ['xianyu', 'taobao']
+const PAID_PLATFORMS: Platform[] = ['xianyu']
+/** Taobao uses the local Taobao session instead of a paid cloud actor. */
+const SESSION_PLATFORMS: Platform[] = ['taobao']
 
 const GATE_REASON_KEYS: Record<SearchSourceUnavailableReason, TranslationKey> = {
   discogs_no_token: 'searchSources.reason.discogsToken',
@@ -156,6 +158,11 @@ export function SearchSourceSelect({ selected, onChange, disabled, gateSettings 
                   {PAID_PLATFORMS.includes(platform) && (
                     <span className="search-source-paid" title={t('searchSources.paidHint')}>
                       {t('searchSources.paid')}
+                    </span>
+                  )}
+                  {SESSION_PLATFORMS.includes(platform) && (
+                    <span className="search-source-local" title={t('searchSources.localHint')}>
+                      {t('searchSources.local')}
                     </span>
                   )}
                 </label>

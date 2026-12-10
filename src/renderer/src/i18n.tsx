@@ -24,7 +24,9 @@ const zh = {
   'searchSources.selectAll': '全选',
   'searchSources.clear': '清空',
   'searchSources.paid': '按次计费',
-  'searchSources.paidHint': '需要在「淘宝 / 闲鱼 (Apify)」中配置 Token，按次计费',
+  'searchSources.paidHint': '需要在「闲鱼 (Apify)」中配置 Token，按次计费',
+  'searchSources.local': '本地登录态',
+  'searchSources.localHint': '淘宝使用独立会话分区的本地拍立淘图搜，首次使用需扫码登录',
   'searchSources.gated': '需配置+代理',
   'searchSources.badge.credentials': '需 API 凭据',
   'searchSources.reason.smartConfig': '需在「设置 → 智能搜索配置」中填写腾讯云 TokenHub 广州站 API Key',
@@ -93,7 +95,7 @@ const zh = {
   'nav.proxy': '代理',
   'nav.lan': '局域网连接',
   'nav.barcodeProviders': '条码解析供应商',
-  'nav.apify': '淘宝 / 闲鱼 (Apify)',
+  'nav.apify': '闲鱼 (Apify)',
   'nav.feishu': '飞书多维表格',
   'nav.llm': '智能搜索配置',
   'nav.backup': '备份与恢复',
@@ -208,18 +210,15 @@ const zh = {
   'llm.kind.direct': '纯 HTTP 商品页直达',
   'llm.kind.metadata': '搜索摘要与权威书目',
 
-  // Apify search sources
-  'apify.desc': '淘宝与闲鱼都是「文字源跑完后」才执行的按次计费 Apify 渠道，请先在搜索页的「搜索源」下拉中勾选并填写 Apify API Token。淘宝取文字源结果的第一张公网封面图，交给 Lens visual_matches 做视觉匹配，再筛出淘宝/天猫镜像站结果、解析商品 ID、下载 alicdn 主图与封面做本地感知哈希定版；只有同版商品才会作为结果，价格留空、仅返回标题/主图/商品链接。闲鱼仍会把封面下载成 base64 传给图搜 Actor，取第一条 item 的图片作为结果卡片封面。',
+  // Xianyu is the only remaining paid Apify source; Taobao uses a local session.
+  'apify.desc': '闲鱼是「文字源跑完后」才执行的按次计费 Apify 渠道，请先在搜索页的「搜索源」下拉中勾选并填写 Apify API Token。它会把封面下载成 base64 传给图搜 Actor，取第一条 item 的图片作为结果卡片封面。淘宝已改为本地登录态的拍立淘图搜，不再使用 Apify，也不需要此处的 Token。',
   'apify.token': 'Apify API Token',
   'apify.tokenPlaceholder': '在 Apify Console → API & Integrations 获取',
   'apify.tokenHint': '令牌仅保存在本机加密配置中，并通过 Authorization 请求头发送，不会写入日志。',
   'apify.actors': 'Actor 配置',
   'apify.limits': '运行参数',
-  'apify.lensActor': '淘宝 Lens Actor ID',
   'apify.xianyuActor': '闲鱼 Actor ID',
   'apify.actorHint': '可填 用户名~名称 或 用户名/名称 形式。',
-  'apify.num': 'Lens 结果数',
-  'apify.numHint': '每次 Lens 视觉匹配返回的条数（50-400，默认 50）。该 Actor 每张图至少按 50 条计费，低于 50 会自动抬高；条数越多越可能覆盖镜像站结果，费用也越高。',
   'apify.maxItems': '闲鱼最大条数',
   'apify.maxItemsHint': '每次闲鱼图搜返回的商品上限（1-1500，默认 3）。',
   'apify.timeoutMs': 'Actor 超时（毫秒）',
@@ -438,7 +437,15 @@ const zh = {
   'listing.discogs.noRelease': '未找到该商品的 Discogs 发行页链接，已打开账号默认地址',
   'listing.accounts.empty': '暂无账号',
   'listing.accounts.saved': '已保存',
-  'listing.accounts.close': '关闭'
+  'listing.accounts.close': '关闭',
+
+  // Taobao manual verification dialog
+  'taobaoRisk.title.login': '登录淘宝账号',
+  'taobaoRisk.title.challenge': '淘宝搜索需要验证',
+  'taobaoRisk.desc.login': '淘宝拍立淘使用独立的本地会话分区，首次使用请在右侧页面扫码登录。登录成功后会自动关闭本窗口并继续搜索。',
+  'taobaoRisk.desc.challenge': '淘宝触发了滑块或安全验证，请在右侧页面手动完成。检测到正常搜索结果后会自动关闭本窗口并恢复队列。',
+  'taobaoRisk.verifying': '正在确认验证结果…',
+  'taobaoRisk.cancel': '跳过本次搜索'
 }
 
 export type TranslationKey = keyof typeof zh

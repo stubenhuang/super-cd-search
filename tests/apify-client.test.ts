@@ -1,9 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { session } from 'electron'
 import { setSetting, deleteSetting } from '../src/main/settings'
-import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../src/shared/apify'
 import {
-  searchLensVisualMatches,
+  DEFAULT_APIFY_SETTINGS,
+  resolveApifySettings,
+  XIANYU_MIN_ITEMS,
+  XIANYU_MAX_ITEMS,
+  APIFY_MIN_TIMEOUT_MS,
+  APIFY_MAX_TIMEOUT_MS
+} from '../src/shared/apify'
+import {
   searchXianyuByImage,
   normalizeListings,
   parsePriceCNY,
@@ -22,7 +28,9 @@ vi.mock('../src/main/browser/abort', async (importOriginal) => {
   }
 })
 
-const COVER_URL = 'https://i.discogs.com/cover.jpg'
+// The only remaining Apify source is Xianyu reverse-image search.
+const IMAGE_BASE64 = 'BASE64'
+const query = (signal?: AbortSignal) => searchXianyuByImage(IMAGE_BASE64, signal)
 
 // Apify now fetches through the isolated Electron proxy session, not Node's fetch.
 const proxySessionStub = session.fromPartition('app-proxy', { cache: false })
@@ -83,26 +91,49 @@ afterEach(() => {
 })
 
 describe('resolveApifySettings', () => {
-  it('migrates legacy Taobao actor ids to the Lens actor', () => {
-    for (const id of ['zen-studio~taobao-search-scraper', 'apivault_labs~1688-image-search', 'dev00~taobao-reverse-image-search']) {
-      expect(resolveApifySettings({ token: 't', lensActor: id }).lensActor)
-        .toBe(DEFAULT_APIFY_SETTINGS.lensActor)
-      expect(resolveApifySettings({ lensActor: id.replace('~', '/') }).lensActor)
-        .toBe(DEFAULT_APIFY_SETTINGS.lensActor)
-    }
-    expect(resolveApifySettings({ lensActor: DEFAULT_APIFY_SETTINGS.lensActor }).lensActor)
-      .toBe(DEFAULT_APIFY_SETTINGS.lensActor)
-  })
-
-  it('keeps custom actor ids and fills defaults', () => {
-    expect(resolveApifySettings({ lensActor: 'me/my-actor' })).toMatchObject({
-      token: '',
-      lensActor: 'me/my-actor',
-      num: 50
-    })
+  it('fills defaults for a missing or non-object value', () => {
     expect(resolveApifySettings()).toEqual(DEFAULT_APIFY_SETTINGS)
+    expect(resolveApifySettings(null)).toEqual(DEFAULT_APIFY_SETTINGS)
   })
 
+  it('keeps the token, normalizes a slash-form actor id and fills defaults', () => {
+    expect(resolveApifySettings({ token: 't', xianyuActor: 'me/my-actor' })).toEqual({
+      ...DEFAULT_APIFY_SETTINGS,
+      token: 't',
+      xianyuActor: 'me~my-actor'
+    })
+    expect(resolveApifySettings({ xianyuActor: '  ' })).toEqual(DEFAULT_APIFY_SETTINGS)
+  })
+
+  it('ignores legacy Lens backup fields instead of leaking them into settings', () => {
+    const legacy = {
+      token: 't',
+      lensActor: 'johnvc~google-lens-api',
+      num: 400
+    } as unknown as Partial<typeof DEFAULT_APIFY_SETTINGS>
+    const resolved = resolveApifySettings(legacy)
+    expect(resolved).toEqual({ ...DEFAULT_APIFY_SETTINGS, token: 't' })
+    expect(resolved).not.toHaveProperty('lensActor')
+    expect(resolved).not.toHaveProperty('num')
+    // The resolver is pure: the imported backup object stays untouched.
+    expect(legacy).toHaveProperty('lensActor')
+  })
+
+  it('clamps maxItems and timeoutMs, falling back to defaults for bad values', () => {
+    expect(resolveApifySettings({ maxItems: 0 })).toMatchObject({ maxItems: XIANYU_MIN_ITEMS })
+    expect(resolveApifySettings({ maxItems: 9999 })).toMatchObject({ maxItems: XIANYU_MAX_ITEMS })
+    expect(resolveApifySettings({ maxItems: 7.6 })).toMatchObject({ maxItems: 8 })
+    expect(resolveApifySettings({ maxItems: 'nope' } as never)).toMatchObject({
+      maxItems: DEFAULT_APIFY_SETTINGS.maxItems
+    })
+
+    expect(resolveApifySettings({ timeoutMs: 1 })).toMatchObject({ timeoutMs: APIFY_MIN_TIMEOUT_MS })
+    expect(resolveApifySettings({ timeoutMs: 9_999_999 })).toMatchObject({ timeoutMs: APIFY_MAX_TIMEOUT_MS })
+    expect(resolveApifySettings({ timeoutMs: Number.NaN })).toMatchObject({
+      timeoutMs: DEFAULT_APIFY_SETTINGS.timeoutMs
+    })
+    expect(resolveApifySettings({ timeoutMs: 1000.4 })).toMatchObject({ timeoutMs: APIFY_MIN_TIMEOUT_MS })
+  })
 })
 
 describe('normalizeListings / parsePriceCNY', () => {
@@ -181,86 +212,92 @@ describe('normalizeListings / parsePriceCNY', () => {
   })
 })
 
-describe('searchLensVisualMatches', () => {
+describe('Apify 运行脚手架（闲鱼以图搜物）', () => {
   it('starts an async run, polls until SUCCEEDED, then reads the dataset', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'run1', defaultDatasetId: 'ds1', status: 'RUNNING' } }))
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([
-        { position: 21, title: 'Justin Bieber Justice Complete Edition', source: 'Taobao - RU.COM',
-          url: 'https://t-b.ru.com/catalog/product/662037619770/',
-          image: 'https://img.alicdn.com/bao/uploaded/i4/646138570/main.jpg', price: null }
+        { title: 'Used CD', price: 88, url: 'https://www.goofish.com/item?id=1', pictureUrl: '//img.alicdn.com/x.jpg' }
       ]))
 
-    const listings = await searchLensVisualMatches(COVER_URL)
+    const listings = await query()
 
     expect(fetchMock).toHaveBeenCalledTimes(3)
-    expect(fetchMock.mock.calls[0][0]).toBe('https://api.apify.com/v2/acts/johnvc~google-lens-api/runs')
+    expect(fetchMock.mock.calls[0][0]).toContain(`/acts/${DEFAULT_APIFY_SETTINGS.xianyuActor}/runs`)
     expect(fetchMock.mock.calls[0][0]).not.toContain('token=')
     expect(fetchMock.mock.calls[0][1].method).toBe('POST')
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer test-token')
     const body = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(body).toEqual({
-      image_url: COVER_URL,
-      search_type: 'visual_matches',
-      max_results: 50
+      imageBase64: IMAGE_BASE64,
+      maxItems: DEFAULT_APIFY_SETTINGS.maxItems,
+      detailLevel: 'summary',
+      sortBy: 'relevance'
     })
-    expect(body).not.toHaveProperty('keyword')
-    expect(body).not.toHaveProperty('imageBase64')
-    expect(body).not.toHaveProperty('sort')
+    expect(body).not.toHaveProperty('image_url')
+    expect(body).not.toHaveProperty('max_results')
+    expect(body).not.toHaveProperty('num')
     expect(fetchMock.mock.calls[1][0]).toContain('/actor-runs/run1')
     expect(fetchMock.mock.calls[2][0]).toContain('/datasets/ds1/items')
-    expect(listings[0]).toMatchObject({ source: 'Taobao - RU.COM', image: 'https://img.alicdn.com/bao/uploaded/i4/646138570/main.jpg', position: 21 })
+    expect(listings[0]).toEqual({
+      title: 'Used CD', priceCNY: 88, url: 'https://www.goofish.com/item?id=1', coverUrl: 'https://img.alicdn.com/x.jpg'
+    })
   })
 
-  it('sends the configured num as max_results, normalized to the Lens 50..400 range', async () => {
-    const cases: Array<[number, number]> = [[1, 50], [80, 80], [9999, 400]]
+  it('sends maxItems clamped to the Xianyu 1..1500 range', async () => {
+    const cases: Array<[number, number]> = [
+      [0, XIANYU_MIN_ITEMS], [5, 5], [9999, XIANYU_MAX_ITEMS]
+    ]
     for (const [i, [configured, expected]] of cases.entries()) {
-      setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', num: configured })
+      setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', maxItems: configured })
       fetchMock
         .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
         .mockResolvedValueOnce(jsonResponse([]))
-      await searchLensVisualMatches(COVER_URL)
-      expect(JSON.parse(fetchMock.mock.calls[2 * i][1].body).max_results).toBe(expected)
+      await query()
+      expect(JSON.parse(fetchMock.mock.calls[2 * i][1].body).maxItems).toBe(expected)
     }
   })
 
   it('normalizes a slash-form actor id', async () => {
-    setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', lensActor: 'me/my-actor' })
+    setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', xianyuActor: 'me/my-actor' })
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([]))
 
-    await searchLensVisualMatches(COVER_URL)
+    await query()
 
     expect(fetchMock.mock.calls[0][0]).toContain('/acts/me~my-actor/runs')
   })
 
-  it('migrates a saved broken actor id before starting the run', async () => {
-    setSetting('apify', { ...DEFAULT_APIFY_SETTINGS, token: 't', lensActor: 'dev00~taobao-reverse-image-search' })
+  it('ignores a legacy Lens actor saved in the apify settings object', async () => {
+    setSetting('apify', {
+      ...DEFAULT_APIFY_SETTINGS, token: 't', lensActor: 'dev00~taobao-reverse-image-search', num: 400
+    } as unknown as typeof DEFAULT_APIFY_SETTINGS)
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([]))
 
-    await searchLensVisualMatches(COVER_URL)
+    await query()
 
-    expect(fetchMock.mock.calls[0][0]).toContain('/acts/johnvc~google-lens-api/runs')
+    expect(fetchMock.mock.calls[0][0]).toContain(`/acts/${DEFAULT_APIFY_SETTINGS.xianyuActor}/runs`)
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).maxItems).toBe(DEFAULT_APIFY_SETTINGS.maxItems)
   })
 
   it('refuses to make a paid request without a token', async () => {
     deleteSetting('apify')
 
-    await expect(searchLensVisualMatches(COVER_URL))
+    await expect(query())
       .rejects.toMatchObject({ name: 'ApifyClientError', code: 'missing_token' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('maps 401 and 429 to friendly errors', async () => {
     fetchMock.mockResolvedValueOnce(new Response('unauthorized', { status: 401 }))
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toThrow(/Token 无效/)
+    await expect(query()).rejects.toThrow(/Token 无效/)
 
     fetchMock.mockResolvedValueOnce(new Response('slow down', { status: 429 }))
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toThrow(/过于频繁/)
+    await expect(query()).rejects.toThrow(/过于频繁/)
   })
 
   it('reports 401 as a bad token but never blames the token for a 403', async () => {
@@ -272,7 +309,7 @@ describe('searchLensVisualMatches', () => {
       }
     }, 403))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(err).toBeInstanceOf(ApifyClientError)
     expect(err.code).toBe('http')
     expect(err.message).toContain('完整权限')
@@ -287,7 +324,7 @@ describe('searchLensVisualMatches', () => {
       error: { type: 'full-permission-actor-not-approved', message: 'approve me' }
     }, 403))
 
-    await expect(searchLensVisualMatches(COVER_URL))
+    await expect(query())
       .rejects.toThrow(/console\.apify\.com\/actors\/\?approvePermissions=true/)
   })
 
@@ -296,7 +333,7 @@ describe('searchLensVisualMatches', () => {
       error: { type: 'insufficient-permissions', message: 'Actor is not rented' }
     }, 403))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(err.message).toContain('没有运行权限')
     expect(err.message).toContain('Actor is not rented')
     expect(err.message).not.toContain('Token 无效')
@@ -307,13 +344,13 @@ describe('searchLensVisualMatches', () => {
       error: { type: 'invalid-input', message: 'keyword is required' }
     }, 400))
 
-    await expect(searchLensVisualMatches(COVER_URL))
+    await expect(query())
       .rejects.toThrow(/keyword is required/)
   })
 
   it('keeps plain-text error bodies as a fallback', async () => {
     fetchMock.mockResolvedValueOnce(new Response('bad gateway', { status: 502 }))
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toThrow(/Apify API 502: bad gateway/)
+    await expect(query()).rejects.toThrow(/Apify API 502: bad gateway/)
   })
 
   it('retries a transient fetch failed on the run-status poll', async () => {
@@ -323,7 +360,7 @@ describe('searchLensVisualMatches', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 88, productUrl: 'https://item.taobao.com/1', imageUrl: 'https://img/1.jpg' }]))
 
-    const listings = await searchLensVisualMatches(COVER_URL)
+    const listings = await query()
 
     expect(fetchMock).toHaveBeenCalledTimes(4)
     expect(listings).toHaveLength(1)
@@ -336,7 +373,7 @@ describe('searchLensVisualMatches', () => {
       .mockRejectedValueOnce(fetchFailedError('UND_ERR_SOCKET'))
       .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 50 }]))
 
-    expect(await searchLensVisualMatches(COVER_URL)).toHaveLength(1)
+    expect(await query()).toHaveLength(1)
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
@@ -347,14 +384,14 @@ describe('searchLensVisualMatches', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 88 }]))
 
-    expect(await searchLensVisualMatches(COVER_URL)).toHaveLength(1)
+    expect(await query()).toHaveLength(1)
     expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 
   it('never retries the run-start POST and reports the underlying cause', async () => {
     fetchMock.mockRejectedValueOnce(fetchFailedError('ENOTFOUND'))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(err.code).toBe('network')
     expect(err.message).toContain('网络连接失败')
@@ -366,7 +403,7 @@ describe('searchLensVisualMatches', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'RUNNING' } }))
       .mockRejectedValue(fetchFailedError('ECONNRESET'))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(err.code).toBe('network')
     expect(err.message).toContain('ECONNRESET')
     // 1 POST + 3 GET attempts, no more.
@@ -375,19 +412,19 @@ describe('searchLensVisualMatches', () => {
 
   it('reports a non-ok status with its code', async () => {
     fetchMock.mockResolvedValueOnce(new Response('boom', { status: 500 }))
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'http' })
+    await expect(query()).rejects.toMatchObject({ code: 'http' })
   })
 
   it('reports invalid JSON responses', async () => {
     fetchMock.mockResolvedValueOnce(new Response('not json', { status: 200 }))
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(query()).rejects.toMatchObject({ code: 'invalid_response' })
   })
 
   it('returns an empty list for a SUCCEEDED run with an empty dataset', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([]))
-    expect(await searchLensVisualMatches(COVER_URL)).toEqual([])
+    expect(await query()).toEqual([])
   })
 
   it('throws when the run FAILED', async () => {
@@ -395,7 +432,7 @@ describe('searchLensVisualMatches', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'RUNNING' } }))
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'FAILED', statusMessage: 'captcha' } }))
 
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toThrow(/运行失败/)
+    await expect(query()).rejects.toThrow(/运行失败/)
   })
 
   it('surfaces the actor ERRORS/SUMMARY records on a FAILED run', async () => {
@@ -405,7 +442,7 @@ describe('searchLensVisualMatches', () => {
       .mockResolvedValueOnce(jsonResponse([{ code: 'fatkun_rate_limited', message: 'upstream refused' }]))
       .mockResolvedValueOnce(jsonResponse({ status: 'FAILED' }))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(err.code).toBe('run_failed')
     expect(err.message).toContain('All photo search failed')
     expect(err.message).toContain('fatkun_rate_limited')
@@ -419,7 +456,7 @@ describe('searchLensVisualMatches', () => {
       .mockResolvedValueOnce(new Response('not found', { status: 404 }))
       .mockResolvedValueOnce(new Response('not found', { status: 404 }))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(err.message).toContain('All photo search failed')
     expect(err.message).toContain('Apify Console')
   })
@@ -429,7 +466,7 @@ describe('searchLensVisualMatches', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse({ success: false, error: 'Missing required field: imageUrl', code: 'invalid_parameters' }))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(err.code).toBe('run_failed')
     expect(err.message).toContain('Missing required field: imageUrl')
     expect(err.message).toContain('invalid_parameters')
@@ -440,7 +477,7 @@ describe('searchLensVisualMatches', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { id: 'r', defaultDatasetId: 'd', status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([{ status: 'FAILED', message: 'All photo search failed; see ERRORS' }]))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(err.code).toBe('run_failed')
     expect(err.message).toContain('All photo search failed')
   })
@@ -451,18 +488,18 @@ describe('searchLensVisualMatches', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'TIMED-OUT' } }))
       .mockResolvedValueOnce(jsonResponse([]))
 
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'run_failed' })
+    await expect(query()).rejects.toMatchObject({ code: 'run_failed' })
   })
 
   it('rejects a run response without an id/dataset', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ data: {} }))
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(query()).rejects.toMatchObject({ code: 'invalid_response' })
   })
 
   it('does not start a run when the batch is already cancelled', async () => {
     const controller = new AbortController()
     controller.abort()
-    await expect(searchLensVisualMatches(COVER_URL, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(query(controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -571,7 +608,7 @@ describe('proxy session and Chromium transport errors', () => {
     enableProxy()
     mockSucceededRun()
 
-    expect(await searchLensVisualMatches(COVER_URL)).toEqual([])
+    expect(await query()).toEqual([])
 
     expect(proxySessionStub.setProxy).toHaveBeenCalledWith({
       mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:1080'
@@ -586,11 +623,11 @@ describe('proxy session and Chromium transport errors', () => {
   it('refreshes the session rules when the proxy endpoint changes', async () => {
     enableProxy(1080)
     mockSucceededRun()
-    await searchLensVisualMatches(COVER_URL)
+    await query()
 
     enableProxy(1081)
     mockSucceededRun()
-    await searchLensVisualMatches(COVER_URL)
+    await query()
 
     expect(proxySessionStub.setProxy).toHaveBeenLastCalledWith({
       mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:1081'
@@ -605,14 +642,14 @@ describe('proxy session and Chromium transport errors', () => {
       .mockResolvedValueOnce(jsonResponse({ data: { status: 'SUCCEEDED' } }))
       .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 88 }]))
 
-    expect(await searchLensVisualMatches(COVER_URL)).toHaveLength(1)
+    expect(await query()).toHaveLength(1)
     expect(fetchMock).toHaveBeenCalledTimes(4)
   })
 
   it('never retries the paid POST on a Chromium proxy error', async () => {
     fetchMock.mockRejectedValueOnce(chromiumNetError('ERR_PROXY_CONNECTION_FAILED'))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(err.code).toBe('network')
     expect(err.message).toContain('请检查网络或代理')
@@ -624,7 +661,7 @@ describe('proxy session and Chromium transport errors', () => {
       .mockRejectedValueOnce(terminatedError('UND_ERR_SOCKET'))
       .mockResolvedValueOnce(jsonResponse([{ title: 'CD', price: 50 }]))
 
-    expect(await searchLensVisualMatches(COVER_URL)).toHaveLength(1)
+    expect(await query()).toHaveLength(1)
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
@@ -632,23 +669,23 @@ describe('proxy session and Chromium transport errors', () => {
     const { ProxySessionError } = await import('../src/main/network/proxy-session')
     fetchMock.mockRejectedValueOnce(new ProxySessionError('SOCKS 代理配置失败：boom'))
 
-    const err = await searchLensVisualMatches(COVER_URL).catch(e => e) as ApifyClientError
+    const err = await query().catch(e => e) as ApifyClientError
     expect(err.code).toBe('network')
     expect(err.message).toContain('ERR_PROXY_CONFIG_FAILED')
   })
 
   it('does not misclassify HTTP errors or invalid JSON as transport failures', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: { message: 'keyword is required' } }, 400))
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'http' })
+    await expect(query()).rejects.toMatchObject({ code: 'http' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     fetchMock.mockResolvedValueOnce(new Response('not json', { status: 200 }))
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'invalid_response' })
+    await expect(query()).rejects.toMatchObject({ code: 'invalid_response' })
     expect(fetchMock).toHaveBeenCalledTimes(2)
 
     // A remote error body quoting a Chromium error must not trigger a retry.
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: { message: 'net::ERR_PROXY_CONNECTION_FAILED' } }, 400))
-    await expect(searchLensVisualMatches(COVER_URL)).rejects.toMatchObject({ code: 'http' })
+    await expect(query()).rejects.toMatchObject({ code: 'http' })
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })

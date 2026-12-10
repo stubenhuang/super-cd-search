@@ -694,13 +694,13 @@ try {
 
   // 6b-2. The Apify section stays in the settings nav; the old 搜索源 grid is
   //       gone (source selection now lives on the search page).
-  const apifyNav = window.locator('.settings-nav-item', { hasText: '淘宝 / 闲鱼 (Apify)' })
-  check('设置导航出现「淘宝 / 闲鱼 (Apify)」分区', (await apifyNav.count()) === 1)
+  const apifyNav = window.locator('.settings-nav-item', { hasText: '闲鱼 (Apify)' })
+  check('设置导航出现「闲鱼 (Apify)」分区', (await apifyNav.count()) === 1)
   await apifyNav.click()
   await window.waitForTimeout(200)
   check('Apify 分区提供 Token 密码输入框', (await window.locator('.st-section-content input[type="password"]').count()) === 1)
-  check('Apify 分区提供两个 Actor ID 输入框', (await window.locator('.st-section-content input[type="text"]').count()) === 2)
-  check('Apify 分区提供三个运行参数数字输入框', (await window.locator('.st-section-content input[type="number"]').count()) === 3)
+  check('Apify 分区提供一个 Actor ID 输入框', (await window.locator('.st-section-content input[type="text"]').count()) === 1)
+  check('Apify 分区提供两个运行参数数字输入框', (await window.locator('.st-section-content input[type="number"]').count()) === 2)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-6b-apify.png') })
   checkScreenshot('Apify 设置分区', join(ARTIFACTS, 'shot-6b-apify.png'))
 
@@ -802,7 +802,11 @@ try {
       !sourceLabels.some(label => label.includes('Kojima') || label.includes('CDJapan')),
     JSON.stringify(sourceLabels))
   check('付费搜索源带「按次计费」标记',
-    (await window.locator('.search-source-paid').count()) === 2)
+    (await window.locator('.search-source-paid').count()) === 1)
+  check('淘宝搜索源带「本地登录态」标记',
+    (await window.locator('.search-source-local').count()) === 1)
+  check('无风控时不显示淘宝验证弹窗',
+    (await window.locator('.taobao-risk-overlay').count()) === 0)
   check('默认勾选 Discogs 与 eBay',
     (await window.locator('.search-source-option input[type="checkbox"]:checked').count()) === 2)
   // Default profile: Discogs/eBay lack credentials (2) and 智能搜索 has no

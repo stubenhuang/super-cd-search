@@ -68,14 +68,21 @@ vi.mock('electron', () => {
       // to the raw buffer (tests/image.test.ts depends on that), and
       // `squareCoverImage` must fall back too. Cover-size tests override
       // `getSize` via mockReturnValue; square-cover tests stub the whole object.
-      createFromBuffer: vi.fn(() => ({
-        isEmpty: () => true,
-        getSize: () => ({ width: 0, height: 0 }),
-        toBitmap: vi.fn(() => Buffer.alloc(0)),
-        toJPEG: vi.fn(() => Buffer.alloc(0)),
-        toPNG: vi.fn(() => Buffer.alloc(0)),
-        resize: vi.fn(() => ({ toJPEG: vi.fn(() => Buffer.alloc(0)) }))
-      })),
+      createFromBuffer: vi.fn(() => {
+        // The nativeImage pipeline is chainable (crop -> resize -> toJPEG), so
+        // every stage returns the same decodable-shaped stub. Tests can
+        // override createFromBuffer with their own fake image as before.
+        const image = {
+          isEmpty: () => true,
+          getSize: () => ({ width: 0, height: 0 }),
+          toBitmap: vi.fn(() => Buffer.alloc(0)),
+          toJPEG: vi.fn(() => Buffer.alloc(0)),
+          toPNG: vi.fn(() => Buffer.alloc(0)),
+          crop: vi.fn(() => image),
+          resize: vi.fn(() => image)
+        }
+        return image
+      }),
       createFromBitmap: vi.fn(() => ({
         isEmpty: () => false,
         getSize: () => ({ width: 0, height: 0 }),
@@ -104,7 +111,8 @@ vi.mock('electron', () => {
           attach: vi.fn(),
           detach: vi.fn(),
           isAttached: vi.fn(() => false),
-          sendCommand: vi.fn(() => Promise.resolve({})),
+          sendCommand: vi.fn(async (method: string) =>
+            method === 'Network.getResponseBody' ? { body: '{}', base64Encoded: false } : {}),
           on: vi.fn(),
           removeListener: vi.fn()
         }

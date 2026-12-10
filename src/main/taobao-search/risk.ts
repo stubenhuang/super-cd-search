@@ -1,0 +1,175 @@
+import {
+  TAOBAO_RECOVERY_QUIET_MS,
+  TAOBAO_RISK_CHANNEL,
+  TAOBAO_RISK_TIMEOUT_MS,
+  TAOBAO_RISK_MARKERS,
+  isUsableTaobaoBounds,
+  type RiskKind,
+  type TaobaoRiskEvent,
+  type TaobaoRiskPhase,
+  type TaobaoViewBounds
+} from '../../shared/taobao-search'
+import { broadcastToWindows } from '../window-broadcast'
+import { setListingOverlayReason } from '../listing/browser-shell'
+import { pauseTaobaoQueue, resumeTaobaoQueue } from './queue'
+import { logger } from '../logger'
+import type { ResponseMeta } from './capture'
+
+/** A job that hit manual verification returns `status:'challenge'` (never cached). */
+export class TaobaoChallengeError extends Error {
+  constructor(message = '淘宝搜索需要登录或滑动验证') {
+    super(message)
+    this.name = 'TaobaoChallengeError'
+  }
+}
+
+export interface RiskViewAdapter {
+  setVisibleRect(bounds: TaobaoViewBounds | null): void
+  isLoginUrl(): boolean
+}
+
+let adapter: RiskViewAdapter | null = null
+let state: TaobaoRiskEvent = { phase: 'idle', reason: null, catalogNumber: null }
+let bounds: TaobaoViewBounds | null = null
+let generation = 0
+let lastRiskAt = 0
+let timeoutTimer: ReturnType<typeof setTimeout> | undefined
+let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+type GuardReject = (err: unknown) => void
+const guards = new Set<GuardReject>()
+
+export function registerRiskViewAdapter(next: RiskViewAdapter | null): void {
+  adapter = next
+}
+
+/** Rejects the active job as soon as a risk signal appears (or the user cancels). */
+export function createRiskGuard(): { promise: Promise<never>; dispose: () => void } {
+  let reject: GuardReject = () => {}
+  const promise = new Promise<never>((_resolve, rej) => { reject = rej })
+  guards.add(reject)
+  return {
+    promise,
+    dispose: () => { guards.delete(reject) }
+  }
+}
+
+function rejectGuards(message: string): void {
+  const list = [...guards]
+  guards.clear()
+  for (const reject of list) reject(new TaobaoChallengeError(message))
+}
+
+function emit(): void {
+  broadcastToWindows(TAOBAO_RISK_CHANNEL, state)
+}
+
+function clearTimers(): void {
+  if (timeoutTimer) clearTimeout(timeoutTimer)
+  if (recoveryTimer) clearTimeout(recoveryTimer)
+  timeoutTimer = undefined
+  recoveryTimer = undefined
+}
+
+/** All terminal paths must restore the hidden rect and the listing overlay owner. */
+function finalize(phase: TaobaoRiskPhase, reason: TaobaoRiskEvent['reason'], message?: string): void {
+  generation++
+  clearTimers()
+  adapter?.setVisibleRect(null)
+  setListingOverlayReason('taobao-risk', false)
+  state = { phase, reason, catalogNumber: state.catalogNumber, ...(message ? { message } : {}) }
+  logger.info('taobao.risk', 'risk state finalized', { phase, reason })
+  emit()
+  resumeTaobaoQueue()
+}
+
+const TERMINAL_PHASES: readonly TaobaoRiskPhase[] = ['done', 'cancelled', 'timeout']
+
+export function getTaobaoRiskState(): TaobaoRiskEvent {
+  return { ...state }
+}
+
+/** Set by the renderer's dialog slot; applied only while the dialog is showing. */
+export function setTaobaoRiskBounds(value: unknown): boolean {
+  if (value === null) {
+    bounds = null
+    if (state.phase !== 'idle') adapter?.setVisibleRect(null)
+    return true
+  }
+  if (!isUsableTaobaoBounds(value)) return false
+  bounds = value
+  if (state.phase === 'login' || state.phase === 'challenge' || state.phase === 'verifying') {
+    adapter?.setVisibleRect(bounds)
+    if (state.phase !== 'verifying') {
+      state = { ...state, phase: 'verifying' }
+      emit()
+    }
+  }
+  return true
+}
+
+export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogNumber?: string | null }): void {
+  // A terminal phase is the end of the previous dialog, not an active one:
+  // allow a later batch to raise a fresh login/challenge dialog.
+  if (state.phase !== 'idle' && !TERMINAL_PHASES.includes(state.phase)) {
+    // A repeated risk signal while the dialog is open restarts the quiet window.
+    lastRiskAt = Date.now()
+    return
+  }
+  generation++
+  clearTimers()
+  lastRiskAt = Date.now()
+  const phase: TaobaoRiskPhase = kind === 'login' ? 'login' : 'challenge'
+  state = {
+    phase,
+    reason: kind,
+    catalogNumber: meta?.catalogNumber ?? null,
+    message: kind === 'login' ? '请扫码登录淘宝账号' : '请手动完成滑动验证'
+  }
+  logger.warn('taobao.risk', 'risk signal detected', {
+    kind, host: meta?.url ? hostOf(meta.url) : undefined, markers: TAOBAO_RISK_MARKERS.length
+  })
+  rejectGuards(state.message ?? '淘宝搜索需要登录或滑动验证')
+  pauseTaobaoQueue()
+  setListingOverlayReason('taobao-risk', true)
+  if (bounds) adapter?.setVisibleRect(bounds)
+  emit()
+  timeoutTimer = setTimeout(() => {
+    if (state.phase === 'idle' || state.phase === 'done') return
+    rejectGuards('淘宝验证超时')
+    finalize('timeout', 'timeout', '等待淘宝验证超时，本次搜索跳过')
+  }, TAOBAO_RISK_TIMEOUT_MS)
+}
+
+/** A normal 拍立淘 result response (or leaving the login domain) starts recovery. */
+export function reportNormalTaobaoResponse(_meta?: Partial<ResponseMeta>): void {
+  if (state.phase === 'idle' || state.phase === 'done' || state.phase === 'cancelled' || state.phase === 'timeout') return
+  if (adapter?.isLoginUrl()) return
+  const atGeneration = generation
+  if (recoveryTimer) clearTimeout(recoveryTimer)
+  recoveryTimer = setTimeout(() => {
+    if (generation !== atGeneration) return
+    if (Date.now() - lastRiskAt < TAOBAO_RECOVERY_QUIET_MS || adapter?.isLoginUrl()) return
+    finalize('done', 'recovered', '验证完成，继续淘宝搜索')
+  }, TAOBAO_RECOVERY_QUIET_MS)
+}
+
+export function cancelTaobaoRisk(reason: 'cancel' | 'timeout' | 'abort'): void {
+  if (state.phase === 'idle' || TERMINAL_PHASES.includes(state.phase)) return
+  rejectGuards('淘宝验证已取消')
+  const phase: TaobaoRiskPhase = reason === 'timeout' ? 'timeout' : 'cancelled'
+  finalize(phase, reason, reason === 'timeout' ? '等待淘宝验证超时' : '已跳过淘宝验证')
+}
+
+/** Batch cancellation/end must never leave a paused queue or a visible view. */
+export function onTaobaoBatchEnd(): void {
+  if (state.phase !== 'idle' && !TERMINAL_PHASES.includes(state.phase)) {
+    // finalize() already resumes the queue on every terminal path.
+    cancelTaobaoRisk('abort')
+  } else {
+    resumeTaobaoQueue()
+  }
+}
+
+function hostOf(raw: string): string {
+  try { return new URL(raw).hostname } catch { return 'invalid' }
+}
