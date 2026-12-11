@@ -11,7 +11,10 @@ import {
   stripJsonp,
   parsePriceCNY,
   pickItemArrays,
+  rankItemArrays,
+  firstImageUrl,
   normalizeTaobaoItem,
+  describeBodyShape,
   parseTaobaoItems
 } from '../src/main/taobao-search/items'
 import type { ResponseMeta } from '../src/main/taobao-search/capture'
@@ -181,6 +184,66 @@ describe('pickItemArrays', () => {
   })
 })
 
+describe('rankItemArrays', () => {
+  const row = (n: number) => ({ title: `CD ${n}`, nid: String(10000000000 + n), price: '88元' })
+
+  it('classifies arrays by their object-key path without URL/API hints', () => {
+    const hits = rankItemArrays({
+      data: { itemlist: [row(1)], recommendList: [row(2)], module: [row(3)] }
+    })
+    expect(hits.map(hit => hit.tier).sort()).toEqual(['fallback', 'recommend', 'search'])
+    expect(hits.find(hit => hit.tier === 'search')?.path).toEqual(['data', 'itemlist'])
+    expect(hits.find(hit => hit.tier === 'recommend')?.path).toEqual(['data', 'recommendList'])
+    expect(hits.find(hit => hit.tier === 'search')?.keyRank).toBe(0)
+  })
+
+  it('respects the depth bound, de-duplicates shared arrays and survives cycles', () => {
+    const deep = { data: { module: { itemlist: [row(4)] } } }
+    expect(rankItemArrays(deep, 2)).toEqual([])
+    expect(rankItemArrays(deep)[0].tier).toBe('search')
+    const shared = [row(5)]
+    expect(rankItemArrays({ itemlist: shared, data: shared })).toHaveLength(1)
+    const cyclic: Record<string, unknown> = { recommendList: [row(6)] }
+    cyclic.self = cyclic
+    expect(rankItemArrays(cyclic, 3)[0].tier).toBe('recommend')
+    expect(rankItemArrays(null)).toEqual([])
+  })
+})
+
+describe('firstImageUrl', () => {
+  it('accepts flat aliases, protocol-relative, bare hosts and nested image fields', () => {
+    expect(firstImageUrl({ pictureUrl: '//img.alicdn.com/1.jpg' })).toBe('https://img.alicdn.com/1.jpg')
+    expect(firstImageUrl({ mainPictureUrl: 'img.alicdn.com/2.jpg' })).toBe('https://img.alicdn.com/2.jpg')
+    expect(firstImageUrl({ imageUrl: 'http://img.alicdn.com/3.jpg' })).toBe('https://img.alicdn.com/3.jpg')
+    expect(firstImageUrl({ image: { url: '//img.alicdn.com/4.jpg' } })).toBe('https://img.alicdn.com/4.jpg')
+    expect(firstImageUrl({ images: [{ url: 'https://img.alicdn.com/5.jpg' }] })).toBe('https://img.alicdn.com/5.jpg')
+    expect(firstImageUrl({ imageGallery: ['//img.alicdn.com/6.jpg'] })).toBe('https://img.alicdn.com/6.jpg')
+  })
+
+  it('rejects unsafe schemes, relative paths and over-deep nesting', () => {
+    for (const value of ['ftp://x.com/a.jpg', 'data:image/png;base64,AAAA', 'pic/1.jpg',
+      'javascript:alert(1)', '', 42, null, {}, [[{ url: '//img.alicdn.com/1.jpg' }]]]) {
+      expect(firstImageUrl({ image: value })).toBeNull()
+    }
+    expect(firstImageUrl({})).toBeNull()
+  })
+})
+
+describe('describeBodyShape', () => {
+  it('reports only paths, lengths and first-row keys, including JSONP bodies', () => {
+    const body = `mtopjsonp1(${JSON.stringify({
+      api: 'mtop.relationrecommend.wirelessrecommend.recommend',
+      data: { itemlist: [{ title: 'SECRET TITLE', nid: 123456789012, view_price: '¥1,280' }] }
+    })})`
+    const shape = describeBodyShape(body)
+    expect(shape).toContain('root=api|data')
+    expect(shape).toContain('data.itemlist=1:[title|nid|view_price]')
+    expect(shape).not.toContain('SECRET TITLE')
+    expect(shape).not.toContain('1,280')
+    expect(describeBodyShape('<html>error</html>')).toBe('non-json')
+  })
+})
+
 describe('normalizeTaobaoItem', () => {
   it('normalizes aliases, strips HTML, cleans the id and builds the item URL', () => {
     const item = normalizeTaobaoItem({
@@ -224,6 +287,19 @@ describe('normalizeTaobaoItem', () => {
       .toMatchObject({ priceCNY: null, picUrl: null, shopName: null, paidCount: null })
     expect(normalizeTaobaoItem({ title: 'A', nid: '112233445566' }, 'image:pailitao')?.stage)
       .toBe('image:pailitao')
+  })
+
+  it('extracts product images from flat aliases, objects and image arrays', () => {
+    expect(normalizeTaobaoItem({ title: 'A', nid: '112233445566', pictureUrl: '//img.alicdn.com/1.jpg' })?.picUrl)
+      .toBe('https://img.alicdn.com/1.jpg')
+    expect(normalizeTaobaoItem({ title: 'A', nid: '112233445566', mainPictureUrl: 'img.alicdn.com/2.jpg' })?.picUrl)
+      .toBe('https://img.alicdn.com/2.jpg')
+    expect(normalizeTaobaoItem({ title: 'A', nid: '112233445566', image: { url: '//img.alicdn.com/3.jpg' } })?.picUrl)
+      .toBe('https://img.alicdn.com/3.jpg')
+    expect(normalizeTaobaoItem({ title: 'A', nid: '112233445566', images: [{ url: 'http://img.alicdn.com/4.jpg' }] })?.picUrl)
+      .toBe('https://img.alicdn.com/4.jpg')
+    expect(normalizeTaobaoItem({ title: 'A', nid: '112233445566', images: ['data:image/png;base64,AAAA'] })?.picUrl)
+      .toBeNull()
   })
 
   it('rejects rows without a usable title or a >= 6 digit id, without throwing', () => {
@@ -270,6 +346,26 @@ describe('parseTaobaoItems', () => {
   it('accepts plain JSON objects and arrays', () => {
     expect(parseTaobaoItems(JSON.stringify({ itemsArray: [rows[0]] }), responseMeta())).toHaveLength(1)
     expect(parseTaobaoItems(JSON.stringify(rows.slice(0, 2)), responseMeta())).toHaveLength(2)
+  })
+
+  it('keeps the search list separate from 猜你喜欢 modules in the same payload', () => {
+    const search = Array.from({ length: 3 }, (_, i) => ({
+      title: `SEARCH ${i}`, nid: String(20000000000 + i), price: '88元'
+    }))
+    const recommend = Array.from({ length: 10 }, (_, i) => ({
+      title: `RECOMMEND ${i}`, nid: String(30000000000 + i), price: '9元'
+    }))
+    const items = parseTaobaoItems(JSON.stringify({
+      data: { itemlist: search, recommendList: recommend }
+    }), responseMeta())
+    expect(items.map(item => item.itemId)).toEqual(search.map(row => String(row.nid)))
+    expect(items.some(item => item.title.startsWith('RECOMMEND'))).toBe(false)
+  })
+
+  it('falls back to unknown and recommendation arrays so a redesign is never empty', () => {
+    const row = { title: 'CD', nid: '12345678901', price: '88元' }
+    expect(parseTaobaoItems(JSON.stringify({ data: { module: [row] } }), responseMeta())).toHaveLength(1)
+    expect(parseTaobaoItems(JSON.stringify({ data: { recommendList: [row] } }), responseMeta())).toHaveLength(1)
   })
 
   it('caps one response at 60 items', () => {

@@ -9,8 +9,16 @@
 
 export const TAOBAO_SEARCH_PARTITION = 'persist:taobao-search'
 export const TAOBAO_RISK_CHANNEL = 'taobao:risk'
-/** Busts the retired Lens-era cache without touching other platforms. */
-export const TAOBAO_CACHE_CONTEXT = 'taobao-pailitao-v1'
+/** Busts retired cache shapes, incl. unfiltered 视觉相似 results. */
+export const TAOBAO_CACHE_CONTEXT = 'taobao-pailitao-v3'
+/** Only the first 拍立淘 result rows, in page order, ever reach the app. */
+export const TAOBAO_MAX_RESULT_ITEMS = 5
+/**
+ * Internal candidate pool. 拍立淘 ranks by visual similarity, so the target CD
+ * can sit behind books/prints showing the same artwork; keeping more rows lets
+ * the identity gate find it while the UI still shows at most 5 matches.
+ */
+export const TAOBAO_CANDIDATE_ITEMS = 20
 
 /** Wall-clock ceilings and anti-risk pacing. Code constants, not user settings. */
 export const TAOBAO_LIMITS = {
@@ -92,6 +100,63 @@ export interface TaobaoCaptureRule {
   apiHints: readonly string[]
   bodyMarkers: readonly string[]
   itemKeys: readonly string[]
+  /** Object-key paths whose arrays hold the 拍立淘 search result list. */
+  resultKeys: readonly string[]
+  /** Object-key paths whose arrays hold 猜你喜欢 / 推荐 modules. */
+  avoidKeys: readonly string[]
+}
+
+/**
+ * The 拍立淘 list and the 猜你喜欢 feed share `mtop.relationrecommend...`, so
+ * the two are told apart by the payload's array path, never by the API name.
+ * Ordered by preference: the first matching key is the most likely result list.
+ */
+export const TAOBAO_SEARCH_ARRAY_KEYS: readonly string[] = [
+  'itemlist', 'itemList', 'itemsArray', 'auctions', 'resultList',
+  'searchResultList', 'searchList', 'itemListModule', 'listItem', 'items'
+]
+export const TAOBAO_RECOMMEND_ARRAY_KEYS: readonly string[] = [
+  'recommend', 'recommendList', 'relationRecommend', 'guessYouLike',
+  'guessULike', 'youMayLike', 'recList', 'feeds', 'waterfall', 'similar'
+]
+
+/** Flat / nested image field names seen in mtop item rows and older scrapers. */
+export const TAOBAO_IMAGE_KEYS: readonly string[] = [
+  'pic_url', 'picUrl', 'image', 'img', 'picUrlFull', 'mainPic', 'coverUrl',
+  'pic', 'pic_path', 'picPath', 'imageUrl', 'imgUrl', 'pictureUrl', 'mainPictureUrl'
+]
+/** Keys whose value is an image array (or an array of image objects). */
+export const TAOBAO_IMAGE_ARRAY_KEYS: readonly string[] = [
+  'images', 'imageGallery', 'pictures', 'imgs', 'imageList', 'picList', 'itemImages'
+]
+/** Keys read from an image object inside such an array. */
+export const TAOBAO_IMAGE_OBJECT_KEYS: readonly string[] = [
+  'url', 'picUrl', 'imageUrl', 'imgUrl', 'src', 'path', 'image'
+]
+export const TAOBAO_IMAGE_MAX_DEPTH = 2
+export const TAOBAO_IMAGE_ARRAY_SCAN = 4
+
+export type TaobaoArrayTier = 'search' | 'fallback' | 'recommend'
+
+/** Classify an array by the object keys leading to it (recommend wins ties). */
+export function classifyTaobaoArrayPath(path: readonly string[]): TaobaoArrayTier {
+  const segments = path.map(key => key.toLowerCase())
+  if (segments.some(s => TAOBAO_RECOMMEND_ARRAY_KEYS.some(k => s.includes(k.toLowerCase())))) {
+    return 'recommend'
+  }
+  if (segments.some(s => TAOBAO_SEARCH_ARRAY_KEYS.some(k => s.includes(k.toLowerCase())))) {
+    return 'search'
+  }
+  return 'fallback'
+}
+
+/** Preference rank of the first search-list key in a path (lower wins). */
+export function taobaoArrayKeyRank(path: readonly string[]): number {
+  const segments = path.map(key => key.toLowerCase())
+  for (const [index, key] of TAOBAO_SEARCH_ARRAY_KEYS.entries()) {
+    if (segments.some(s => s.includes(key.toLowerCase()))) return index
+  }
+  return Number.MAX_SAFE_INTEGER
 }
 
 export const TAOBAO_CAPTURE_RULES: readonly TaobaoCaptureRule[] = [
@@ -110,7 +175,12 @@ export const TAOBAO_CAPTURE_RULES: readonly TaobaoCaptureRule[] = [
       'imgsearch'
     ],
     bodyMarkers: ['itemlist', 'itemList', 'resultList', 'auctions', 'itemsArray', 'imgsearch'],
-    itemKeys: ['itemlist', 'itemList', 'items', 'itemsArray', 'auctions', 'resultList', 'listItem', 'data']
+    itemKeys: [
+      'itemlist', 'itemList', 'items', 'itemsArray', 'auctions', 'resultList',
+      'searchResultList', 'searchList', 'itemListModule', 'listItem', 'data'
+    ],
+    resultKeys: TAOBAO_SEARCH_ARRAY_KEYS,
+    avoidKeys: TAOBAO_RECOMMEND_ARRAY_KEYS
   }
 ]
 
@@ -182,7 +252,9 @@ export function matchCaptureRule(meta: CaptureResponseMeta, body: string): Taoba
 /** Carrier / 引流 words that must never enter the CD price statistics. */
 export const TAOBAO_BLACKLIST_PATTERNS: readonly RegExp[] = [
   /黑胶/, /\bLP\b/i, /12\s*寸/, /7\s*寸/, /唱片\s*机/, /磁带/, /卡带/, /海报/, /空盒/,
-  /亚克力/, /周边/, /数字版/, /无损/, /百度云/, /\bMP3\b/i, /定金/, /补差价/, /网盘/
+  /亚克力/, /周边/, /数字版/, /无损/, /百度云/, /\bMP3\b/i, /定金/, /补差价/, /网盘/,
+  // 拍立淘 matches cover *artwork*: the same photo appears on books and prints.
+  /图书/, /书籍/, /画册/, /明信片/, /原版书/
 ]
 
 /** Title features that raise a same-cover result's edition confidence. */
@@ -229,7 +301,13 @@ export function normalizeTaobaoCoverUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   if (!trimmed) return null
-  const candidate = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed
+  // mtop rows sometimes use a scheme-less CDN host (`img.alicdn.com/x.jpg`).
+  // Only a dotted hostname qualifies; relative paths and every other scheme
+  // (javascript:/data:/ftp:) still fail the protocol check below.
+  const bareHost = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?([/?#]|$)/i.test(trimmed)
+  const candidate = trimmed.startsWith('//')
+    ? `https:${trimmed}`
+    : bareHost ? `https://${trimmed}` : trimmed
   try {
     const url = new URL(candidate)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null

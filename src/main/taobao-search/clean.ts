@@ -2,6 +2,8 @@ import type { QueryResult, RawItem } from '../../shared/types'
 import {
   TAOBAO_BLACKLIST_PATTERNS,
   TAOBAO_EDITION_WEIGHTS,
+  TAOBAO_CANDIDATE_ITEMS,
+  TAOBAO_MAX_RESULT_ITEMS,
   TAOBAO_PRICE_ANCHOR_RATIO
 } from '../../shared/taobao-search'
 import { comparableCatalogNumber, containsCatalogToken, isJanCode } from '../../shared/catalog'
@@ -54,8 +56,16 @@ export function editionScore(item: TaobaoItem, ctx: EditionContext): number {
   return score + identityScore(item, ctx)
 }
 
-/** Drop carrier/引流 words and order by edition confidence, then price. */
-export function rankAndFilter(items: readonly TaobaoItem[], ctx: EditionContext): TaobaoItem[] {
+/**
+ * Drop carrier/引流 words and, unless `preserveOrder` is set, order by edition
+ * confidence then price. The result-detail table wants the 拍立淘 list order,
+ * so it passes `true`: scoring still happens, only the sort is skipped.
+ */
+export function rankAndFilter(
+  items: readonly TaobaoItem[],
+  ctx: EditionContext,
+  preserveOrder = false
+): TaobaoItem[] {
   const seen = new Set<string>()
   const ranked: TaobaoItem[] = []
   for (const item of items) {
@@ -63,10 +73,12 @@ export function rankAndFilter(items: readonly TaobaoItem[], ctx: EditionContext)
     seen.add(item.itemId)
     ranked.push({ ...item, editionScore: editionScore(item, ctx) })
   }
-  ranked.sort((a, b) =>
-    b.editionScore - a.editionScore ||
-    (a.priceCNY ?? Infinity) - (b.priceCNY ?? Infinity)
-  )
+  if (!preserveOrder) {
+    ranked.sort((a, b) =>
+      b.editionScore - a.editionScore ||
+      (a.priceCNY ?? Infinity) - (b.priceCNY ?? Infinity)
+    )
+  }
   return ranked
 }
 
@@ -143,21 +155,35 @@ export async function itemsToQueryResult(
     ? ctx.internationalPriceUsd * usdToCny
     : null
   const rankCtx: EditionContext = { catalogNumber: ctx.catalogNumber, identityTokens: ctx.identityTokens }
-  const ranked = rankAndFilter(items, rankCtx)
+  // Score a wider candidate pool in page order: 拍立淘 ranks by visual
+  // similarity, so the target CD can sit behind books showing the same art.
+  const candidates = items.slice(0, TAOBAO_CANDIDATE_ITEMS)
+  const ranked = rankAndFilter(candidates, rankCtx, true)
   const kept = rejectOutlierPrices(ranked, anchorCNY)
   if (kept.length === 0) {
     return { ...notFound('taobao'), error: '拍立淘未返回有效的 CD 商品' }
   }
   // Price statistics should describe the target release, not every visually
-  // similar item in the 拍立淘 feed. Fall back to all rows when no title shares
-  // an album-name word (e.g. a fully translated title).
+  // similar item in the 拍立淘 feed. With no album-name words available (no
+  // text source) fall back to all rows; with words available, see the guard.
   const relevant = kept.filter(item => identityScore(item, rankCtx) > 0)
+  // 拍立淘 ranks by visual similarity: a cover photo of Battersea Power
+  // Station also matches books and posters showing the same building. When the
+  // text sources gave us distinctive album words but not one row contains
+  // them, none of these listings is the target CD — reporting them as `found`
+  // would put an unrelated book into the price comparison and archive form.
+  if (rankCtx.identityTokens && rankCtx.identityTokens.length > 0 && relevant.length === 0) {
+    return { ...notFound('taobao'), error: '拍立淘结果与目标专辑不匹配' }
+  }
+  // Only rows that belong to the target release (or all rows when no text
+  // source provided identity words) reach the app, capped in page order.
   const priced = relevant.length > 0 ? relevant : kept
-  const stats = priceStatsCNY(priced)
+  const shown = priced.slice(0, TAOBAO_MAX_RESULT_ITEMS)
+  const stats = priceStatsCNY(shown)
   const priceMin = stats.min === null ? null : await convertToUSDWithFallback(stats.min, 'CNY')
   const priceMax = stats.max === null ? null : await convertToUSDWithFallback(stats.max, 'CNY')
-  const primary = priced[0]
-  const annotated = kept.map(item => ({
+  const primary = shown[0]
+  const annotated = shown.map(item => ({
     ...item,
     anchorCNY,
     priceMedianCNY: stats.median,

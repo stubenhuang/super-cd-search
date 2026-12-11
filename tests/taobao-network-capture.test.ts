@@ -320,6 +320,38 @@ describe('response capture chain', () => {
     expect(onNormal).toHaveBeenCalledTimes(1)
   })
 
+  it('caps accumulated rows with maxItems and ignores later 推荐 responses', async () => {
+    const { wc, emitMessage, setBody } = fakeWebContents()
+    const capture = makeCapture(wc, TAG)
+    setBody('r-1', { body: '{"itemList":[1,2,3]}' })
+    setBody('r-2', { body: '{"itemList":[4,5]}' })
+    const parse = vi.fn((body: string) => JSON.parse(body).itemList as number[])
+    const settle = vi.fn(() => false)
+    const onNormal = vi.fn()
+    capture.onNormalResponse = onNormal
+
+    const outcome = await capture.capture(
+      { parse, settle, maxItems: 2, timeoutMs: 300 },
+      async () => {
+        emitMessage('Network.responseReceived', responseMeta())
+        emitMessage('Network.loadingFinished', { requestId: 'r-1' })
+        await flush()
+        emitMessage('Network.responseReceived', responseMeta({ requestId: 'r-2' }))
+        emitMessage('Network.loadingFinished', { requestId: 'r-2' })
+        await flush()
+      }
+    )
+
+    expect(outcome.items).toEqual([1, 2])
+    expect(outcome.matched).toBe(2)
+    expect(outcome.diagnostics).toContain('cap=2')
+    expect(parse).toHaveBeenCalledTimes(1)
+    expect(onNormal).toHaveBeenCalledTimes(1)
+    const matchedLog = mockLogger.debug.mock.calls.find(([, message]) => message === 'matched response')
+    expect(matchedLog?.[2]).toMatchObject({ rule: 'image-recommend', rows: 3, kept: 2 })
+    expect(String(matchedLog?.[2]?.shape)).toContain('root=')
+  })
+
   it('retries getResponseBody once after 250ms', async () => {
     const { wc, emitMessage, setBody, commands } = fakeWebContents()
     const capture = makeCapture(wc, TAG)

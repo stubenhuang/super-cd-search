@@ -1,6 +1,15 @@
 import {
+  TAOBAO_IMAGE_ARRAY_KEYS,
+  TAOBAO_IMAGE_ARRAY_SCAN,
+  TAOBAO_IMAGE_KEYS,
+  TAOBAO_IMAGE_MAX_DEPTH,
+  TAOBAO_IMAGE_OBJECT_KEYS,
   TAOBAO_ITEM_ARRAY_KEYS,
-  TAOBAO_ITEM_URL_PREFIX
+  TAOBAO_ITEM_URL_PREFIX,
+  classifyTaobaoArrayPath,
+  normalizeTaobaoCoverUrl,
+  taobaoArrayKeyRank,
+  type TaobaoArrayTier
 } from '../../shared/taobao-search'
 import type { ResponseMeta } from './capture'
 
@@ -21,11 +30,11 @@ export interface TaobaoItem {
   anchorCNY: number | null
 }
 
+/** Safety ceiling for a single response body; the app-wide cap is applied later. */
 const MAX_ITEMS_PER_RESPONSE = 60
 const TITLE_KEYS = ['title', 'raw_title', 'itemTitle', 'item_title', 'name']
 const ID_KEYS = ['nid', 'itemId', 'item_id', 'id', 'itemNumId']
 const PRICE_KEYS = ['price', 'view_price', 'priceText', 'priceCny', 'priceCNY', 'viewPrice']
-const PIC_KEYS = ['pic_url', 'picUrl', 'image', 'img', 'picUrlFull', 'mainPic', 'coverUrl']
 const SHOP_KEYS = ['shopName', 'nick', 'sellerNick', 'shop', 'storeName']
 const PAID_KEYS = ['view_sales', 'sold', 'payCount', 'soldQuantity', 'paidCount', 'biz30day']
 
@@ -76,17 +85,34 @@ function parsePaidCount(value: unknown): number | null {
   return Number.isFinite(num) ? Math.round(num) : null
 }
 
-function normalizeImageUrl(raw: string | null): string | null {
-  if (!raw) return null
-  const text = raw.trim()
-  if (!text) return null
-  const candidate = text.startsWith('//') ? `https:${text}` : text.replace(/^http:/, 'https:')
-  try {
-    const url = new URL(candidate)
-    return url.protocol === 'https:' ? url.toString() : null
-  } catch {
+/** Strings, `{url}` objects and image arrays all occur in mtop item rows. */
+function imageFromValue(value: unknown, depth = 0): string | null {
+  if (typeof value === 'string' || typeof value === 'number') {
+    return normalizeTaobaoCoverUrl(String(value).trim())
+  }
+  if (depth >= TAOBAO_IMAGE_MAX_DEPTH || !value || typeof value !== 'object') return null
+  if (Array.isArray(value)) {
+    for (const entry of value.slice(0, TAOBAO_IMAGE_ARRAY_SCAN)) {
+      const url = imageFromValue(entry, depth + 1)
+      if (url) return url
+    }
     return null
   }
+  const row = value as Record<string, unknown>
+  for (const key of TAOBAO_IMAGE_OBJECT_KEYS) {
+    const url = imageFromValue(row[key], depth + 1)
+    if (url) return url
+  }
+  return null
+}
+
+/** First usable https image URL across all known flat / nested image fields. */
+export function firstImageUrl(row: Record<string, unknown>): string | null {
+  for (const key of [...TAOBAO_IMAGE_KEYS, ...TAOBAO_IMAGE_ARRAY_KEYS]) {
+    const url = imageFromValue(row[key])
+    if (url) return url
+  }
+  return null
 }
 
 function looksLikeItem(value: unknown): boolean {
@@ -97,35 +123,65 @@ function looksLikeItem(value: unknown): boolean {
   return hasTitle && hasId
 }
 
-/** Depth-bounded search for arrays of item-shaped rows in mtop payloads. */
-export function pickItemArrays(value: unknown, maxDepth = 6): unknown[][] {
-  const out: unknown[][] = []
+function collectItemArrays<T>(
+  value: unknown,
+  maxDepth: number,
+  makeHit: (rows: unknown[], path: readonly string[]) => T
+): T[] {
+  const out: T[] = []
   const seen = new Set<unknown[]>()
-  const walk = (node: unknown, depth: number): void => {
+  const walk = (node: unknown, depth: number, path: readonly string[]): void => {
     if (depth > maxDepth || node === null || typeof node !== 'object') return
     if (Array.isArray(node)) {
       if (node.length > 0 && node.some(looksLikeItem) && !seen.has(node)) {
         seen.add(node)
-        out.push(node)
+        out.push(makeHit(node, path))
       }
       for (const child of node.slice(0, 80)) {
-        if (child && typeof child === 'object') walk(child, depth + 1)
+        if (child && typeof child === 'object') walk(child, depth + 1, path)
       }
       return
     }
     const row = node as Record<string, unknown>
     for (const key of TAOBAO_ITEM_ARRAY_KEYS) {
       const child = row[key]
-      if (Array.isArray(child)) walk(child, depth + 1)
-      else if (child && typeof child === 'object') walk(child, depth + 1)
+      if (child && typeof child === 'object') walk(child, depth + 1, [...path, key])
     }
     for (const [key, child] of Object.entries(row)) {
       if (TAOBAO_ITEM_ARRAY_KEYS.includes(key)) continue
-      if (child && typeof child === 'object') walk(child, depth + 1)
+      if (child && typeof child === 'object') walk(child, depth + 1, [...path, key])
     }
   }
-  walk(value, 0)
+  walk(value, 0, [])
   return out
+}
+
+/** Depth-bounded search for arrays of item-shaped rows in mtop payloads. */
+export function pickItemArrays(value: unknown, maxDepth = 6): unknown[][] {
+  return collectItemArrays(value, maxDepth, rows => rows)
+}
+
+export interface ItemArrayHit {
+  rows: unknown[]
+  /** Object keys leading to the array; no array indices. */
+  path: readonly string[]
+  tier: TaobaoArrayTier
+  /** Preference of the first search-list key in `path` (lower wins). */
+  keyRank: number
+}
+
+/**
+ * Same traversal as `pickItemArrays`, but classified by path so the search
+ * result list can be kept separate from 猜你喜欢 / 推荐 modules that arrive in
+ * the very same `mtop.relationrecommend` payload.
+ */
+export function rankItemArrays(value: unknown, maxDepth = 6): ItemArrayHit[] {
+  return collectItemArrays(value, maxDepth, (rows, path) => ({
+    rows,
+    path,
+    tier: classifyTaobaoArrayPath(path),
+    keyRank: taobaoArrayKeyRank(path)
+  }))
 }
 
 export function normalizeTaobaoItem(row: unknown, stage: TaobaoItemStage = 'image:pailitao'): TaobaoItem | null {
@@ -136,7 +192,7 @@ export function normalizeTaobaoItem(row: unknown, stage: TaobaoItemStage = 'imag
   const itemId = idRaw ? idRaw.replace(/\D/g, '').slice(0, 20) : ''
   if (!title || !itemId || itemId.length < 6) return null
   const priceCNY = PRICE_KEYS.map(key => parsePriceCNY(source[key])).find(v => v !== null) ?? null
-  const picUrl = normalizeImageUrl(firstString(source, PIC_KEYS))
+  const picUrl = firstImageUrl(source)
   const paidCount = PAID_KEYS.map(key => parsePaidCount(source[key])).find(v => v !== null) ?? null
   return {
     title,
@@ -156,33 +212,35 @@ export function normalizeTaobaoItem(row: unknown, stage: TaobaoItemStage = 'imag
 
 /**
  * Structure-only diagnostics for a captured response: never logs values, only
- * array keys/lengths and the key names of their first row. Used to calibrate
+ * array paths/lengths and the key names of their first row. Used to calibrate
  * the capture rules after a Taobao page redesign.
  */
 export function describeBodyShape(body: string): string {
   let parsed: unknown
   try { parsed = JSON.parse(stripJsonp(body)) } catch { return 'non-json' }
   const arrays: string[] = []
-  const walk = (node: unknown, depth: number): void => {
+  const walk = (node: unknown, depth: number, path: readonly string[]): void => {
     if (depth > 7 || !node || typeof node !== 'object' || arrays.length >= 20) return
     if (Array.isArray(node)) {
       if (node.length > 0 && node[0] && typeof node[0] === 'object' && !Array.isArray(node[0])) {
-        arrays.push(`${node.length}:[${Object.keys(node[0] as Record<string, unknown>).slice(0, 24).join('|')}]`)
+        const keys = Object.keys(node[0] as Record<string, unknown>).slice(0, 24).join('|')
+        arrays.push(`${path.join('.') || '(root)'}=${node.length}:[${keys}]`)
       }
-      for (const child of node.slice(0, 5)) walk(child, depth + 1)
+      for (const child of node.slice(0, 5)) walk(child, depth + 1, path)
       return
     }
     for (const [key, child] of Object.entries(node as Record<string, unknown>)) {
-      if (Array.isArray(child) && child.length > 0) arrays.push(`${key}=${child.length}`)
-      if (child && typeof child === 'object') walk(child, depth + 1)
+      if (child && typeof child === 'object') walk(child, depth + 1, [...path, key])
     }
   }
-  walk(parsed, 0)
+  walk(parsed, 0, [])
   const root = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
     ? Object.keys(parsed as Record<string, unknown>).slice(0, 20).join('|')
     : 'array'
   return `root=${root} arrays=${arrays.slice(0, 20).join(';')}`
 }
+
+const ARRAY_TIERS: readonly TaobaoArrayTier[] = ['search', 'fallback', 'recommend']
 
 /** Parse one captured 拍立淘 response body into flat, de-duplicated rows. */
 export function parseTaobaoItems(body: string, _meta: ResponseMeta): TaobaoItem[] {
@@ -194,14 +252,21 @@ export function parseTaobaoItems(body: string, _meta: ResponseMeta): TaobaoItem[
   }
   const items: TaobaoItem[] = []
   const seen = new Set<string>()
-  for (const array of pickItemArrays(parsed)) {
-    for (const row of array) {
-      const item = normalizeTaobaoItem(row)
-      if (!item || seen.has(item.itemId)) continue
-      seen.add(item.itemId)
-      items.push(item)
-      if (items.length >= MAX_ITEMS_PER_RESPONSE) return items
+  const hits = rankItemArrays(parsed)
+  // Never mix tiers: a couple of genuine search rows beat a full recommendation
+  // feed. If no known list key is present, fall back rather than return nothing.
+  for (const tier of ARRAY_TIERS) {
+    const group = hits.filter(hit => hit.tier === tier).sort((a, b) => a.keyRank - b.keyRank)
+    for (const hit of group) {
+      for (const row of hit.rows) {
+        const item = normalizeTaobaoItem(row)
+        if (!item || seen.has(item.itemId)) continue
+        seen.add(item.itemId)
+        items.push(item)
+        if (items.length >= MAX_ITEMS_PER_RESPONSE) return items
+      }
     }
+    if (items.length > 0) break
   }
   return items
 }
