@@ -1,4 +1,9 @@
-import { TAOBAO_IMAGE_SEARCH_URL, TAOBAO_LIMITS } from '../../shared/taobao-search'
+import {
+  TAOBAO_IMAGE_SEARCH_URL,
+  TAOBAO_CANDIDATE_ITEMS,
+  TAOBAO_LIMITS,
+  coverSourceRank
+} from '../../shared/taobao-search'
 import { logger } from '../logger'
 import { markImageSearchStarted, waitForImageSlot } from './queue'
 import { loadTaobaoCover } from './image-payload'
@@ -7,11 +12,16 @@ import type { TaobaoItem } from './items'
 import type { TaobaoSession } from './session-view'
 import type { TaobaoSearchContext } from './context'
 
-/** Enough rows for a CD price band; otherwise wait for a short quiet window. */
-const SETTLE_ITEMS = 8
+/** Stop once the candidate pool has arrived; otherwise a short quiet window. */
+const SETTLE_ITEMS = TAOBAO_CANDIDATE_ITEMS
 const SETTLE_QUIET_MS = 12_000
 /** A page with no 拍立淘 response must not hold the serial queue for 90s. */
 const SETTLE_MAX_MS = 25_000
+
+/** Structure-only: never log the cover URL itself, only its host and size. */
+function coverHost(url: string): string {
+  try { return new URL(url).hostname } catch { return 'invalid' }
+}
 
 /** `null` means no usable cover: no upload, no paid/anti-risk request. */
 export async function runImageStage(
@@ -29,9 +39,19 @@ export async function runImageStage(
     logger.warn('taobao.image', 'cover preprocessing produced no payload', { catalogNumber: ctx.catalogNumber })
     return null
   }
+  // A Discogs OBI photo is a much worse 拍立淘 query than an official cover;
+  // log the chosen source's rank so a bad visual match can be traced later.
+  logger.debug('taobao.image', 'cover ready for upload', {
+    catalogNumber: ctx.catalogNumber,
+    coverHost: coverHost(ctx.preferredCoverUrl),
+    coverRank: coverSourceRank(ctx.preferredCoverUrl),
+    bytes: image.buffer.length,
+    mimeType: image.mimeType
+  })
   markImageSearchStarted()
   const outcome = await session.capture({
     parse: parseTaobaoItems,
+    maxItems: TAOBAO_CANDIDATE_ITEMS,
     settle: (items, elapsedMs) =>
       items.length >= SETTLE_ITEMS ||
       (items.length > 0 && elapsedMs >= SETTLE_QUIET_MS) ||

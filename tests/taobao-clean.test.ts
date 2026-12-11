@@ -19,6 +19,7 @@ import { getUsdToDisplayRate, convertToUSDWithFallback } from '../src/main/curre
 import type { TaobaoSearchContext } from '../src/main/taobao-search/context'
 import type { TaobaoItem } from '../src/main/taobao-search/items'
 import type { PriceStats } from '../src/main/taobao-search/clean'
+import { TAOBAO_MAX_RESULT_ITEMS } from '../src/shared/taobao-search'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -322,6 +323,91 @@ describe('itemsToQueryResult', () => {
   })
 })
 
+describe('search-list prefix cap', () => {
+  it('rankAndFilter preserves order only when asked, still scoring and deduping', () => {
+    const rows = [
+      item('111111', '日版 CD', 120),
+      item('222222', '首版 OBI CD', 80),
+      item('111111', '磁带', 5)
+    ]
+    expect(rankAndFilter(rows, { catalogNumber: 'A-1' }).map(r => r.itemId)).toEqual(['222222', '111111'])
+    const ordered = rankAndFilter(rows, { catalogNumber: 'A-1' }, true)
+    expect(ordered.map(r => r.itemId)).toEqual(['111111', '222222'])
+    expect(ordered[1].editionScore).toBeGreaterThan(ordered[0].editionScore)
+    expect(rows[0].editionScore).toBe(0)
+  })
+
+  it('itemsToQueryResult keeps only the first 5 rows in page order', async () => {
+    const rows = Array.from({ length: 8 }, (_, i) =>
+      item(String(10000000000 + i), `日版 CD ${i}`, 100 + i,
+        { picUrl: `https://img.alicdn.com/${i}.jpg` }))
+    const result = await itemsToQueryResult(rows, ctx(20))
+    expect(result.rawItems?.map(row => row.itemId)).toEqual(rows.slice(0, TAOBAO_MAX_RESULT_ITEMS).map(r => r.itemId))
+    expect(result.rawItems?.map(row => row.coverUrl)).toEqual(
+      rows.slice(0, TAOBAO_MAX_RESULT_ITEMS).map(r => r.picUrl)
+    )
+    expect(result.name).toBe(rows[0].title)
+    expect(result.link).toBe(rows[0].url)
+    expect(result.coverUrl).toBe(rows[0].picUrl)
+    // Price band comes from the capped prefix only: 100..104 CNY, never 107.
+    expect(result.priceMin).toBe(Math.round((100 / 7) * 100) / 100)
+    expect(result.priceMax).toBe(Math.round((104 / 7) * 100) / 100)
+    expect(getUsdToDisplayRate).toHaveBeenCalledWith('CNY')
+    expect(convertToUSDWithFallback).toHaveBeenCalledWith(104, 'CNY')
+  })
+})
+
+describe('identity mismatch guard', () => {
+  // Real SICP-6480 cache rows: 拍立淘 matched the Battersea Power Station
+  // photo on the Discogs OBI cover to books about the same building.
+  const lookalikeBooks = [
+    item('111111', '【预售】伦敦密装饰派艺术 London Art Deco英文设计原版图书进口外版书籍Arnold Schwartzman', 143),
+    item('222222', '【预售】伦敦密装饰派艺术 London Art Deco 原版英文建筑设计', 143),
+    item('333333', '【预售】战时：英国建筑1919-39 Interwar: British architecture 1919-39 英文原版建筑设计 善本图书', 250)
+  ]
+
+  it('does not report unrelated visually similar products as a found CD', async () => {
+    const context = { ...ctx(20, 'SICP-6480'), identityTokens: ['animals', '2018', 'remix'] }
+    const result = await itemsToQueryResult(lookalikeBooks, context)
+    expect(result.status).toBe('not_found')
+    expect(result.rawItems).toBeUndefined()
+    expect(result.error).toContain('不匹配')
+  })
+
+  it('keeps the existing fallback when no text source provides identity words', async () => {
+    const plainRows = [
+      item('111111', '日版 CD', 143),
+      item('222222', '首版 OBI CD', 143),
+      item('333333', '现货 CD', 250)
+    ]
+    const result = await itemsToQueryResult(plainRows, ctx(20, 'SICP-6480'))
+    expect(result.status).toBe('found')
+    expect(result.rawItems).toHaveLength(3)
+  })
+
+  it('finds the real album behind visually similar listings', async () => {
+    const context = { ...ctx(20, 'SICP-6480'), identityTokens: ['animals', '2018', 'remix'] }
+    const lookalikes = Array.from({ length: 6 }, (_, i) =>
+      item(String(10000000000 + i), `火力发电厂建筑影像 ${i}`, 140 + i))
+    const real = item('77777777', 'Pink Floyd ANIMALS 2018 REMIX 日版 CD 新未拆', 168)
+    const result = await itemsToQueryResult([...lookalikes, real], context)
+    expect(result.status).toBe('found')
+    expect(result.name).toContain('ANIMALS 2018 REMIX')
+    expect(result.link).toContain('77777777')
+    expect(result.rawItems?.map(row => row.itemId)).toEqual(['77777777'])
+  })
+
+  it('rejects book listings even when one shares a generic identity word', async () => {
+    const context = { ...ctx(20, 'SICP-6480'), identityTokens: ['animals', '2018', 'remix'] }
+    const rows = [
+      item('111111', '【预售】2018 伦敦装饰派艺术 London Art Deco 英文原版图书', 143),
+      item('222222', 'Pink Floyd 动物农场 建筑摄影画册', 150)
+    ]
+    const result = await itemsToQueryResult(rows, context)
+    expect(result.status).toBe('not_found')
+  })
+})
+
 describe('identity-weighted ranking', () => {
   it('lifts the real album above visually similar "日版首版全新" listings', async () => {
     const context = { ...ctx(20, 'SICP-6480'), identityTokens: ['animals', '2018', 'remix'] }
@@ -337,7 +423,11 @@ describe('identity-weighted ranking', () => {
     // Only identity-relevant rows feed the price band.
     expect(result.priceMin).toBe(Math.round((108 / 7) * 100) / 100)
     expect(result.priceMax).toBe(Math.round((108 / 7) * 100) / 100)
-    expect(result.rawItems).toHaveLength(3)
+    expect(result.rawItems).toHaveLength(1)
+    // Identity weighting now also gates the detail rows: only listings that
+    // share an album-name word reach the app, so no lookalike pollutes the
+    // price band, the archive form or the detail table.
+    expect(result.rawItems?.map(row => row.itemId)).toEqual(['222222'])
     expect(result.rawItems?.[0]).toMatchObject({ itemId: '222222' })
   })
 })

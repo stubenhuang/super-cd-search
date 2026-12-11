@@ -143,6 +143,30 @@ function seedQueryCache() {
   // Its cache context is the site signature (see querySmartSearch), so this
   // key must stay in sync with the `llm.sites` used by the smoke settings.
   const smartKey = `v${version}:smartSearch:kojima+cdjapan:${SEEDED_CATALOG}`
+  // 淘宝 uses its own cache context; read it from the constant table so a bump
+  // cannot silently stop serving the seeded 拍立淘 rows.
+  const sharedSource = readFileSync(join(REPO_ROOT, 'src', 'shared', 'taobao-search.ts'), 'utf8')
+  const taobaoContext = /TAOBAO_CACHE_CONTEXT\s*=\s*'([^']+)'/.exec(sharedSource)?.[1]
+  if (!taobaoContext) throw new Error('无法从 shared/taobao-search.ts 读取 TAOBAO_CACHE_CONTEXT')
+  const taobaoKey = `v${version}:taobao:${taobaoContext}:${SEEDED_CATALOG}`
+  // Four rows carry a product image, the fifth exercises the 无图 fallback.
+  // `url` stays null so the tab cannot add external links to the detail table.
+  const taobaoRows = Array.from({ length: 5 }, (_, i) => ({
+    title: `Pink Floyd ANIMALS 2018 REMIX 拍立淘 ${i + 1}`,
+    itemId: `64800000000${i + 1}`,
+    priceCNY: 168 + i,
+    priceUSD: 24 + i,
+    url: null,
+    coverUrl: i === 4 ? null : `https://img.alicdn.com/smoke/SICP-6480-taobao-${i + 1}.jpg`,
+    shopName: '冒烟店铺',
+    paidCount: 10 + i,
+    stage: 'image:pailitao',
+    source: '拍立淘',
+    editionScore: 0,
+    anchorCNY: 1200,
+    priceMedianCNY: 170,
+    priceAvgCNY: 170
+  }))
   writeFileSync(
     CACHE_FILE,
     JSON.stringify({
@@ -252,6 +276,20 @@ function seedQueryCache() {
             ]
           },
           fetchedAt: Date.now()
+        },
+        [taobaoKey]: {
+          value: {
+            platform: 'taobao',
+            name: 'Pink Floyd ANIMALS 2018 REMIX 拍立淘 1',
+            artist: null,
+            priceMin: 24.00,
+            priceMax: 28.00,
+            coverUrl: 'https://img.alicdn.com/smoke/SICP-6480-taobao-1.jpg',
+            link: '',
+            status: 'found',
+            rawItems: taobaoRows
+          },
+          fetchedAt: Date.now()
         }
       },
       productDetails: {},
@@ -259,7 +297,7 @@ function seedQueryCache() {
     }),
     'utf8'
   )
-  console.log(`${TAG} seeded query cache entries ${key}, ${ebayKey}, ${smartKey}`)
+  console.log(`${TAG} seeded query cache entries ${key}, ${ebayKey}, ${smartKey}, ${taobaoKey}`)
 }
 
 seedQueryCache()
@@ -1746,6 +1784,41 @@ try {
   check('搜索后不再出现智能生成弹窗',
     (await window.locator('.flow-modal').count()) === 0 &&
       (await window.locator('.flow-modal-overlay').count()) === 0)
+
+  // 10b. 淘宝 tab 的商品图：主流程只有 3 个渠道（上面的价格胶囊 / 入库候选图
+  //     断言都锁死了渠道数），所以在这里单独临时勾选淘宝，全部走种子缓存。
+  await reloadWithSettings({ searchPlatforms: ['discogs', 'ebay', 'smartSearch', 'taobao'] })
+  await window.locator('.left-panel .catalog-input').fill(SEEDED_CATALOG)
+  await window.locator('.search-button').click()
+  await window.waitForSelector('.result-card', { timeout: 30000 })
+  const taobaoTab = window.locator('.platform-detail-tab', { hasText: '淘宝' })
+  check('出现淘宝详情标签', (await taobaoTab.count()) === 1)
+  await taobaoTab.click()
+  const taobaoColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
+  check('淘宝明细恰好 5 行且列名含 coverUrl',
+    (await window.locator('.platform-detail-table tbody tr').count()) === 5 &&
+      taobaoColumns.includes('coverUrl') && taobaoColumns.includes('title'),
+    JSON.stringify(taobaoColumns))
+  // useCoverImage is lazy (IntersectionObserver), so centre the image column
+  // in the horizontally scrollable table before waiting for the stubbed IPC.
+  await window.locator('.platform-detail-table-scroll').evaluate(el => {
+    const cell = el.querySelector('.detail-cover-cell')
+    if (!cell) return
+    const box = cell.getBoundingClientRect()
+    const pane = el.getBoundingClientRect()
+    el.scrollLeft += box.left - pane.left - pane.width / 2 + box.width / 2
+  })
+  await window.waitForTimeout(1000)
+  const thumbSrcs = await window.locator('.detail-cover-thumb').evaluateAll(
+    els => els.map(el => el.getAttribute('src') || ''))
+  check('淘宝明细 4 张商品图由 fetchImage 桩渲染为 data URL 且无外链',
+    thumbSrcs.length === 4 && thumbSrcs.every(src => src.startsWith('data:image/png;base64,')) &&
+      (await window.locator('.platform-detail-table a').count()) === 0,
+    JSON.stringify(thumbSrcs.map(src => src.slice(0, 30))))
+  check('无图行显示「无图」占位', (await window.locator('.detail-cover-fallback').count()) === 1)
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-7b-platform-detail-taobao.png') })
+  checkScreenshot('淘宝明细商品图', join(ARTIFACTS, 'shot-7b-platform-detail-taobao.png'))
+  await reloadWithSettings({ searchPlatforms: ['discogs', 'ebay', 'smartSearch'] })
 
   // 11. No renderer-side errors across every step above.
   check('渲染进程无 console.error', consoleErrors.length === 0, consoleErrors.join(' | '))

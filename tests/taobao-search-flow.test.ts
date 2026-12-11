@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { QueryResult } from '../src/shared/types'
+import { TAOBAO_CANDIDATE_ITEMS } from '../src/shared/taobao-search'
 
 const mocks = vi.hoisted(() => ({
   ensureReady: vi.fn(async () => {}),
@@ -87,7 +88,7 @@ describe('runTaobaoSearch', () => {
   })
 
   it('exports a fixed cache context that isolates the retired Lens cache', () => {
-    expect(TAOBAO_CACHE_CONTEXT).toBe('taobao-pailitao-v1')
+    expect(TAOBAO_CACHE_CONTEXT).toBe('taobao-pailitao-v3')
   })
 
   it('returns not_found without creating the hidden view when no cover exists', async () => {
@@ -156,6 +157,7 @@ describe('runImageStage', () => {
     expect(mocks.injectFile).toHaveBeenCalledWith({ buffer: Buffer.from('jpeg'), mimeType: 'image/jpeg' }, undefined)
     const req = mocks.capture.mock.calls[0][0]
     expect(req.timeoutMs).toBeGreaterThan(0)
+    expect(req.maxItems).toBe(TAOBAO_CANDIDATE_ITEMS)
     expect(req.parse('', {} as never)).toEqual([])
     expect(mocks.refreshCapture).toHaveBeenCalledTimes(1)
     expect(mocks.confirmImageSearch).toHaveBeenCalledTimes(1)

@@ -30,6 +30,8 @@ export interface CaptureRequest<T> {
   parse: (body: string, meta: ResponseMeta) => T[]
   /** Resolve as soon as enough usable rows have arrived. */
   settle?: (items: readonly T[], elapsedMs: number) => boolean
+  /** App-wide row cap across every matched response; undefined leaves it uncapped. */
+  maxItems?: number
   timeoutMs: number
 }
 
@@ -187,6 +189,7 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
       interesting.clear()
       for (const key of Object.keys(typeCounts)) delete typeCounts[key]
       const items: T[] = []
+      const cap = req.maxItems ?? Infinity
       let settleResolve: (() => void) | null = null
       const settled = new Promise<void>(resolve => { settleResolve = resolve })
       const startedAt = Date.now()
@@ -197,7 +200,7 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
           if (settleResolve) settleResolve()
           active = null
         },
-        push: (body, meta, _rule) => {
+        push: (body, meta, rule) => {
           if (!armed) {
             // Homepage recommendation feeds use the same mtop API as the
             // 拍立淘 results; only accept rows after the submit click.
@@ -206,18 +209,26 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
           }
           try {
             const rows = req.parse(body, meta)
-            for (const row of rows) items.push(row)
+            let kept = 0
+            for (const row of rows) {
+              if (items.length >= cap) break
+              items.push(row)
+              kept++
+            }
             if (rows.length === 0) {
               logger.debug(tag, 'matched body has no item rows', {
                 location: hostAndPath(meta.url), shape: describeBodyShape(body)
               })
             } else {
-              logger.debug(tag, 'matched response', { location: hostAndPath(meta.url), type: meta.type, rows: rows.length })
+              logger.debug(tag, 'matched response', {
+                location: hostAndPath(meta.url), type: meta.type, rule: rule.id,
+                rows: rows.length, kept, shape: describeBodyShape(body)
+              })
             }
             // A JS bundle whose URL happens to contain `imgsearch` must not
             // count as a recovered Taobao result response.
             if (rows.length > 0) api.onNormalResponse?.(meta)
-            if (req.settle?.(items, Date.now() - startedAt)) active?.resolve()
+            if (items.length >= cap || req.settle?.(items, Date.now() - startedAt)) active?.resolve()
           } catch (err) {
             logger.warn(tag, 'response parse failed', { host: hostAndPath(meta.url), error: errorMessage(err) })
           }
@@ -228,7 +239,7 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
       // settle() is elapsed-based too, so it must run even when no response
       // body ever matched (otherwise the caller waits the full timeout).
       const settlePoll = setInterval(() => {
-        if (active?.settle?.(items, Date.now() - startedAt)) active.resolve()
+        if (items.length >= cap || active?.settle?.(items, Date.now() - startedAt)) active?.resolve()
       }, 1000)
       try {
         await Promise.race([settled, abortableDelay(req.timeoutMs, signal)])
@@ -241,6 +252,7 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
         `responses=${responses}`,
         `bodies=${bodies}`,
         `matched=${items.length}`,
+        `cap=${Number.isFinite(cap) ? cap : 0}`,
         `markerHits=${markerHits}`,
         `bytes=${bytes}`,
         `hosts=${[...hosts].slice(0, 8).join(',')}`,
