@@ -20,7 +20,7 @@ export const initialDetailState: DetailState = {
   kind: 'idle'
 }
 
-export function beginDetailLoad(prev: DetailState, catalog: string, seq: number): DetailState {
+export function beginDetailLoad(_prev: DetailState, catalog: string, seq: number): DetailState {
   return { seq, catalog, item: null, kind: 'loading' }
 }
 

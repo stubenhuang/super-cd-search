@@ -28,6 +28,7 @@ import {
   mergeListingDetail,
   type DetailState
 } from './listing-detail-state'
+import { errorMessage } from '../../shared/utils'
 import { computeListingWindow, indexToScrollTop, LISTING_ROW_STEP } from './listing-window'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
@@ -138,7 +139,7 @@ export function ListingPage() {
       setArchive(previous => applyArchiveResult(previous, {
         status: 'error',
         items: [],
-        message: err instanceof Error ? err.message : String(err)
+        message: errorMessage(err)
       }, mode))
     }
   }, [t])
@@ -155,7 +156,7 @@ export function ListingPage() {
       setDetail(previous => applyDetailResult(previous, {
         status: 'error',
         item: null,
-        message: err instanceof Error ? err.message : String(err)
+        message: errorMessage(err)
       }, seq))
     }
   }, [])
@@ -443,7 +444,7 @@ export function ListingPage() {
       setBrowser(state)
       if (state.error) showNotice(state.error, false)
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err), false)
+      showNotice(errorMessage(err), false)
     }
   }, [showNotice])
 
@@ -466,7 +467,7 @@ export function ListingPage() {
       const state = await window.electronAPI.openListingBrowser(activeAccount.id, target)
       setBrowser(state)
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err), false)
+      showNotice(errorMessage(err), false)
     }
   }, [activeAccount, detail.item, selected, showNotice, t])
 
@@ -535,7 +536,7 @@ export function ListingPage() {
         showNotice(t('listing.listed.noNext'), true)
       }
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err), false)
+      showNotice(errorMessage(err), false)
     } finally {
       setBusyListed(false)
     }

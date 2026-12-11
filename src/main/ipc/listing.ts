@@ -1,6 +1,5 @@
 import { ipcMain } from 'electron'
 import {
-  isAllowedListingUrl,
   isValidFeishuFileToken,
   type ListingActionResult,
   type ListingCoverContext,
@@ -230,7 +229,4 @@ export function registerListingIpc(): void {
     if (!['back', 'forward', 'reload', 'go'].includes(action)) return browser.getListingBrowserState()
     return browser.navigateListing(action as 'back' | 'forward' | 'reload' | 'go', value)
   })
-
-  // Guard against a renderer trying to open an arbitrary URL through the view.
-  ipcMain.handle('listing:is-allowed-url', (_event, url: string) => isAllowedListingUrl(String(url ?? '')))
 }

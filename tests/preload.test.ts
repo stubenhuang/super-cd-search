@@ -25,10 +25,10 @@ describe('preload API', () => {
 
   it('only sends on whitelisted channels', async () => {
     api = await loadPreload()
-    api.send('toMain', { x: 1 })
+    api.send('renderer:log', { x: 1 })
     api.send('evil-channel', { x: 1 })
     expect(ipcRenderer.send).toHaveBeenCalledTimes(1)
-    expect(ipcRenderer.send).toHaveBeenCalledWith('toMain', { x: 1 })
+    expect(ipcRenderer.send).toHaveBeenCalledWith('renderer:log', { x: 1 })
   })
 
   it('forwards renderer logs with a safe level', async () => {
@@ -44,7 +44,6 @@ describe('preload API', () => {
     api = await loadPreload()
     const fn = vi.fn()
     api.receive('query:progress', fn)
-    api.receive('fromMain', fn)
     api.receive('listing:cover-progress', fn)
     api.receive('lan:catalog-added', fn)
     api.receive('lan:input-changed', fn)
@@ -61,7 +60,7 @@ describe('preload API', () => {
     api.receive('lan:flow-confirm', fn)
     api.receive('lan:flow-skip', fn)
     api.receive('danger', fn)
-    expect(ipcRenderer.on).toHaveBeenCalledTimes(11)
+    expect(ipcRenderer.on).toHaveBeenCalledTimes(10)
     expect(ipcRenderer.on).toHaveBeenCalledWith('query:progress', expect.any(Function))
     expect(ipcRenderer.on).toHaveBeenCalledWith('taobao:risk', expect.any(Function))
     expect(vi.mocked(ipcRenderer.on).mock.calls.map(([channel]) => channel))

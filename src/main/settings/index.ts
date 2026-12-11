@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { hostname, userInfo } from 'os'
 import electronStore from 'electron-store'
-import type { Settings, SmartSearchSettings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
+import type { Settings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
 import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, BARCODE_PROVIDERS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { DEFAULT_SMART_SEARCH_SETTINGS, resolveSmartSearchSettings } from '../../shared/smart-search'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
@@ -12,7 +12,7 @@ import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { normalizeListingAccounts } from '../../shared/listing'
 import { logger } from '../logger'
 
-export type { Settings, SmartSearchSettings }
+export type { Settings }
 
 const schema = {
   discogsToken: { type: 'string' as const, default: '' },

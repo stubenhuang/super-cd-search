@@ -3,7 +3,7 @@ import { queryEbay } from '../queries/ebay'
 import { querySmartSearch } from '../queries/smart-search'
 import { queryXianyu } from '../queries/xianyu'
 import { queryTaobao } from '../queries/taobao'
-import { notFound } from '../queries/types'
+import { notFound, queryError } from '../queries/types'
 import { normalizeCatalogNumber } from '../../shared/utils'
 import { PLATFORMS, IMAGE_PLATFORMS, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
 import { filterAllowedPlatforms, type GateSettings } from '../../shared/search-sources'
@@ -34,7 +34,7 @@ function readGateSettings(): GateSettings {
   }
 }
 
-export type { BatchQueryProgress, BatchQueryResult }
+export type { BatchQueryResult }
 
 let abortController: AbortController | null = null
 let batchQueryRunning = false
@@ -93,7 +93,7 @@ async function runPlatformQuery(
     const message = err instanceof Error ? err.message : 'Unknown error'
     logger.warn('orchestrator', 'platform query threw', { catalogNumber, platform: name, error: message, durationMs: Date.now() - platformStartedAt })
     emitProgress(QueryEvents.ERROR, { catalogNumber, platform: name, status: 'error' })
-    const errorResult: QueryResult = { platform: name, name: null, artist: null, priceMin: null, priceMax: null, coverUrl: null, link: null, status: 'error', error: message }
+    const errorResult: QueryResult = queryError(name, message)
     emitProgress(QueryEvents.RESULT, { catalogNumber, platform: name, status: 'error', results: [errorResult] })
     return errorResult
   }
@@ -126,11 +126,6 @@ const PHASE_TWO_QUERIES: Partial<Record<Platform, PhaseTwoQuery>> = {
 
 /** Only Xianyu's actor takes a base64 payload. */
 const NEEDS_COVER_BASE64: Platform[] = ['xianyu']
-
-/** Build the generic "unknown error" placeholder for one platform. */
-function errorResult(platform: Platform, message: string): QueryResult {
-  return { platform, name: null, artist: null, priceMin: null, priceMax: null, coverUrl: null, link: null, status: 'error', error: message }
-}
 
 /**
  * When Feishu already has a `found` result for this (catalog, platform), return
@@ -203,7 +198,7 @@ async function queryAllPlatforms(
     const message = outcome && 'reason' in outcome
       ? (outcome.reason instanceof Error ? outcome.reason.message : 'Unknown error')
       : 'Unknown error'
-    return errorResult(platform.name, message)
+    return queryError(platform.name, message)
   })
 
   // Phase two: the remaining image-driven actor needs the cover from phase one
@@ -256,7 +251,7 @@ async function queryAllPlatforms(
       const message = outcome && 'reason' in outcome
         ? (outcome.reason instanceof Error ? outcome.reason.message : 'Unknown error')
         : 'Unknown error'
-      return errorResult(name, message)
+      return queryError(name, message)
     }))
   }
 
@@ -284,7 +279,7 @@ async function queryAllPlatforms(
   for (const result of [...textResults, ...phaseTwoResults]) byPlatform.set(result.platform, result)
   const results: QueryResult[] = PLATFORMS
     .filter(p => enabledPlatforms.includes(p))
-    .map(p => byPlatform.get(p) ?? errorResult(p, 'Unknown error'))
+    .map(p => byPlatform.get(p) ?? queryError(p, 'Unknown error'))
 
   logger.debug('orchestrator', 'query all platforms complete', {
     catalogNumber,

@@ -1,5 +1,6 @@
 import type { CDDetails, DisplayCurrency, Platform, QueryResult, QueryStatus } from '../../shared/types'
 import { FEISHU_FIELDS, type FeishuFieldName } from '../../shared/feishu'
+import { formatListingPrice } from '../../shared/listing-copy'
 import { aggregateDetails } from '../../shared/details'
 import { PLATFORMS, platformLabel } from '../../shared/platforms'
 import type { TranslationKey } from './i18n'
@@ -48,28 +49,15 @@ export const STATUS_LABEL_KEYS: Record<QueryStatus, TranslationKey> = {
   challenge: 'result.statusChallenge'
 }
 
-/** Moved verbatim from the old per-platform card (App.tsx formatPrice). */
+/** Kept as a thin wrapper: the compact table uses '-' for missing prices. */
 export function formatPrice(
   min: number | null,
   max: number | null,
   currency: DisplayCurrency,
   usdToCnyRate: number | null
 ): string {
-  if (min === null && max === null) return '-'
-
-  const formatSingle = (usd: number): string => {
-    if (currency === 'CNY' && usdToCnyRate !== null) {
-      return `¥${(usd * usdToCnyRate).toFixed(2)}`
-    }
-    return `$${usd.toFixed(2)}`
-  }
-
-  if (min === null || max === null) {
-    const price = min ?? max
-    return price !== null ? formatSingle(price) : '-'
-  }
-  if (min === max) return formatSingle(min)
-  return `${formatSingle(min)} - ${formatSingle(max)}`
+  const text = formatListingPrice(min, max, currency, usdToCnyRate)
+  return text === '—' ? '-' : text
 }
 
 /** Mirror of buildFeishuFields' pickPrimaryResult (main/feishu/record.ts). */

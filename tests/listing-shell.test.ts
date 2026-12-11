@@ -92,13 +92,6 @@ describe('listing IPC', () => {
     expect(await handler('listing:accounts')(null)).toEqual(saved)
   })
 
-  it('rejects non-marketplace URLs but accepts platform hosts', () => {
-    expect(handler('listing:is-allowed-url')(null, 'https://seller.taobao.com/')).toBe(true)
-    expect(handler('listing:is-allowed-url')(null, 'https://www.goofish.com/publish')).toBe(true)
-    expect(handler('listing:is-allowed-url')(null, 'https://evil.com/')).toBe(false)
-    expect(handler('listing:is-allowed-url')(null, 'file:///etc/passwd')).toBe(false)
-  })
-
   it('ignores unknown navigation actions and accepts bounds', () => {
     const state = handler('listing:navigate')(null, 'jump', 'https://seller.taobao.com/') as ListingBrowserState
     expect(state.open).toBe(false)

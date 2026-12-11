@@ -1,4 +1,4 @@
-import { aggregateDetails, emptyCDDetails } from '../../shared/details'
+import { aggregateDetails, DETAIL_KEYS, emptyCDDetails } from '../../shared/details'
 import {
   FEISHU_CONDITION_FIELD,
   FEISHU_IMAGE_FIELD,
@@ -33,7 +33,6 @@ import {
 } from './client'
 import { getArchiveFieldSet, intersectFields } from './field-set'
 
-const DETAIL_KEYS = ['label', 'format', 'country', 'released', 'genre'] as const
 const QUERY_STATUSES: ReadonlySet<string> = new Set(['found', 'not_found', 'error', 'challenge'])
 
 function cellText(value: unknown): string {

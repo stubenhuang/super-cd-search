@@ -26,9 +26,8 @@ import type {
 } from '../shared/listing'
 import { TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
 
-const validSendChannels = ['toMain', 'renderer:log'] as const
+const validSendChannels = ['renderer:log'] as const
 const validReceiveChannels = [
-  'fromMain',
   'query:progress',
   'lan:catalog-added',
   'lan:input-changed',

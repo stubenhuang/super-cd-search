@@ -7,7 +7,7 @@ import {
   type RiskKind,
   type TaobaoCaptureRule
 } from '../../shared/taobao-search'
-import { cdp, debuggerOf, ensureAttached, type DebuggerLike } from './cdp'
+import { cdp, debuggerOf, ensureAttached } from './cdp'
 import { abortableDelay, throwIfAborted } from '../browser/abort'
 import { describeBodyShape } from './items'
 import { errorMessage } from '../../shared/utils'
@@ -235,7 +235,7 @@ export function createNetworkCapture(wc: WebContents, tag: string): NetworkCaptu
         }
       }
       let workError: unknown = null
-      const workPromise = work().catch(err => { workError = err })
+      void work().catch(err => { workError = err })
       // settle() is elapsed-based too, so it must run even when no response
       // body ever matched (otherwise the caller waits the full timeout).
       const settlePoll = setInterval(() => {

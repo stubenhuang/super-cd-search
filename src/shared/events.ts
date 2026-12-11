@@ -8,5 +8,3 @@ export const QueryEvents = {
   BATCH_CANCELLED: 'query:batch-cancelled',
   ERROR: 'query:error'
 } as const
-
-export type QueryEventType = typeof QueryEvents[keyof typeof QueryEvents]

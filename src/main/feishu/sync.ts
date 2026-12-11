@@ -112,20 +112,6 @@ export function enqueueFeishu<T>(task: () => Promise<T>): Promise<T> {
   return result
 }
 
-/** Look up a record id created moments ago (records/search can lag behind). */
-export function getCachedCreatedId(settings: FeishuSettings, key: string): string | undefined {
-  return createdIds.get(cacheKey(settings, key))?.id
-}
-
-/** Remember freshly created record ids, positional by key. */
-export function rememberCreatedIds(settings: FeishuSettings, keys: string[], ids: string[], now: number): void {
-  for (let i = 0; i < ids.length; i++) {
-    const id = ids[i]
-    const key = keys[i]
-    if (id && key) createdIds.set(cacheKey(settings, key), { id, at: now })
-  }
-}
-
 /** Optional phase feed used by background tasks. One-shot callers pass nothing,
  * so progress is a pure no-op for them and the legacy behaviour is unchanged. */
 export type SyncProgressCallback = (phase: FeishuSyncPhase, percent: number) => void

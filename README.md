@@ -199,7 +199,7 @@ git push --follow-tags   # 触发 .github/workflows/build-release.yml
   - macOS: `~/Library/Application Support/super-cd-search/logs/super-cd-YYYYMMDD.log`
   - Windows: `%APPDATA%/super-cd-search/logs/super-cd-YYYYMMDD.log`
 - 手动开启 DEBUG：
-  - 启动参数：`super-cd --log-level=debug`
+  - 开发启动：`./super-cd.sh fresh`（fresh 命令强制 DEBUG 日志）
   - 环境变量：`SUPER_CD_LOG_LEVEL=debug`
 - 日志每天轮转，单文件超过 5 MB 自动轮转，最多保留 10 个文件
 - 日志会自动脱敏 API Key、Token、Cookie 等敏感信息，长内容自动截断

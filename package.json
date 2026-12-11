@@ -102,7 +102,6 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.4",
     "@vitest/coverage-v8": "^4.1.10",
-    "domhandler": "^6.0.1",
     "electron": "^41.2.2",
     "electron-builder": "^26.8.1",
     "electron-vite": "^5.0.0",

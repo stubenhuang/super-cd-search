@@ -4,6 +4,7 @@ import {
   type ListingArchiveInvalidationReason,
   type ListingArchiveResult
 } from '../../shared/listing'
+import { errorMessage } from '../../shared/utils'
 import { logger } from '../logger'
 import { broadcastToWindows } from '../window-broadcast'
 import { loadListingArchive } from './archive-list'
@@ -169,10 +170,8 @@ async function fetchArchive(
     try {
       result = await loadListingArchive()
     } catch (err) {
-      logger.warn('listing.archive', 'archive read threw', {
-        error: err instanceof Error ? err.message : String(err)
-      })
-      result = { status: 'error', items: [], message: err instanceof Error ? err.message : String(err) }
+      logger.warn('listing.archive', 'archive read threw', { error: errorMessage(err) })
+      result = { status: 'error', items: [], message: errorMessage(err) }
     }
 
     // A write started, settings changed, or another request invalidated the
