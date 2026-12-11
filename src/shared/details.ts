@@ -118,6 +118,13 @@ export type DetailTextLabels = Record<keyof typeof DETAIL_TEXT_LABELS, string>
 /** Placeholder for a missing attribute in every copy/detail text. */
 export const DETAIL_TEXT_MISSING = '—'
 
+/**
+ * Fixed buyer-facing 现货/图片 notice between 发行时间 and 编号, with exactly one
+ * blank line on each side. Unlike `DETAIL_TEXT_LABELS` it is unconditional and
+ * is not affected by custom labels or `hasContent`.
+ */
+export const DETAIL_TEXT_STOCK_NOTE = '本店均为现货，因款式多未放细节图，具体图片请私聊获取'
+
 export interface FormatCDDetailTextInput {
   catalogNumber: string
   name?: string | null
@@ -148,8 +155,11 @@ export function buildCDTitleText(name?: string | null, artist?: string | null): 
  * The one copy/detail format shared by the 上架页「复制详情」, the 入库 dialog's
  * copy action and Feishu's `detail` column. The marketplace title leads as its
  * own line WITHOUT a "标题:" label, then a blank line, 品相, the album
- * attributes and the buyer-facing 编号 label (whose value is the 库存位置
- * column); each group is separated by a blank line.
+ * attributes, the fixed in-stock/image notice (`DETAIL_TEXT_STOCK_NOTE`) and
+ * the buyer-facing 编号 label (whose value is the 库存位置 column); each group
+ * is separated by a blank line, so the notice has exactly one blank line before
+ * and after it. The notice is unconditional and is not part of `labels` or
+ * `hasContent`.
  * Attributes are always present (a missing one becomes a dash).
  *
  * `DETAIL_TEXT_LABELS.title` is kept for label-type compatibility but is no
@@ -182,6 +192,8 @@ export function formatCDDetailText(input: FormatCDDetailTextInput): string | nul
     `${label('genre')}: ${value(details?.genre)}`,
     `${label('country')}: ${value(details?.country)}`,
     `${label('released')}: ${value(details?.released)}`,
+    '',
+    DETAIL_TEXT_STOCK_NOTE,
     '',
     `${label('stockLocation')}: ${value(input.stockLocation)}`
   ].join('\n')

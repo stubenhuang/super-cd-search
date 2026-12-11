@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import type { CDDetails, QueryResult } from '../src/shared/types'
 import { buildFeishuFields, buildPriceAll, toRecordSnapshot } from '../src/main/feishu/record'
 import { FEISHU_FIELDS } from '../src/shared/feishu'
+import { DETAIL_TEXT_STOCK_NOTE } from '../src/shared/details'
 
 function result(overrides: Partial<QueryResult> = {}): QueryResult {
   return {
@@ -21,7 +22,7 @@ function details(overrides: Partial<CDDetails> = {}): CDDetails {
   return { label: null, format: null, country: null, released: null, genre: null, ...overrides }
 }
 
-/** Expected shared detail text: fixed rows, dashes for missing attributes. */
+/** Expected shared detail text: fixed rows, the in-stock notice, dashes for missing attributes. */
 function detailText(options: {
   catalog: string
   title?: string
@@ -45,6 +46,8 @@ function detailText(options: {
     `类型: ${d(options.genre)}`,
     `国家: ${d(options.country)}`,
     `发行时间: ${d(options.released)}`,
+    '',
+    DETAIL_TEXT_STOCK_NOTE,
     '',
     `编号: ${d(options.stockLocation)}`
   ].join('\n')

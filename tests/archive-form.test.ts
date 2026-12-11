@@ -9,6 +9,7 @@ import {
   toManualFields,
   validateArchiveForm
 } from '../src/renderer/src/archiveForm'
+import { DETAIL_TEXT_STOCK_NOTE } from '../src/shared/details'
 
 function result(overrides: Partial<QueryResult> = {}): QueryResult {
   return {
@@ -231,6 +232,8 @@ describe('formatArchiveCopyText', () => {
       '类型: —',
       '国家: —',
       '发行时间: —',
+      '',
+      DETAIL_TEXT_STOCK_NOTE,
       '',
       '编号: A-1'
     ].join('\n'))

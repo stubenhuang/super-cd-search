@@ -7,6 +7,7 @@ import {
   FEISHU_LISTED_FIELD
 } from '../src/shared/feishu'
 import { deleteSetting, setSetting } from '../src/main/settings'
+import { DETAIL_TEXT_STOCK_NOTE } from '../src/shared/details'
 
 const {
   mockEnsureFields,
@@ -82,6 +83,8 @@ function syncDetail(catalog: string, name: string, condition = '—', stockLocat
     '类型: —',
     '国家: —',
     '发行时间: —',
+    '',
+    DETAIL_TEXT_STOCK_NOTE,
     '',
     `编号: ${stockLocation}`
   ].join('\n')

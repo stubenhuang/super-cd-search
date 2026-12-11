@@ -3,6 +3,7 @@ import {
   aggregateDetails,
   buildCDTitleText,
   countValidDetailFields,
+  DETAIL_TEXT_STOCK_NOTE,
   emptyCDDetails,
   formatCDDetailText,
   hasAllDetailFields,
@@ -120,8 +121,29 @@ describe('formatCDDetailText', () => {
       '国家: Japan',
       '发行时间: 2023年01月25日',
       '',
+      DETAIL_TEXT_STOCK_NOTE,
+      '',
       '编号: xy-1'
     ].join('\n'))
+  })
+
+  it('inserts the fixed 现货/图片 notice between 发行时间 and 编号 with one blank line each', () => {
+    const notice = '本店均为现货，因款式多未放细节图，具体图片请私聊获取'
+    expect(DETAIL_TEXT_STOCK_NOTE).toBe(notice)
+    const text = formatCDDetailText(full)
+    expect(text).toContain(
+      `发行时间: 2023年01月25日\n\n${notice}\n\n编号: xy-1`
+    )
+    const lines = text.split('\n')
+    const index = lines.indexOf(notice)
+    expect(index).toBeGreaterThan(-1)
+    expect(lines[index - 2]).toBe('发行时间: 2023年01月25日')
+    expect(lines[index - 1]).toBe('')
+    expect(lines[index + 1]).toBe('')
+    expect(lines[index + 2]).toBe('编号: xy-1')
+    expect(lines[index + 3]).toBeUndefined()
+    expect(lines.filter(line => line === '')).toHaveLength(4)
+    expect(lines.filter(line => line === notice)).toHaveLength(1)
   })
 
   it('writes a dash for every missing attribute and keeps the row order', () => {
@@ -138,6 +160,8 @@ describe('formatCDDetailText', () => {
       '类型: —',
       '国家: —',
       '发行时间: —',
+      '',
+      DETAIL_TEXT_STOCK_NOTE,
       '',
       '编号: —'
     ].join('\n'))

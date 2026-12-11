@@ -32,6 +32,7 @@ import {
   formatListingPrice,
   formatReferencePrice
 } from '../src/shared/listing-copy'
+import { DETAIL_TEXT_STOCK_NOTE } from '../src/shared/details'
 import type { QueryResult } from '../src/shared/types'
 
 function result(platform: QueryResult['platform'], extra: Partial<QueryResult> = {}): QueryResult {
@@ -254,6 +255,8 @@ describe('listing copy helpers', () => {
       '类型: Rock',
       '国家: Japan',
       '发行时间: 1977',
+      '',
+      DETAIL_TEXT_STOCK_NOTE,
       '',
       '编号: xy-1'
     ].join('\n'))
