@@ -3,60 +3,60 @@
 
 ## 分支与 worktree 约定
 - 主仓库停在 `main`（无 `master`）。新需求一律在 worktree 开发。
-- 新建：`git worktree add ../super-cd-search_wt/<feature> -b <feature>`。
-- 在 worktree 内开发、提交、验证（`npm run typecheck` / `npm test`），再合并回 `main`。
+- 新建：`git worktree add ../super-cd-search_wt/<feature> -b <feature>`；worktree 无 `node_modules` 时先软链，否则 `pretest` / `pretypecheck` 的 wasm 生成会失败。
+- 在 worktree 内开发、提交、验证（`npm run typecheck` / `npm test`，两者独立，CI 不代跑），再合并回 `main`。
 - 收尾：`git worktree remove ../super-cd-search_wt/<feature>`；用 `git worktree list` 查看。
+- 此路径与 `EnterWorktree` 默认的 `.claude/worktrees/` 不同；用该工具时须显式指定路径。
 - 主仓库未提交改动保持原样，不动。
 
 ## 项目定位与技术栈
 - 面向 CD 卖家：按目录号批量查多平台 CD 信息、聚合详情比价、智能搜索 LLM 解析与补全、归档飞书多维表格。
-- TypeScript（strict）+ Electron 三进程（`src/main/`、`src/preload/`、`src/renderer/`、`src/shared/`，IPC）；electron-vite 构建到 `out/`，electron-builder 打包；React 19 + 纯 CSS，无路由与状态管理库。
+- TypeScript（strict）+ Electron 主/预加载/渲染三进程（`src/main/`、`src/preload/`、`src/renderer/`，IPC），`src/shared/` 仅放共享类型与常量；electron-vite 构建到 `out/`，electron-builder 打包；React 19 + 纯 CSS，无路由与状态管理库。
 - 抓取解析用 Puppeteer（`puppeteer-extra` + stealth、`socks-proxy-agent`）、jsdom + `@mozilla/readability`；`scripts/verify-ui.mjs` 用 playwright-core 的 `_electron`。
-- 依赖：`electron-store`（配置）、`electron-updater`、`zxing-wasm`、Node 内置 `http`（LAN 服务）。
+- 运行时依赖 `electron-store`（配置）、`electron-updater`、Node 内置 `http`（LAN 服务）；`zxing-wasm` 是 devDependency，仅 `scripts/build-mobile-zxing.mjs` 构建期生成 `src/main/lan/zxing-wasm.browser.js`。
 
 ## 日志规范
-- 主进程只用 `logger`（`src/main/logger.ts`），禁止 `console.*`。
+- 业务代码只用 `logger`（`src/main/logger.ts`），禁止裸 `console.*`；logger 自身与上述生成物除外。
 - 格式：`logger.debug('module.tag', 'message', { meta })`；级别 `debug < info < warn < error`。
-- 开发默认 `debug`，打包默认 `info`；支持 `--log-level=debug` / `SUPER_CD_LOG_LEVEL`。
+- 默认级别按 `VITE_DEV_SERVER_URL` 判定：开发 `debug`、打包 `info`，初始化前为 `warn`；支持 `--log-level=debug` / `SUPER_CD_LOG_LEVEL`。
 - 脱敏 key/token/cookie，截断长内容。
 - 渲染进程用 `window.electronAPI.log(level, tag, message, meta)`。
 
 ## 测试规范
-- Vitest，测试放 `tests/*.test.ts`；Electron 依赖由 `tests/setup.ts` mock。
+- Vitest，测试匹配 `tests/**/*.test.ts`；Electron 依赖由 `tests/setup.ts` mock（内存态，不落盘）。
 - 纯函数直接单测；网络/浏览器逻辑用 mock。
-- 覆盖率：语句/分支/函数/行 ≥ 70%。
-- 命令：`npm test`、`npm run test:coverage`、`npm run typecheck`。
+- `vitest.config.ts` 已设语句/分支/函数/行 ≥ 70% 门禁；命令 `npm test`、`npm run test:coverage`、`npm run typecheck`。
+- 常用命令：`npm install`、`npm run build`、`./super-cd.sh fresh`（会启动真实应用，先过「配置安全」）。
 - `npm run verify:ui` 不在 `npm test` 内；运行前必读「配置安全」。
 
-## 配置安全（最高优先级）
+## 配置安全（本文件内最高优先级；用户明确要求方可例外）
 
-**策略：只隔离，不覆盖，不自动还原。** 解密失败即等于凭据全丢（`clearInvalidConfig: true` 静默重置全字段）。「覆盖再还原」要多写一次真实配置、多开一个并发窗口：运行中的应用会用内存默认值再次覆盖还原结果，崩溃时没有还原时机，且还原本身依赖已经失败的隔离前提。禁止脚本自动写回真实 `settings.json`；唯一写回路径是下方人工恢复流程。
+**只隔离，不覆盖，不自动还原。** 解密失败即当前生效凭据全丢（`clearInvalidConfig: true` → conf 返回空 store、回落 schema 默认值），原件另存 `settings.json.unrecoverable-<时间戳>` 并 `logger.error` 告警。「覆盖再还原」依赖已失败的隔离前提且多开一个并发写窗口，故禁止会话与脚本自动写回真实 `settings.json`，唯一例外是下方人工恢复流程。
 
-机制：真实配置在 `app.getPath('userData')/settings.json`，AES-256-CBC；密钥由 `os.userInfo().username` + `hostname()` 派生，`SETTINGS_ENCRYPTION_KEY` 可覆盖。`migrateSettingsFile()` 解不开时另存 `.unrecoverable-<时间戳>`，随后 `electron-store` 把整份配置重置为 schema 默认值。文件不带密钥标识，密钥上下文不同即判为损坏。
+机制：真实配置在 `app.getPath('userData')/settings.json`，AES-256-CBC；密钥由 `sha256(username-hostname-super-cd-search)` 前 32 位经 pbkdf2 派生，`SETTINGS_ENCRYPTION_KEY` 可覆盖，另有 legacy 机器 ID 与 `USER/HOSTNAME` 回退；文件不带密钥标识。`migrateSettingsFile()` 模块加载即执行：legacy 密钥能解开就用当前密钥**重加密覆盖原文件**（应用自身唯一的自动写回路径），全解不开才另存 `.unrecoverable-*`。体检脚本独立复算密钥、无回退分支，回退场景判断可能失真。启动真实应用即可能改写真实配置，这是必须隔离的根本原因。
 
 ### 启动 Electron 前
-1. 默认不启动真实应用。用 Vitest mock 或 esbuild + `electron`/`electron-store` stub 的纯 Node 脚本验证主进程逻辑；用户明确要求才可例外。
-2. `pgrep -fl "Super CD Search"`；有实例则要求用户 `Cmd+Q` 完全退出后继续。
-3. `env | grep -iE 'encrypt|settings|electron'`；存在 `SETTINGS_ENCRYPTION_KEY` 则先 `unset`，否则禁止启动。
-4. `npm run check:settings` 记录 `fileSha256` 与 `present`。
-5. 构造 `childEnv`：复制 `process.env`，`delete childEnv.ELECTRON_RUN_AS_NODE`、`delete childEnv.SETTINGS_ENCRYPTION_KEY`，设置隔离 `HOME`。禁止直接透传 `process.env`；只记录剥离的变量名，不记录值。
-6. 把 `--user-data-dir=<repo>/artifacts/ui-profile` 放在 app path（`.`）之前。
-7. 新增启动 Electron 的脚本必须复用 `scripts/verify-ui.mjs` 的隔离与自检逻辑，不得另写一套。
+1. 默认不启动真实应用，用 Vitest mock 或 esbuild + `electron`/`electron-store` stub 验证主进程逻辑。`super-cd.sh fresh` / `super-cd.ps1 fresh` / `npm run dev|preview|start` 均属启动真实应用，同受本节约束。
+2. `pgrep -fl 'Super CD Search|Electron'`（dev 进程名是 `Electron`）；有实例则要求用户 `Cmd+Q` 完全退出。
+3. `env | grep -iE 'encrypt|settings|electron'`；存在 `SETTINGS_ENCRYPTION_KEY` 则禁止启动，或同一条命令内 `unset`（跨 shell 无效，以第 5 条 childEnv 为准）。只记变量名，不记值。
+4. 未设隔离 HOME 时跑 `npm run check:settings`，记录 `fileSha256`（16 位指纹）/ `present` / `status`；脚本用 `homedir()` + 默认 macOS 路径、受 HOME 影响，非 macOS 传 `--user-data-dir=<path>`；`SETTINGS_ENCRYPTION_KEY` 存在时以退出码 2 拒绝判断。
+5. 构造 `childEnv`：复制 `process.env`，`delete childEnv.ELECTRON_RUN_AS_NODE`、`delete childEnv.SETTINGS_ENCRYPTION_KEY`，设置隔离 `HOME`（不改密钥派生）；禁止直接透传 `process.env`。
+6. 所有 Chromium switch（含 `--user-data-dir=<repo>/artifacts/ui-profile`）放在 app path（`.`）之前；现行脚本 `--no-sandbox` 等排在 `.` 之后，按同一逻辑不生效。密钥不受 HOME 影响，隔离唯一有效支点是 `--user-data-dir`，第 7 条自检不可省。
+7. 新增启动 Electron 的脚本必须调用 `scripts/check-settings-health.mjs --json` 复用体检，并逐项对齐 `scripts/verify-ui.mjs` 的 `childEnv` / 参数顺序 / 前后比对，不得另写一套；该脚本无导出，如需 import 应先抽公共模块并让 `verify-ui.mjs` 一并改用。
 
 ### 启动 Electron 后
-8. 用 `app.evaluate(({ app }) => app.getPath('userData'))` 校验等于隔离目录，并确认隔离目录内生成 `settings.json`；任一不符立即抛错退出。
-9. 自检通过后，才允许 `updateSettings` / `setListingAccounts` / 设置面板保存等写配置动作。
-10. 再跑 `npm run check:settings`，比对 `fileSha256`、`present`；哈希变化、`missingCore` 非空、`healthy → unhealthy` 即停止一切写配置动作，转入恢复流程。
+8. `app.evaluate(({ app }) => app.getPath('userData'))` 断言等于隔离目录，并确认隔离目录内生成 `settings.json`；探针为空或不匹配一律抛错退出（现行脚本探针为空时跳过路径断言并记 PASS，需收紧）。
+9. 自检通过前禁止任何写配置动作：设置面板保存、导入备份、`updateSettings` / `setListingAccounts`、LAN 与上架页触发的写入均在内；入口分散在 `ipc/settings.ts`、`settings/backup.ts`、`lan/index.ts` 与多个 renderer 页面，勿把几个名字当白名单。
+10. `verify-ui.mjs` 在 finally 复跑体检比对 `fileSha256` / `present`，变化时只记 FAIL 后退出、不会自动停应用：发现哈希变化或 `present` 减少立即停止一切写配置动作并人工介入。`missingCore` 含 `proxyEnabled` 且 `present` 判非空值，关代理等正常配置也会 `unhealthy`，别单独当损坏判据。
 11. 删临时目录前用 `path.relative` 断言目标在 `<repo>/artifacts/` 内；`rmSync` 绝不指向真实 userData。
 
 ### 排查与输出
-12. 只输出配置结构（键名/长度/是否存在/哈希）。禁止打印明文凭据、密钥、token、cookie。
-13. 排查与恢复脚本放 `/tmp`，不进仓库、不进 git；只读复制 `settings*`。
-14. 保留全部 `settings*.unrecoverable-*` / `before-restore-*`。禁止删除，禁止暴力改密钥覆盖真实配置。
-15. `SETTINGS_ENCRYPTION_KEY` 存在时体检脚本以退出码 2 拒绝判断；先 `unset` 再跑。
+- 只输出配置结构（键名/长度/是否存在/哈希），禁止打印明文凭据、密钥、token、cookie。
+- 排查与恢复脚本放 `/tmp`，不进仓库、不进 git；只读复制 `settings*`。
+- 保留全部 `settings*.unrecoverable-*` 与 `before-restore-*`（后者是人工备份命名）。禁止删除，禁止暴力改密钥覆盖真实配置。
 
 ### 恢复（仅用户明确要求时）
-1. 停止启动应用与冒烟；要求用户 `Cmd+Q` 完全退出真实应用。
-2. 只读复制全部 `settings*` 到 `/tmp`，逐个用当前机器密钥试解密，选**最新可解密且字段最全**的一份（含 `discogsToken` / `feishu` / `apify` / `llm` / `listingAccounts`）；解不开的原件一律保留。
-3. 备份当前 `settings.json`；用当前密钥重新加密、做解密往返自检，再覆盖写回；不删原件。
-4. 提醒用户立刻「导出设置备份」；之后每次配置变更重新导出。
+- 停止启动应用与冒烟；要求用户 `Cmd+Q` 完全退出真实应用。
+- 只读复制全部 `settings*` 到 `/tmp`。优先用设置面板「导入设置备份」的密码备份让应用自己写回（`src/main/settings/backup.ts`），选最新且字段最全的一份（含 `discogsToken` / `feishu` / `apify` / `llm` / `listingAccounts`）；`.unrecoverable-*` 按定义当前与 legacy 密钥都解不开，只保留、不要反复试解，解不开的原件一律保留。
+- 若必须手工写回：先备份当前 `settings.json` 为 `before-restore-*`，再从密码备份取明文、用当前密钥重新加密并做解密往返自检，最后覆盖写回；不删原件。
+- 提醒用户立刻「导出设置备份」；之后每次配置变更重新导出。
