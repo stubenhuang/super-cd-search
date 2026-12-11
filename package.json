@@ -49,7 +49,7 @@
         "zip"
       ],
       "artifactName": "${name}-${version}-${arch}.${ext}",
-      "icon": "build/icon.png"
+      "icon": "src/renderer/public/icon.png"
     },
     "win": {
       "target": [
@@ -73,7 +73,7 @@
         }
       ],
       "artifactName": "${name}-${version}-win.${ext}",
-      "icon": "build/icon.ico"
+      "icon": "src/renderer/public/favicon.ico"
     },
     "nsis": {
       "oneClick": true,
