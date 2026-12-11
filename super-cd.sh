@@ -21,7 +21,9 @@ cmd_fresh() {
   npm run build
 
   info "Starting dev server..."
-  npm run dev
+  # 强制应用 DEBUG 日志：第一个 -- 是 npm 的参数分隔符，第二个 -- 让 electron-vite
+  # 把后续参数透传给 Electron 主进程的 process.argv（cliLogLevel 读取）。
+  npm run dev -- -- --log-level=debug
 }
 
 cmd_mac() {
@@ -59,13 +61,13 @@ Super CD Search - Build Script
 Usage: $(basename "$0") <command>
 
 Commands:
-  fresh    Clean + build + start dev server
+  fresh    Clean + build + start dev server (DEBUG 日志)
   refresh  Alias for fresh
   mac      Build and package as DMG for macOS
   win      Build and package as ZIP for Windows
 
 Examples:
-  $(basename "$0") fresh    # 开发调试
+  $(basename "$0") fresh    # 开发调试（DEBUG 日志）
   $(basename "$0") mac      # 打包 macOS DMG
   $(basename "$0") win      # 打包 Windows ZIP
 EOF
