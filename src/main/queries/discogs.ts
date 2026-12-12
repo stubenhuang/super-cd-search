@@ -8,10 +8,10 @@ import { notFound, withRawItems } from './types'
 import { runPlatformQuery } from './runner'
 import { cacheQueryResult } from './cache'
 import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
+import { DISCOGS_WEB_ORIGIN as DISCOGS_WEB_URL } from '../../shared/platforms'
 import { logger } from '../logger'
 
 const DISCOGS_API_URL = 'https://api.discogs.com'
-const DISCOGS_WEB_URL = 'https://www.discogs.com'
 /** Discogs requires a descriptive User-Agent; requests without one may be rejected. */
 const DISCOGS_USER_AGENT = 'SuperCDSearch/1.0 (+https://github.com/stubenhuang/super-cd-search)'
 

@@ -4,7 +4,7 @@ import { MAX_SEARCH_INPUT_CATALOGS } from '../../shared/search'
 
 type Params = Record<string, string | number>
 
-const zh = {
+export const zh = {
   // App header / chrome
   'panel.input': '输入',
   'panel.results': '结果',

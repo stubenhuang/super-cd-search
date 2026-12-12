@@ -41,3 +41,8 @@ export function isPrivateNetworkUrl(value: string): boolean {
     return true
   }
 }
+
+/** URLs the app may hand to `shell.openExternal`, including renderer IPC links. */
+export function isOpenableExternalUrl(value: unknown): value is string {
+  return isSafeExternalUrl(value) && !isPrivateNetworkUrl(value)
+}

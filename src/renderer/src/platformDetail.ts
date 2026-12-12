@@ -1,5 +1,5 @@
 import type { Platform, QueryResult, RawItem, RawItemValue } from '../../shared/types'
-import { PLATFORMS } from '../../shared/platforms'
+import { DISCOGS_WEB_ORIGIN, PLATFORMS } from '../../shared/platforms'
 import { platformTableImageColumn } from '../../shared/feishu'
 import type { TranslationKey } from './i18n'
 
@@ -15,8 +15,6 @@ export const DETAIL_ROWS_CHUNK = MAX_DETAIL_ROWS - DEFAULT_DETAIL_ROWS
 
 /** External-link protocols accepted by the main process (src/main/security/urls.ts). */
 const SAFE_PROTOCOLS = new Set(['http:', 'https:'])
-/** Same value as DISCOGS_WEB_URL in src/main/queries/discogs.ts; resolves relative `uri` values. */
-const DISCOGS_WEB_ORIGIN = 'https://www.discogs.com'
 const ISO_CURRENCY = /^[A-Za-z]{3}$/
 
 /**
@@ -194,9 +192,15 @@ export function detailPrice(item: RawItem, col: DetailColumn): string {
  */
 export function resolveDetailLink(value: unknown, origin?: string): string | null {
   if (isSafeLink(value)) {
-    if (!origin) return value
     try {
-      return new URL(value).origin === origin ? value : null
+      const url = new URL(value)
+      if (origin) {
+        if (url.hostname.toLowerCase() !== new URL(origin).hostname.toLowerCase()) return null
+        // Discogs links always use https, even if an old cache row says http.
+        if (url.protocol === 'http:') url.protocol = 'https:'
+      }
+      // Return the canonical href so the anchor and openExternal agree.
+      return isSafeLink(url.href) ? url.href : null
     } catch {
       return null
     }

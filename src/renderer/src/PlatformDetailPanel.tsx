@@ -68,8 +68,8 @@ interface PlatformTableProps {
 function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
   const { t } = useI18n()
   const columns = detailColumns(platform)
-  // The table remounts on tab change (key={effectivePlatform}) and on a row-count
-  // change, so progress-driven result updates cannot keep a stale expansion.
+  // The table remounts when the tab or its first-row identity changes, so
+  // progress-driven result updates cannot keep a stale expansion.
   const [limit, setLimit] = useState(DEFAULT_DETAIL_ROWS)
   const effectiveLimit = Math.min(Math.max(limit, DEFAULT_DETAIL_ROWS), items.length, MAX_DETAIL_ROWS)
   const { shown, hidden } = capRows(items, effectiveLimit)
@@ -224,7 +224,7 @@ export function PlatformDetailPanel({ id, catalogNumber, results }: PlatformDeta
             })}
           </div>
           <PlatformTable
-            key={`${effectivePlatform}:${activeItems.length}`}
+            key={`${effectivePlatform}:${activeItems.length}:${String(activeItems[0]?.title ?? activeItems[0]?.name ?? '')}`}
             platform={effectivePlatform}
             items={activeItems}
             panelId={id}

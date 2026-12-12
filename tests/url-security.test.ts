@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { isAllowedRendererNavigation, isPrivateNetworkUrl, isSafeExternalUrl } from '../src/main/security/urls'
+import { isAllowedRendererNavigation, isOpenableExternalUrl, isPrivateNetworkUrl, isSafeExternalUrl } from '../src/main/security/urls'
 
 describe('URL security policy', () => {
+  it('blocks private-network hosts from openExternal', () => {
+    expect(isOpenableExternalUrl('https://example.com/release/1')).toBe(true)
+    expect(isOpenableExternalUrl('http://127.0.0.1:8080/admin')).toBe(false)
+    expect(isOpenableExternalUrl('http://192.168.1.4/image')).toBe(false)
+    expect(isOpenableExternalUrl('http://router.localhost/x')).toBe(false)
+    expect(isOpenableExternalUrl('javascript:alert(1)')).toBe(false)
+    expect(isOpenableExternalUrl(42)).toBe(false)
+  })
   it('only permits normal web URLs for external opening', () => {
     expect(isSafeExternalUrl('https://example.com/release/1')).toBe(true)
     expect(isSafeExternalUrl('http://example.com')).toBe(true)

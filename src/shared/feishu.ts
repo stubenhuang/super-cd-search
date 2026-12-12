@@ -173,11 +173,11 @@ export type FeishuRecordFields = Record<string, FeishuFieldValue>
 
 /**
  * Raw-item key contract of one platform's detail rows. The main process builds
- * smart-search rows from `.smartSearch` (src/main/llm/search-result.ts) and the
- * archive form picks images from these keys; it is NOT the list of columns
- * shown by the renderer's detail table, which has its own four-column
- * projection in src/renderer/src/platformDetail.ts. Per-platform Feishu tables
- * are no longer written.
+ * smart-search rows from `.smartSearch` (src/main/llm/search-result.ts); the
+ * archive form picks images via PLATFORM_TABLE_IMAGE_FIELDS / platformTableImageColumn.
+ * It is NOT the list of columns shown by the renderer's detail table, which
+ * has its own four-column projection in src/renderer/src/platformDetail.ts.
+ * Per-platform Feishu tables are no longer written.
  */
 export const PLATFORM_TABLE_FIELDS: Record<Platform, readonly string[]> = {
   discogs: ['id', 'title', 'catno', 'year', 'format', 'cover_image', 'uri', 'communityHave', 'communityWant'],

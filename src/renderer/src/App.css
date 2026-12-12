@@ -1735,8 +1735,8 @@ html[data-platform='win32'] .app-header {
 
 /* Fixed widths for the narrow columns; the title takes the remaining space. */
 .platform-detail-table .col-title { width: auto; }
-.platform-detail-table .col-image { width: 76px; }
-.platform-detail-table .col-price { width: 130px; font-family: var(--font-mono); }
+.platform-detail-table .col-image { width: 80px; }
+.platform-detail-table .col-price { width: 160px; font-family: var(--font-mono); }
 .platform-detail-table .col-link { width: 110px; }
 
 .detail-link {

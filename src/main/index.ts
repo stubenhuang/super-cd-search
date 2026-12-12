@@ -22,7 +22,7 @@ import { registerLanIpc } from './ipc/lan'
 import { applyLanServer, closeLanServer } from './lan'
 import { initCachePersistence, flushCacheToDisk } from './queries/cache'
 import { prewarmExchangeRates } from './currency'
-import { isAllowedRendererNavigation, isSafeExternalUrl } from './security/urls'
+import { isAllowedRendererNavigation, isOpenableExternalUrl, isSafeExternalUrl } from './security/urls'
 import { TITLE_BAR_OVERLAY_COLORS, TITLE_BAR_OVERLAY_HEIGHT } from '../shared/theme'
 import { LEGACY_SMART_SEARCH_SITES } from '../shared/smart-search'
 import { errorMessage } from '../shared/utils'
@@ -132,9 +132,9 @@ app.whenReady().then(async () => {
 
   // Register shell.openExternal handler
   ipcMain.handle('openExternal', async (_event, url: string) => {
-    if (!isSafeExternalUrl(url)) {
+    if (!isOpenableExternalUrl(url)) {
       logger.warn('main', 'blocked unsafe external URL', { url: String(url).slice(0, 200) })
-      throw new Error('Only HTTP and HTTPS links can be opened')
+      throw new Error('Only public HTTP and HTTPS links can be opened')
     }
     logger.debug('main', 'openExternal called', { url })
     await shell.openExternal(url)

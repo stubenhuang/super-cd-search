@@ -1,8 +1,12 @@
-import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { Platform, QueryResult, RawItem } from '../src/shared/types'
-import { PLATFORMS } from '../src/shared/platforms'
+import { DISCOGS_WEB_ORIGIN, PLATFORMS } from '../src/shared/platforms'
 import { PLATFORM_TABLE_FIELDS, PLATFORM_TABLE_IMAGE_FIELDS, platformTableImageColumn } from '../src/shared/feishu'
+import { zh } from '../src/renderer/src/i18n'
+import { I18nProvider } from '../src/renderer/src/i18n'
+import { PlatformDetailPanel } from '../src/renderer/src/PlatformDetailPanel'
 import {
   DEFAULT_DETAIL_ROWS,
   DETAIL_COLUMN_KINDS,
@@ -104,13 +108,12 @@ describe('detailColumns', () => {
   })
 
   it('labels the four columns with translated Chinese headers, never raw keys', () => {
-    const i18nSource = readFileSync(new URL('../src/renderer/src/i18n.tsx', import.meta.url), 'utf8')
     const headers: Record<DetailColumnKind, string> = {
       title: '标题', image: '图片', price: '价格', link: '跳转链接'
     }
     for (const [kind, header] of Object.entries(headers) as [DetailColumnKind, string][]) {
       expect(DETAIL_COLUMN_LABEL_KEYS[kind]).toBe(`platformDetail.column.${kind}`)
-      expect(i18nSource).toContain(`'platformDetail.column.${kind}': '${header}'`)
+      expect(zh[DETAIL_COLUMN_LABEL_KEYS[kind]]).toBe(header)
     }
     const metadata = ['site', 'confidence', 'stage', 'editionScore', 'itemId',
       'shopName', 'paidCount', 'communityHave', 'communityWant']
@@ -130,10 +133,7 @@ describe('detailColumns', () => {
     expect(column('discogs', 'title').keys).toEqual(['title'])
     expect(column('discogs', 'price').priceKeys).toBeUndefined()
     expect(column('discogs', 'link').keys).toEqual(['uri'])
-    expect(column('discogs', 'link').origin).toBe('https://www.discogs.com')
-    const discogsSource = readFileSync(new URL('../src/main/queries/discogs.ts', import.meta.url), 'utf8')
-    const mainOrigin = /const DISCOGS_WEB_URL = '(https:\/\/[^']+)'/.exec(discogsSource)?.[1]
-    expect(column('discogs', 'link').origin).toBe(mainOrigin)
+    expect(column('discogs', 'link').origin).toBe(DISCOGS_WEB_ORIGIN)
     expect(column('ebay', 'price').priceKeys).toEqual([{ key: 'priceValue', currencyKey: 'priceCurrency' }])
     expect(column('ebay', 'link').keys).toEqual(['itemWebUrl'])
     expect(column('smartSearch', 'title').keys).toEqual(['name', 'title'])
@@ -280,11 +280,15 @@ describe('detailPrice', () => {
 describe('resolveDetailLink / detailLink', () => {
   const origin = 'https://www.discogs.com'
 
-  it('accepts absolute http(s) URLs unchanged', () => {
+  it('canonicalizes absolute http(s) URLs', () => {
     expect(resolveDetailLink('https://example.com/release/1')).toBe('https://example.com/release/1')
-    expect(resolveDetailLink('http://example.com')).toBe('http://example.com')
+    expect(resolveDetailLink('http://example.com')).toBe('http://example.com/')
     // Only relative paths are resolved against the column's origin.
     expect(resolveDetailLink('https://www.discogs.com/release/1', origin))
+      .toBe('https://www.discogs.com/release/1')
+    expect(resolveDetailLink('http://www.discogs.com/release/1', origin))
+      .toBe('https://www.discogs.com/release/1')
+    expect(resolveDetailLink('https:www.discogs.com/release/1', origin))
       .toBe('https://www.discogs.com/release/1')
   })
 
@@ -345,5 +349,46 @@ describe('capRows / nextDetailRowLimit', () => {
     expect(nextDetailRowLimit(20, 20)).toBe(20)
     expect(nextDetailRowLimit(DEFAULT_DETAIL_ROWS, 3)).toBe(3)
     expect(nextDetailRowLimit(0, 0)).toBe(0)
+  })
+})
+
+describe('PlatformDetailPanel collapsed rows', () => {
+  const rows = (count: number): RawItem[] => Array.from({ length: count }, (_, i) => ({
+    title: `商品 ${i + 1}`, priceCNY: 100 + i, url: null, coverUrl: null
+  }))
+
+  const render = (items: RawItem[]): string => renderToStaticMarkup(
+    createElement(I18nProvider, null,
+      createElement(PlatformDetailPanel, {
+        id: 'panel', catalogNumber: 'C', results: [result('taobao', items)]
+      })
+    )
+  )
+
+  const rowCount = (html: string): number => (html.match(/<tr>/g) ?? []).length - 1
+
+  it('renders four Chinese headers and only 8 rows plus an expand button', () => {
+    const html = render(rows(12))
+    expect(html).toContain('标题</th>')
+    expect(html).toContain('图片</th>')
+    expect(html).toContain('价格</th>')
+    expect(html).toContain('跳转链接</th>')
+    expect(rowCount(html)).toBe(8)
+    expect(html).toContain('再显示 4 条')
+    expect(html).toContain('100 CNY')
+    expect(html).not.toContain('收起')
+  })
+
+  it('shows no expand control when the channel has at most 8 rows', () => {
+    const html = render(rows(5))
+    expect(rowCount(html)).toBe(5)
+    expect(html).not.toContain('detail-rows-toggle')
+    expect(html).not.toContain('detail-rows-hint')
+  })
+
+  it('offers only up to the hard cap on very large channels', () => {
+    const html = render(rows(1500))
+    expect(rowCount(html)).toBe(DEFAULT_DETAIL_ROWS)
+    expect(html).toContain(`再显示 ${DETAIL_ROWS_CHUNK} 条`)
   })
 })

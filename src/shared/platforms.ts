@@ -19,6 +19,9 @@ export const PLATFORMS: Platform[] = [
  */
 export const IMAGE_PLATFORMS: Platform[] = ['xianyu']
 
+/** Canonical web origin for Discogs release links built from relative `uri` values. */
+export const DISCOGS_WEB_ORIGIN = 'https://www.discogs.com'
+
 export const PLATFORM_LABELS: Record<Platform, string> = {
   discogs: 'Discogs',
   ebay: 'eBay',
