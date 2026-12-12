@@ -1,4 +1,5 @@
 import { errorMessage } from '../../shared/utils'
+import { normalizeTaobaoListPageUrl } from '../../shared/search-page-urls'
 import { readFileSync, writeFileSync, mkdirSync, unlinkSync, renameSync } from 'fs'
 import { join } from 'path'
 import type { QueryResult, Platform, SmartSearchSite } from '../../shared/types'
@@ -260,7 +261,13 @@ function loadCacheFromDisk(): void {
         continue
       }
       if (Date.now() - entry.fetchedAt <= CACHE_TTL) {
-        queryResultCache.seed(key, entry.value, entry.fetchedAt)
+        // The disk file is user-editable: normalize the captured list URL
+        // before it can reach the renderer or the Feishu resultsJson cell.
+        const value = { ...entry.value }
+        const listUrl = normalizeTaobaoListPageUrl(value.listUrl)
+        if (listUrl) value.listUrl = listUrl
+        else delete value.listUrl
+        queryResultCache.seed(key, value, entry.fetchedAt)
         queryResultsLoaded++
       } else {
         staleSkipped++

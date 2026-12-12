@@ -422,6 +422,7 @@ describe('platformListLinks', () => {
     expect(links.map(link => link.id)).toEqual(['kojima', 'yahooJina', 'ndl'])
     expect(links[0].url).toBe('https://kojimarokuon.com/search/?q=SICP-6480')
     expect(links[1].url).toBe('https://search.yahoo.co.jp/search?p=%22SICP-6480%22')
+    expect(links[1].label).toBe('Yahoo! JAPAN 検索')
     expect(links[2].url).toBe('https://ndlsearch.ndl.go.jp/search?cs=bib&keyword=SICP-6480')
     expect(platformListLinks('smartSearch', 'SICP-6480', [])).toEqual([])
   })
@@ -429,6 +430,9 @@ describe('platformListLinks', () => {
   it('prefers the captured Taobao result page and falls back to the image-search entry', () => {
     const captured: QueryResult = { ...result('taobao', rows), listUrl: 'https://s.taobao.com/search?q=cover' }
     expect(platformListLinks('taobao', 'C', [captured]).map(link => link.url))
+      .toEqual(['https://s.taobao.com/search?q=cover'])
+    // An archived row without listUrl must not hide the live result page.
+    expect(platformListLinks('taobao', 'C', [result('taobao', rows), captured]).map(link => link.url))
       .toEqual(['https://s.taobao.com/search?q=cover'])
     for (const listUrl of [undefined, null, 'https://login.taobao.com/x', 'http://127.0.0.1/x']) {
       expect(platformListLinks('taobao', 'C', [{ ...result('taobao', rows), listUrl }]).map(link => link.url))

@@ -53,18 +53,17 @@ export const SMART_SEARCH_SITE_SEARCH_URLS: Partial<Record<SmartSearchSite, (cat
   ndl: ndlWebSearchUrl
 }
 
-/** Volatile anti-bot / tracking params must not be cached or archived. */
-const VOLATILE_QUERY_KEYS = new Set([
-  'x5secdata', 'x5sec', 'bxsign', 'spm', '_u', 'sign', 'token', 'appkey',
-  't', 'timestamp', 'suid', 'utparam', 'scm', '_'
+/** Only known-stable search params may be cached or archived. */
+const STABLE_QUERY_KEYS = new Set([
+  'q', 'p', 'keyword', 'tab', 'page', 'sort', 'cs', 'type', 'cat'
 ])
 const TAOBAO_API_HOSTS = new Set(['h5api.m.taobao.com', 'h5api.m.tmall.com'])
 
-/** Drop volatile pairs without re-encoding the remaining query bytes. */
-function stripVolatileQuery(raw: string): string {
+/** Keep stable pairs without re-encoding the remaining query bytes. */
+function keepStableQuery(raw: string): string {
   return raw.split('&').filter(pair => {
     const key = pair.split('=')[0]
-    try { return !VOLATILE_QUERY_KEYS.has(decodeURIComponent(key).toLowerCase()) } catch { return false }
+    try { return STABLE_QUERY_KEYS.has(decodeURIComponent(key).toLowerCase()) } catch { return false }
   }).join('&')
 }
 
@@ -78,7 +77,7 @@ export function normalizeTaobaoListPageUrl(raw: unknown): string | null {
   if (!isOpenableExternalUrl(raw)) return null
   try {
     const parsed = new URL(raw)
-    if (parsed.username || parsed.password) return null
+    if (parsed.username || parsed.password || parsed.protocol !== 'https:' || parsed.port) return null
     const host = parsed.hostname.toLowerCase().replace(/\.+$/, '')
     if (host.startsWith('login.') || TAOBAO_API_HOSTS.has(host)) return null
     const isTaobaoHost = host === 'taobao.com' || host.endsWith('.taobao.com') ||
@@ -88,7 +87,7 @@ export function normalizeTaobaoListPageUrl(raw: unknown): string | null {
     if (/\/login|\/item\.|\/member|\/api\//.test(parsed.pathname.toLowerCase())) return null
     // Hash-routed queries can carry the same tokens; reject instead of guessing.
     if (parsed.hash) return null
-    const query = stripVolatileQuery(parsed.search.replace(/^\?/, ''))
+    const query = keepStableQuery(parsed.search.replace(/^\?/, ''))
     parsed.search = ''
     const cleaned = parsed.href + (query ? `?${query}` : '')
     return isOpenableExternalUrl(cleaned) ? cleaned : null

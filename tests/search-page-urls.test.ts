@@ -97,14 +97,18 @@ describe('normalizeTaobaoListPageUrl', () => {
       'http://localhost/x', 'http://192.168.1.4/admin', 'http://127.0.0.1:8080/x',
       'https://login.taobao.com/member/login.jhtml', 'https://login.m.tmall.com/x',
       'https://user:pass@s.taobao.com/x', 'https://s.taobao.com.evil.example/x',
+      'http://s.taobao.com/search?q=cover', 'https://s.taobao.com:8080/search?q=cover',
       `https://s.taobao.com/${'x'.repeat(5000)}`
     ]
     for (const value of rejected) expect(normalizeTaobaoListPageUrl(value)).toBeNull()
   })
 
-  it('strips volatile params and rejects non-list pages', () => {
+  it('keeps only stable params and rejects non-list pages', () => {
     expect(normalizeTaobaoListPageUrl(
       'https://s.taobao.com/search?q=cover&x5secdata=abc&spm=a1.b2&_u=xyz')).toBe(
+      'https://s.taobao.com/search?q=cover')
+    expect(normalizeTaobaoListPageUrl(
+      'https://s.taobao.com/search?q=cover&x5step=1&_tb_token_=abc&ttid=xyz')).toBe(
       'https://s.taobao.com/search?q=cover')
     expect(normalizeTaobaoListPageUrl('https://www.tmall.com/list.htm?spm=x')).toBe(
       'https://www.tmall.com/list.htm')

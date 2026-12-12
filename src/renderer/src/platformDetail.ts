@@ -1,6 +1,6 @@
 import type { Platform, QueryResult, RawItem, RawItemValue, SmartSearchSite } from '../../shared/types'
 import { DISCOGS_WEB_ORIGIN, PLATFORMS, PLATFORM_LABELS } from '../../shared/platforms'
-import { SMART_SEARCH_SITES, SMART_SEARCH_SITE_LABELS } from '../../shared/smart-search'
+import { SMART_SEARCH_SITES, SMART_SEARCH_SITE_LIST_LABELS } from '../../shared/smart-search'
 import { TAOBAO_IMAGE_SEARCH_URL } from '../../shared/taobao-search'
 import {
   SMART_SEARCH_SITE_SEARCH_URLS,
@@ -69,12 +69,20 @@ export function platformListLinks(
       for (const site of SMART_SEARCH_SITES) {
         const searchUrl = SMART_SEARCH_SITE_SEARCH_URLS[site]
         if (!sites.includes(site) || !searchUrl) continue
-        links.push({ id: site, label: SMART_SEARCH_SITE_LABELS[site], url: searchUrl(catalogNumber) })
+        links.push({ id: site, label: SMART_SEARCH_SITE_LIST_LABELS[site], url: searchUrl(catalogNumber) })
       }
       break
     case 'taobao': {
-      const result = results.find(r => r.platform === 'taobao')
-      const url = normalizeTaobaoListPageUrl(result?.listUrl) ?? TAOBAO_IMAGE_SEARCH_URL
+      let url = TAOBAO_IMAGE_SEARCH_URL
+      // Merged results can hold an archived row before the live one.
+      for (const row of results) {
+        if (row.platform !== 'taobao') continue
+        const captured = normalizeTaobaoListPageUrl(row.listUrl)
+        if (captured) {
+          url = captured
+          break
+        }
+      }
       links.push({ id: 'taobao', label: PLATFORM_LABELS.taobao, url })
       break
     }
