@@ -176,6 +176,23 @@ export async function doSync(
     // Covers columns created by the user in the Feishu UI (ensureFields had
     // nothing to add) as well as the callback's partial-failure case.
     resetArchiveFieldSetIfStale(new Set(types.keys()))
+    // Fail before any cover upload when a user-entered column cannot be written;
+    // otherwise the batch would leave orphaned Feishu attachments. The
+    // app-maintained timestamp is optional: skip it with a warning instead.
+    let skipTimestamp = false
+    for (const name of [FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, FEISHU_QUANTITY_FIELD]) {
+      const type = types.get(name)
+      if (type === undefined || type === FEISHU_FIELD_TYPE_NUMBER || type === FEISHU_FIELD_TYPE_TEXT) continue
+      const label = name === FEISHU_PRICE_CNY_FIELD ? '国内价格'
+        : name === FEISHU_PRICE_USD_FIELD ? '国际价格' : FEISHU_QUANTITY_FIELD
+      throw new Error(`飞书「${label}」列不是数字或文本列，无法写入；请把该列改成数字或文本列后重试`)
+    }
+    const timestampType = types.get(FEISHU_LAST_UPDATED_FIELD)
+    if (timestampType !== undefined && timestampType !== FEISHU_FIELD_TYPE_NUMBER &&
+        timestampType !== FEISHU_FIELD_TYPE_TEXT) {
+      skipTimestamp = true
+      logger.warn('feishu', 'skipped automatic timestamp column', { type: timestampType })
+    }
     report('lookup', 45)
     const catalogNumbers = list.map(row => row.catalogNumber)
     const ids = await findRecordIds(settings, catalogNumbers)
@@ -250,28 +267,18 @@ export async function doSync(
       }
       const fields = applyImageDecision(base, FEISHU_IMAGE_FIELD, decision)
       // A hand-created number column may still be text; Feishu rejects a number
-      // there, so write a string instead. Any other column type (formula, select,
-      // …) cannot accept user-entered values: fail with an actionable message
-      // rather than reporting success while silently discarding them. The
-      // app-maintained timestamp is optional, so it is simply not written.
+      // there, so write a string instead. Non-writable user columns were
+      // rejected above, before this loop; only the optional timestamp remains.
       for (const name of [
         FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD,
         FEISHU_QUANTITY_FIELD, FEISHU_LAST_UPDATED_FIELD
       ]) {
         const value = fields[name]
         if (typeof value !== 'number') continue
-        const type = types.get(name)
-        // No type means ensureFields had nothing to report; keep the number as-is.
-        if (type === undefined || type === FEISHU_FIELD_TYPE_NUMBER) continue
-        if (type === FEISHU_FIELD_TYPE_TEXT) {
+        if (name === FEISHU_LAST_UPDATED_FIELD && skipTimestamp) {
+          delete fields[name]
+        } else if (types.get(name) === FEISHU_FIELD_TYPE_TEXT) {
           fields[name] = String(value)
-          continue
-        }
-        delete fields[name]
-        if (name !== FEISHU_LAST_UPDATED_FIELD) {
-          const label = name === FEISHU_PRICE_CNY_FIELD ? '国内价格'
-            : name === FEISHU_PRICE_USD_FIELD ? '国际价格' : FEISHU_QUANTITY_FIELD
-          throw new Error(`飞书「${label}」列不是数字或文本列，无法写入；请把该列改成数字列后重试`)
         }
       }
       const recordId = ids.get(row.catalogNumber)

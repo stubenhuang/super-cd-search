@@ -198,6 +198,7 @@ export function ArchiveModal({
   /** Every user change marks the form as edited and is saved as a draft. */
   const applyForm = useCallback((updater: (prev: ArchiveFormValues) => ArchiveFormValues) => {
     editedRef.current = true
+    setError(null)
     setForm(updater)
   }, [])
 
@@ -268,7 +269,6 @@ export function ArchiveModal({
   }, [isOpen, onClose, preview, closePreview])
 
   const setField = useCallback((key: 'name' | 'artist' | 'condition' | 'priceCNY' | 'priceUSD' | 'quantity' | 'stockLocation', value: string) => {
-    setError(null)
     applyForm(prev => ({
       ...prev,
       [key]: value,

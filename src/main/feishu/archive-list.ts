@@ -128,7 +128,7 @@ export function parseArchiveRecordCore(
     priceCNY: parseNumericCell(fields[FEISHU_PRICE_CNY_FIELD]),
     priceUSD: parseNumericCell(fields[FEISHU_PRICE_USD_FIELD]),
     quantity: parseNumericCell(fields[FEISHU_QUANTITY_FIELD]),
-    lastUpdated: parseNumericCell(fields[FEISHU_LAST_UPDATED_FIELD], false),
+    lastUpdated: parseNumericCell(fields[FEISHU_LAST_UPDATED_FIELD]),
     listed: parseListedFlag(fields[FEISHU_LISTED_FIELD]),
     recordId: record.record_id || null
   }

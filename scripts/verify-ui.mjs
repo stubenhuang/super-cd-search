@@ -1598,6 +1598,11 @@ try {
   await window.locator('.listing-workspace-nav .listing-nav-btn').first().click()
   check('上一张回到 TWSA-1137',
     (await window.locator('.listing-detail-catalog').innerText()) === 'TWSA-1137')
+  // The detail IPC resolves after the catalog label changes; wait for the real row.
+  await window.waitForFunction(
+    () => document.querySelector('.listing-quantity-row')?.textContent?.includes('3') === true,
+    undefined, { timeout: 10000 }
+  )
 
   const copyLabels = await window.locator('.listing-copy-actions button').allTextContents()
   check('复制区只剩标题 / 详情两个按钮',

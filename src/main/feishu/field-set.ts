@@ -68,8 +68,9 @@ export function resetArchiveFieldSet(): void {
 }
 
 /**
- * Drop the snapshot when the real column set changed outside this process
- * (e.g. a column added in the Feishu UI). `names` comes from a fresh listFields.
+ * Drop the snapshot when a write path's fresh listFields shows a different
+ * column set (e.g. a column added in the Feishu UI before 入库). Read paths keep
+ * the TTL cache, so such an outside change can still take up to one TTL to show.
  */
 export function resetArchiveFieldSetIfStale(names: ReadonlySet<string>): boolean {
   if (!snapshot) return false

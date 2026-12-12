@@ -444,7 +444,9 @@ describe('manual 入库 number columns', () => {
     const result = await syncToFeishu({ rows: [{ ...oneRow('A'), manual }] })
     expect(result.status).toBe('error')
     expect(result.message).toContain('「数量」列')
+    expect(result.message).toContain('数字或文本列')
     expect(mockBatchCreate).not.toHaveBeenCalled()
+    expect(mockDecideImageValue).not.toHaveBeenCalled()
   })
 
   it('silently skips an automatic 最后更新时间 column', async () => {
