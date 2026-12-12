@@ -7,6 +7,11 @@
 - 在 worktree 内开发、提交、验证（`npm run typecheck` / `npm test`，两者独立，CI 不代跑），再合并回 `main`。
 - 合并回 `main` 前调用 `code-review` skill 审查改动：显式指定分支与深度（如 `/code-review <feature> --max-findings default`），以 `AGENTS.md` 为约定清单（本仓库无 `CLAUDE.md`，skill 不会自动检查它）；勿用裸调用，默认 base `origin/HEAD` 可能滞后于本地 `main` 而审查到空 diff。
 - 修复审查发现的问题后重跑 `npm run typecheck` / `npm test` 并对最终 HEAD 复审，确认审查、验证与待合并的是同一个提交，再合并。
+- 合并回 `main` 的触发条件：`git merge <feature>` 由主仓库 `.claude/settings.json` 的 `PreToolUse` hook 硬拦截，无跳过开关；只有 `../super-cd-search_wt/<feature>/artifacts/ui-verify-stamp.json` 的 `headSha` / `branch` / `repoRoot` 与待合并 HEAD 及该 worktree 一致，且 `exitCode` / `healthOk` / `isolatedUserDataOk` / `mockDataOnly` 全通过才放行，否则拒绝并提示重跑冒烟。
+- 冒烟只在 worktree 内做：先按「配置安全」完成人工确认（`pgrep` / `env` / 用户 `Cmd+Q` 与明确要求），再跑 `npm run verify:ui`；输入只能是隔离 profile 的 mock 数据（种子缓存、占位配置、IPC 桩），禁止把真实 userData 配置或凭据当测试输入。凭证由 `scripts/verify-ui.mjs` 的 finally 写出，启动前与失败时作废旧凭证。
+- 复审最终 HEAD 时一并复核凭证 `headSha`：审查、`npm run typecheck` / `npm test`、冒烟必须指向同一个提交；`git commit --amend`、rebase 或任何 HEAD 变化后必须重新人工确认并重跑 `npm run verify:ui`，凭证不能跨 HEAD 复用。
+- 门禁脚本 `scripts/check-merge-ui-smoke.mjs` 只读 git 元数据与 worktree 的 `artifacts/` 凭证，不启动 Electron、不跑体检、不读也不写真实 `settings.json`；hook 不代替也不豁免「配置安全」的人工确认要求。
+- `.claude/settings.json` 被 `.gitignore:53` 忽略、不进任何分支与 worktree；换机器或新 clone 需按 `update-config` skill 重装 hook 并用 `jq` 校验，`code-review` skill 看不到它，须人工复核配置。
 - 收尾：`git worktree remove ../super-cd-search_wt/<feature>`；用 `git worktree list` 查看。
 - 此路径与 `EnterWorktree` 默认的 `.claude/worktrees/` 不同；用该工具时须显式指定路径。
 - 主仓库未提交改动保持原样，不动。
@@ -29,7 +34,9 @@
 - 纯函数直接单测；网络/浏览器逻辑用 mock。
 - `vitest.config.ts` 已设语句/分支/函数/行 ≥ 70% 门禁；命令 `npm test`、`npm run test:coverage`、`npm run typecheck`。
 - 常用命令：`npm install`、`npm run build`、`./super-cd.sh fresh`（会启动真实应用，先过「配置安全」）。
-- `npm run verify:ui` 不在 `npm test` 内；运行前必读「配置安全」。
+- `npm run verify:ui` 不在 `npm test` 内；运行前必读「配置安全」，只在 worktree 内取得用户明确的人工确认后运行，成功后才生成 `artifacts/ui-verify-stamp.json`。
+- 合并门禁的触发条件（勿删）：主仓库 `main` 上每次 `git merge <feature>` 前，`PreToolUse` hook 自动检查该 worktree 的冒烟凭证；凭证缺失、schema / HEAD / 分支 / `repoRoot` 不符或 `exitCode` 非 0 一律拒绝，不允许跳过；操作顺序见「分支与 worktree 约定」。
+- 门禁自身用 `tests/merge-ui-smoke.test.ts` 覆盖：合成 stdin 子进程调 `scripts/check-merge-ui-smoke.mjs`、临时 git 仓与合成凭证，不启动 Electron、不读真实配置；`npm test` 不代跑 hook 配置，配置按 `update-config` skill 流程用 `jq` / pipe-test / sentinel 验证后清理。
 
 ## 配置安全（本文件内最高优先级；用户明确要求方可例外）
 
@@ -53,6 +60,7 @@
 11. 删临时目录前用 `path.relative` 断言目标在 `<repo>/artifacts/` 内；`rmSync` 绝不指向真实 userData。
 
 ### 排查与输出
+- 第 4/10 条的只读体检是防覆盖探针、不是测试输入：其结构输出不得作为冒烟输入、不得写入合并凭证；合并门禁 hook 不调用体检、不读真实 `settings.json`。真实配置若发生漂移，按本节人工介入处理，不由合并门禁推断或代劳。
 - 只输出配置结构（键名/长度/是否存在/哈希），禁止打印明文凭据、密钥、token、cookie。
 - 排查与恢复脚本放 `/tmp`，不进仓库、不进 git；只读复制 `settings*`。
 - 保留全部 `settings*.unrecoverable-*` 与 `before-restore-*`（后者是人工备份命名）。禁止删除，禁止暴力改密钥覆盖真实配置。
