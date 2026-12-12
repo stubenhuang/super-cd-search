@@ -14,7 +14,7 @@ import { downloadImage } from '../image'
 import { broadcastToWindows } from '../window-broadcast'
 import { loadArchivedFoundResults } from '../feishu/archived'
 import { getSetting } from '../settings'
-import { beginPhaseOne, drainTaobaoQueue, endPhaseOne } from '../taobao-search/queue'
+import { beginPhaseOne, beginTaobaoBatch, drainTaobaoQueue, endPhaseOne } from '../taobao-search/queue'
 import { onTaobaoBatchEnd } from '../taobao-search/risk'
 import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
 import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
@@ -311,6 +311,8 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
   }
   abortController = new AbortController()
   const signal = abortController.signal
+  // Only a fresh batch may retry Taobao after a skipped verification.
+  beginTaobaoBatch()
 
   batchQueryRunning = true
   try {

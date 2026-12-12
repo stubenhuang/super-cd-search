@@ -429,7 +429,7 @@ const zh = {
   'taobaoRisk.desc.login': '淘宝拍立淘使用独立的本地会话分区，首次使用请在右侧页面扫码登录。登录成功后会自动关闭本窗口并继续搜索。',
   'taobaoRisk.desc.challenge': '淘宝触发了滑块或安全验证，请在右侧页面手动完成。检测到正常搜索结果后会自动关闭本窗口并恢复队列。',
   'taobaoRisk.verifying': '正在确认验证结果…',
-  'taobaoRisk.cancel': '跳过本次搜索'
+  'taobaoRisk.cancel': '跳过本批次淘宝验证'
 }
 
 export type TranslationKey = keyof typeof zh

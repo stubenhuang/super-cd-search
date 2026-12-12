@@ -41,7 +41,8 @@ export function queryTaobao(
         textResults: textResults.length
       })
       // Cache hits never occupy the serial queue; the view itself is global.
-      return enqueueTaobaoJob(() => runTaobaoSearch(ctx, runSignal), runSignal)
+      // The catalog number lets the risk dialog show which lookup is waiting.
+      return enqueueTaobaoJob(() => runTaobaoSearch(ctx, runSignal), runSignal, catalogNumber)
     }
   })
 }

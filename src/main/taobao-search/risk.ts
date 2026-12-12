@@ -12,17 +12,18 @@ import {
 import { broadcastToWindows } from '../window-broadcast'
 import { createAbortError } from '../browser/abort'
 import { setListingOverlayReason } from '../listing/browser-shell'
-import { pauseTaobaoQueue, resumeTaobaoQueue } from './queue'
+import {
+  blockTaobaoQueue,
+  currentTaobaoCatalog,
+  isTaobaoQueueBlocked,
+  pauseTaobaoQueue,
+  resumeTaobaoQueue
+} from './queue'
+import { TaobaoChallengeError } from './challenge'
 import { logger } from '../logger'
 import type { ResponseMeta } from './capture'
 
-/** A job that hit manual verification returns `status:'challenge'` (never cached). */
-export class TaobaoChallengeError extends Error {
-  constructor(message = '淘宝搜索需要登录或滑动验证') {
-    super(message)
-    this.name = 'TaobaoChallengeError'
-  }
-}
+export { TaobaoChallengeError }
 
 export interface RiskViewAdapter {
   setVisibleRect(bounds: TaobaoViewBounds | null): void
@@ -87,7 +88,7 @@ function startLoginPoll(): void {
       // Stop polling: repeated reports would keep postponing the quiet window.
       if (loginPollTimer) clearInterval(loginPollTimer)
       loginPollTimer = undefined
-      reportNormalTaobaoResponse({}, true)
+      reportNormalTaobaoResponse()
     }).catch(() => {})
   }, 1500)
 }
@@ -102,6 +103,9 @@ function finalize(phase: TaobaoRiskPhase, reason: TaobaoRiskEvent['reason'], mes
   logger.info('taobao.risk', 'risk state finalized', { phase, reason })
   emit()
   wakeRecoveryWaiters(phase === 'done' ? null : new TaobaoChallengeError(message ?? '淘宝验证未完成'))
+  // Skipping/expiring a verification ends Taobao for this batch: the remaining
+  // catalogs must be rejected by the queue instead of reopening this dialog.
+  if (phase === 'cancelled' || phase === 'timeout') blockTaobaoQueue(phase, message)
   resumeTaobaoQueue()
 }
 
@@ -166,16 +170,27 @@ export function setTaobaoRiskBounds(value: unknown): boolean {
 }
 
 export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogNumber?: string | null }): void {
+  // The hidden view can keep emitting navigation/response signals after a
+  // skipped verification. A terminal phase would otherwise reopen the dialog.
+  if (isTaobaoQueueBlocked()) {
+    logger.debug('taobao.risk', 'risk signal ignored after batch skip', { kind })
+    return
+  }
   // A terminal phase is the end of the previous dialog, not an active one:
   // allow a later batch to raise a fresh login/challenge dialog.
   if (state.phase !== 'idle' && !TERMINAL_PHASES.includes(state.phase)) {
     // A repeated signal while the dialog is open restarts the quiet window.
-    lastRiskAt = Date.now()
+    // Login-page responses are expected during a QR scan; letting them refresh
+    // the quiet window would postpone the authoritative cookie recovery.
+    if (state.reason !== 'login') lastRiskAt = Date.now()
     // Login is more specific than a slider: switch the dialog text so the user
     // knows to scan the QR code instead of looking for a captcha.
     if (kind === 'login' && state.phase !== 'login') {
       state = { ...state, phase: 'login', reason: 'login', message: '请扫码登录淘宝账号' }
       emit()
+      // QR-code login finishes via XHR with no navigation, so a promoted
+      // slider dialog needs the cookie poll as its only recovery signal.
+      startLoginPoll()
     }
     return
   }
@@ -186,18 +201,21 @@ export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogN
   state = {
     phase,
     reason: kind,
-    catalogNumber: meta?.catalogNumber ?? null,
+    catalogNumber: meta?.catalogNumber ?? currentTaobaoCatalog(),
     message: kind === 'login' ? '请扫码登录淘宝账号' : '请手动完成滑动验证'
   }
   logger.warn('taobao.risk', 'risk signal detected', {
-    kind, host: meta?.url ? hostOf(meta.url) : undefined, markers: TAOBAO_RISK_MARKERS.length
+    kind, host: meta?.url ? hostOf(meta.url) : undefined,
+    catalogNumber: state.catalogNumber, markers: TAOBAO_RISK_MARKERS.length
   })
   rejectGuards(state.message ?? '淘宝搜索需要登录或滑动验证')
   pauseTaobaoQueue()
   setListingOverlayReason('taobao-risk', true)
   if (bounds) adapter?.setVisibleRect(bounds)
   emit()
-  startLoginPoll()
+  // Only login dialogs rely on the authoritative lgc cookie poll; a slider
+  // must recover from a real 拍立淘 response, not from an existing login cookie.
+  if (state.reason === 'login') startLoginPoll()
   timeoutTimer = setTimeout(() => {
     if (state.phase === 'idle' || state.phase === 'done') return
     rejectGuards('淘宝验证超时')
@@ -205,18 +223,36 @@ export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogN
   }, TAOBAO_RISK_TIMEOUT_MS)
 }
 
-/** A normal 拍立淘 result response (or leaving the login domain) starts recovery. */
-export function reportNormalTaobaoResponse(_meta?: Partial<ResponseMeta>, loggedIn = false): void {
-  if (state.phase === 'idle' || state.phase === 'done' || state.phase === 'cancelled' || state.phase === 'timeout') return
-  if (!loggedIn && adapter?.isLoginUrl()) return
+/**
+ * A normal 拍立淘 result response (or a navigation / QR poll) starts recovery.
+ * A login dialog recovers only when the authoritative lgc cookie is present:
+ * leaving the login domain is not proof that the QR scan succeeded.
+ */
+export function reportNormalTaobaoResponse(_meta?: Partial<ResponseMeta>): void {
+  if (state.phase === 'idle' || TERMINAL_PHASES.includes(state.phase)) return
+  const needsCookie = state.reason === 'login'
+  if (!needsCookie && adapter?.isLoginUrl()) return
   const atGeneration = generation
   if (recoveryTimer) clearTimeout(recoveryTimer)
   recoveryTimer = setTimeout(() => {
-    if (generation !== atGeneration) return
-    if (Date.now() - lastRiskAt < TAOBAO_RECOVERY_QUIET_MS) return
-    if (!loggedIn && adapter?.isLoginUrl()) return
-    finalize('done', 'recovered', '验证完成，继续淘宝搜索')
+    void confirmRecovery(atGeneration, needsCookie).catch(() => {})
   }, TAOBAO_RECOVERY_QUIET_MS)
+}
+
+async function confirmRecovery(atGeneration: number, needsCookie: boolean): Promise<void> {
+  if (generation !== atGeneration) return
+  if (Date.now() - lastRiskAt < TAOBAO_RECOVERY_QUIET_MS) return
+  if (TERMINAL_PHASES.includes(state.phase)) return
+  if (needsCookie) {
+    if (!adapter) return
+    let loggedIn = false
+    try { loggedIn = await adapter.isLoggedIn() } catch { return }
+    // A fresh risk signal or the 5-minute timeout may win while the cookie
+    // lookup is in flight; never overwrite those states with "recovered".
+    if (generation !== atGeneration || TERMINAL_PHASES.includes(state.phase)) return
+    if (!loggedIn) return
+  } else if (adapter?.isLoginUrl()) return
+  finalize('done', 'recovered', '验证完成，继续淘宝搜索')
 }
 
 export function cancelTaobaoRisk(reason: 'cancel' | 'timeout' | 'abort'): void {
