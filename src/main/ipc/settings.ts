@@ -1,9 +1,8 @@
 import { ipcMain } from 'electron'
 import { getSettings, getSetting, setSetting, updateSettings, PUBLIC_SETTING_KEYS, type Settings } from '../settings'
 import { clearSearchCache } from '../queries/cache'
-import { clearReleaseCache, clearDiscogsBarcodeCache } from '../queries/discogs'
+import { clearReleaseCache } from '../queries/discogs'
 import { clearItemDetailsCache } from '../queries/ebay'
-import { clearBarcodeResolutionCache } from '../barcode/resolver'
 import { exportSettingsBackup, importSettingsBackup } from '../settings/backup'
 import { normalizeConditionHistory, recordCondition } from '../../shared/conditionHistory'
 import { invalidateListingArchive } from '../feishu/archive-cache'
@@ -51,8 +50,6 @@ export function registerSettingsIpc(): void {
   ipcMain.handle('clearSearchCache', () => {
     clearSearchCache()
     clearReleaseCache()
-    clearDiscogsBarcodeCache()
-    clearBarcodeResolutionCache()
     clearItemDetailsCache()
     invalidateListingArchive('cache-clear')
   })

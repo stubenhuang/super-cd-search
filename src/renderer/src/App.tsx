@@ -1,9 +1,8 @@
 import React, { useState, useCallback, useEffect, useId, useMemo, useRef } from 'react'
-import type { BatchQueryProgressEvent, QueryResult, Platform, DisplayCurrency, BatchQueryResult, LanCatalogAddedEvent, LanSearchState, LanSearchPhase, FeishuManualFields } from './electron-api'
+import type { BatchQueryProgressEvent, QueryResult, Platform, DisplayCurrency, BatchQueryResult, FeishuManualFields } from './electron-api'
 import { SearchSourceSelect } from './SearchSourceSelect'
 import { SettingsPanel } from './Settings'
 import type { SectionKey } from './Settings'
-import { LanPanel } from './LanPanel'
 import { ArchiveModal } from './ArchiveModal'
 import type { ArchiveFormValues } from './archiveForm'
 import { putDraft, draftFormFor, draftKeyToClear, type ArchiveDraft } from './archiveDraft'
@@ -135,10 +134,6 @@ function App() {
   const { t } = useI18n()
   const [input, setInput] = useState('')
   const [error, setError] = useState<string | null>(null)
-  /** Phone-added catalog toast only; 入库 outcomes live in the results header. */
-  const [mobileNotice, setMobileNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
-  const mobileNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
   /** Session-only, capped history of background 入库 tasks (newest first). */
   const [syncHistory, setSyncHistory] = useState<SyncHistoryEntry[]>([])
 
@@ -158,7 +153,6 @@ function App() {
   }, [])
   /** Section the settings panel jumps to when it opens (deep links). */
   const [settingsSection, setSettingsSection] = useState<SectionKey>('api')
-  const [showLanPanel, setShowLanPanel] = useState(false)
   const cancelledRef = useRef(false)
   const [isCancelling, setIsCancelling] = useState(false)
   const [searchPlatforms, setSearchPlatforms] = useState<Platform[]>(DEFAULT_SEARCH_PLATFORMS)
@@ -256,7 +250,6 @@ function App() {
     }
 
     setError(null)
-    void window.electronAPI.setLanSearchAvailability(false).catch(() => {})
     setIsLoading(true)
     setProgressStatus(new Map())
     setCompletedCatalogs(new Set())
@@ -292,63 +285,6 @@ function App() {
     setIsCancelling(true)
     await window.electronAPI.cancelBatchQuery()
   }, [])
-
-  useEffect(() => {
-    return () => {
-      if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
-    }
-  }, [])
-
-  // Report whether the desktop search controls are idle to the LAN server.
-  // Phone barcode submissions are rejected while a search is in progress
-  // (checked again in the main process right before writing).
-  useEffect(() => {
-    const available = !isLoading && !isCancelling
-    void window.electronAPI.setLanSearchAvailability(available).catch(() => {})
-    return () => {
-      void window.electronAPI.setLanSearchAvailability(false).catch(() => {})
-    }
-  }, [isLoading, isCancelling])
-
-  // Numbers added from the phone are appended to the search box (deduplicated).
-  useEffect(() => {
-    const handleCatalogAdded = (...args: unknown[]) => {
-      const data = args[0] as LanCatalogAddedEvent
-      const catalogNumber = normalizeCatalogNumber(data?.catalogNumber || '')
-      if (!catalogNumber) return
-
-      setInput(prev => {
-        const existing = parseCatalogNumbers(prev)
-        if (existing.includes(catalogNumber)) return prev
-        if (existing.length >= MAX_SEARCH_INPUT_CATALOGS) return prev
-        const base = prev.trimEnd()
-        return base ? `${base}\n${catalogNumber}` : catalogNumber
-      })
-      setMobileNotice({ kind: 'success', text: t('mobile.addedToast', { catalogNumber }) })
-      if (mobileNoticeTimerRef.current) clearTimeout(mobileNoticeTimerRef.current)
-      mobileNoticeTimerRef.current = setTimeout(() => setMobileNotice(null), 4000)
-    }
-
-    return window.electronAPI.receive('lan:catalog-added', handleCatalogAdded)
-  }, [parseCatalogNumbers, t])
-
-  // Phone edits to the search box replace the desktop input. The desktop keeps
-  // owning validation (shared catalog limit, error text); the outcome is reflected
-  // back to the phone through the search state snapshot.
-  useEffect(() => {
-    return window.electronAPI.receive('lan:input-changed', (...args: unknown[]) => {
-      const text = typeof args[0] === 'string' ? args[0] : ''
-      handleInputChange(text)
-    })
-  }, [handleInputChange])
-
-  // Phone-triggered remote search runs the exact same pipeline as the desktop
-  // search button (state machine and progress included).
-  useEffect(() => {
-    return window.electronAPI.receive('lan:search-requested', () => {
-      void handleSearch()
-    })
-  }, [handleSearch])
 
   useEffect(() => {
     const handleProgress = (...args: unknown[]) => {
@@ -398,12 +334,6 @@ function App() {
   const hasProgress = completedCatalogs.size > 0 || progressStatus.size > 0
   const catalogNumbers = useMemo(() => parseCatalogNumbers(input), [input, parseCatalogNumbers])
 
-  // Keep the LAN barcode service aware of how many numbers are already in the
-  // input so phone scans are rejected when the shared catalog limit is reached.
-  useEffect(() => {
-    void window.electronAPI.setLanSearchCatalogCount(catalogNumbers.length).catch(() => {})
-  }, [catalogNumbers.length])
-
   const progressPlatforms = activePlatforms
   const progressCatalogs = catalogNumbers
   const totalCount = catalogOrder.length || catalogNumbers.length || 0
@@ -415,48 +345,6 @@ function App() {
   const completedCount = completedCatalogs.size
 
   const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
-
-  // Snapshot of the desktop search state machine, pushed to the LAN server so
-  // the phone can mirror the search box and follow a remotely triggered run.
-  const lanSearchState = useMemo<LanSearchState>(() => {
-    let phase: LanSearchPhase = 'idle'
-    if (isLoading || isCancelling) phase = 'searching'
-    else if (results.size > 0) phase = 'done'
-
-    const progress = progressCatalogs.map(catalogNumber => ({
-      catalogNumber,
-      platforms: progressPlatforms.map(platform => ({
-        platform,
-        status: progressByCatalog.get(catalogNumber)?.get(platform) ?? 'pending'
-      }))
-    }))
-
-    return {
-      phase,
-      input,
-      busy: isLoading || isCancelling,
-      catalogs: progressCatalogs,
-      platforms: progressPlatforms,
-      total: totalCount,
-      completed: completedCount,
-      percent: progressPercent,
-      progress,
-      error
-    }
-  }, [
-    isLoading, isCancelling, input, results.size,
-    progressCatalogs, progressPlatforms, progressByCatalog, totalCount,
-    completedCount, progressPercent, error
-  ])
-
-  // Mirror the snapshot to the main process. Debounced so bursts of progress
-  // events coalesce into one push.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void window.electronAPI.setLanSearchState(lanSearchState).catch(() => {})
-    }, 150)
-    return () => clearTimeout(timer)
-  }, [lanSearchState])
 
   // Background 入库 feed: the main process returns an ack immediately and
   // pushes phase/terminal frames here. Each frame is folded into a capped,
@@ -554,16 +442,6 @@ function App() {
         <h1>Super CD Search</h1>
         <div className="app-header-actions">
           <button
-            className="lan-button"
-            onClick={() => setShowLanPanel(true)}
-            title={t('lan.buttonTitle')}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="7" y="2" width="10" height="20" rx="2.5"/>
-              <line x1="11" y1="18" x2="13" y2="18"/>
-            </svg>
-          </button>
-          <button
             className="settings-button"
             onClick={() => {
               setSettingsSection('api')
@@ -613,7 +491,6 @@ function App() {
               rows={10}
             />
             {error && <div className="error-message">{error}</div>}
-            {mobileNotice && <div className={`mobile-notice ${mobileNotice.kind}`}>{mobileNotice.text}</div>}
             <label className="default-stock-location">
               <span>{t('input.defaultStockLocation')}</span>
               <input
@@ -781,7 +658,6 @@ function App() {
       </main>
       <UpdateBanner state={updateState} onInstall={() => void installUpdate()} />
       <TaobaoRiskDialog />
-      <LanPanel isOpen={showLanPanel} onClose={() => setShowLanPanel(false)} />
       <SettingsPanel isOpen={showSettings} onClose={() => { setShowSettings(false); refreshGateSettings() }} onSettingsCommitted={refreshGateSettings} section={settingsSection} />
       {showArchiveModal && selectedCatalog && (
         <ArchiveModal

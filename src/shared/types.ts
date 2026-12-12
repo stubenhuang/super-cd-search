@@ -109,108 +109,6 @@ export interface SmartSearchSettings {
   timeoutMs: number
 }
 
-/** A usable LAN address detected on this computer. */
-export interface LanCandidate {
-  address: string
-  interfaceName: string
-}
-
-export type LanServerState = 'disabled' | 'running' | 'error' | 'no_network'
-
-/** Live status of the built-in LAN server (IPC-facing). */
-export interface LanServerStatus {
-  state: LanServerState
-  /** Whether the user has the LAN connection feature switched on. */
-  enabled: boolean
-  /** Address the server is bound to. Empty means "auto". */
-  host: string
-  port: number
-  /**
-   * Full URL including the one-time LAN access token. Only send this to the
-   * renderer when it needs to build the QR code; never write it to logs.
-   */
-  url?: string
-  error?: string
-}
-
-/** Sources that can translate a CD barcode into a catalog number. */
-export type BarcodeProvider = 'discogs'
-
-export type BarcodeCandidateConfidence = 'high' | 'low'
-
-/** A catalog number candidate resolved from a barcode by one source. */
-export interface BarcodeCatalogCandidate {
-  catalogNumber: string
-  title: string
-  source: BarcodeProvider
-  productUrl?: string
-  confidence: BarcodeCandidateConfidence
-}
-
-export type LanBarcodeLookupStatus = 'added' | 'candidates' | 'not_found' | 'unavailable' | 'no_token' | 'error'
-
-/** Result of a phone-side barcode lookup submitted to the LAN server. */
-export interface LanBarcodeLookupResponse {
-  status: LanBarcodeLookupStatus
-  /** The normalized barcode that was looked up. */
-  barcode: string
-  /** Catalog number added automatically (when status is `added`). */
-  catalogNumber?: string
-  /** Release title shown to the user (when added). */
-  title?: string
-  /** Source that produced an automatic high-confidence match. */
-  source?: BarcodeProvider
-  /** Low-confidence candidates the phone user must choose from. */
-  candidates?: BarcodeCatalogCandidate[]
-  /** Human-readable message for non-success states. */
-  message?: string
-}
-
-/** Sent from the main process to the desktop renderer after a phone lookup. */
-export interface LanCatalogAddedEvent {
-  catalogNumber: string
-  title?: string
-}
-
-/**
- * Stages of the desktop search state machine as mirrored to the phone.
- */
-export type LanSearchPhase = 'idle' | 'searching' | 'done'
-
-/** Per-platform status of one catalog number during a desktop search run. */
-export interface LanSearchCatalogProgress {
-  catalogNumber: string
-  platforms: Array<{ platform: string; status: string }>
-}
-
-/**
- * Snapshot of the desktop search state machine, pushed from the renderer to
- * the main process and polled by the phone. The `input` field is the sync
- * channel for the phone/desktop search box.
- */
-export interface LanSearchState {
-  phase: LanSearchPhase
-  /** Desktop search box text (phone edits replace it; desktop edits mirror back). */
-  input: string
-  /** Matches the desktop search box disabled condition (isLoading / isCancelling). */
-  busy: boolean
-  /** Catalog numbers shown in the current progress panel. */
-  catalogs: string[]
-  /** Platforms shown in the current progress panel. */
-  platforms: string[]
-  total: number
-  completed: number
-  percent: number
-  progress: LanSearchCatalogProgress[]
-  error: string | null
-}
-
-/** Result of a phone-side search control action (input sync / run trigger). */
-export interface LanSearchStatusResponse {
-  status: 'ok' | 'error' | 'unavailable'
-  message?: string
-}
-
 export interface Settings {
   discogsToken?: string
   ebayClientId?: string
@@ -228,20 +126,6 @@ export interface Settings {
   searchPlatforms?: Platform[]
   /** Currency used to display prices in the UI. */
   displayCurrency?: DisplayCurrency
-  /** Enable the LAN-only HTTP server so a phone can connect via QR code. */
-  lanEnabled?: boolean
-  /**
-   * IPv4 address the LAN server should bind to. Empty means auto-detect;
-   * only private (LAN) IPv4 addresses are accepted.
-   */
-  lanHost?: string
-  /** Port for the LAN server. */
-  lanPort?: number
-  /**
-   * Enabled barcode->catalog-number providers, in lookup priority order.
-   * Disabled providers are simply absent from this list.
-   */
-  barcodeProviders?: BarcodeProvider[]
   /** Directory last used for Excel export; preselected next time. */
   lastExportDirectory?: string
   /**
@@ -261,8 +145,7 @@ export interface Settings {
 /**
  * On-disk shape of a password-protected settings backup.
  *
- * The plaintext payload is the JSON of the exported settings (never the LAN
- * pairing token). Everything needed to re-derive the key except the password
+ * The plaintext payload is the JSON of the exported public settings. Everything needed to re-derive the key except the password
  * itself is stored in the clear; the GCM auth tag is what lets us tell a wrong
  * password apart from a damaged file.
  */

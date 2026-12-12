@@ -37,9 +37,6 @@ describe('preload API', () => {
     const fn = vi.fn()
     api.receive('query:progress', fn)
     api.receive('listing:cover-progress', fn)
-    api.receive('lan:catalog-added', fn)
-    api.receive('lan:input-changed', fn)
-    api.receive('lan:search-requested', fn)
     api.receive('listing:archive-invalidated', fn)
     api.receive('updater:state', fn)
     api.receive('listing:tabs', fn)
@@ -47,12 +44,8 @@ describe('preload API', () => {
     api.receive('taobao:risk', fn)
     // Removed with detail enrichment and the standard/deep mode flows.
     api.receive('detail:enrich-progress', fn)
-    api.receive('lan:flow-close', fn)
-    api.receive('lan:mode-changed', fn)
-    api.receive('lan:flow-confirm', fn)
-    api.receive('lan:flow-skip', fn)
     api.receive('danger', fn)
-    expect(ipcRenderer.on).toHaveBeenCalledTimes(10)
+    expect(ipcRenderer.on).toHaveBeenCalledTimes(7)
     expect(ipcRenderer.on).toHaveBeenCalledWith('query:progress', expect.any(Function))
     expect(ipcRenderer.on).toHaveBeenCalledWith('taobao:risk', expect.any(Function))
     expect(vi.mocked(ipcRenderer.on).mock.calls.map(([channel]) => channel))
@@ -169,33 +162,6 @@ describe('preload API', () => {
 
     await api.getTaobaoRiskState()
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:risk:state')
-  })
-
-  it('forwards LAN connection calls to ipcRenderer.invoke', async () => {
-    api = await loadPreload()
-    vi.mocked(ipcRenderer.invoke).mockResolvedValue({ state: 'disabled' })
-
-    await api.getLanStatus()
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('lan:getStatus')
-
-    await api.getLanCandidates()
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('lan:getCandidates')
-
-    await api.applyLanServer()
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('lan:apply')
-
-    await api.regenerateLanToken()
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('lan:regenerateToken')
-
-    await api.setLanSearchAvailability(true)
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('lan:setAvailability', true)
-
-    await api.setLanSearchCatalogCount(10)
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('lan:setCatalogCount', 10)
-
-    const state = { phase: 'searching', input: 'X-1', busy: true }
-    await api.setLanSearchState(state)
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('lan:setSearchState', state)
   })
 
 })

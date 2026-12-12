@@ -167,8 +167,8 @@ export function initUpdater(): void {
     return
   }
 
-  // Delay so the check never competes with startup work (cache load, LAN
-  // server, browser prewarm).
+  // Delay so the check never competes with startup work (cache load and
+  // browser prewarm).
   startupTimer = setTimeout(() => {
     startupTimer = null
     void checkForUpdates(false)

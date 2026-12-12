@@ -176,8 +176,7 @@ body {
   margin: 0;
 }
 
-.settings-button,
-.lan-button {
+.settings-button {
   background: transparent;
   border: 1px solid var(--border-medium);
   color: var(--text-secondary);
@@ -191,8 +190,7 @@ body {
   justify-content: center;
 }
 
-.settings-button:hover,
-.lan-button:hover {
+.settings-button:hover {
   background: var(--bg-card);
   color: var(--accent-primary);
   border-color: var(--accent-primary);
@@ -665,24 +663,6 @@ html[data-platform='win32'] .app-header {
   0%, 100% { transform: translateX(0); }
   20%, 60% { transform: translateX(-4px); }
   40%, 80% { transform: translateX(4px); }
-}
-
-/* === Phone-added catalog notice === */
-.mobile-notice {
-  margin-top: 12px;
-  padding: 12px 16px;
-  background: var(--success-bg, rgba(93, 122, 74, 0.12));
-  border: 1px solid var(--success, #5d7a4a);
-  border-radius: 8px;
-  color: var(--success, #5d7a4a);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.mobile-notice.error {
-  background: var(--danger-bg);
-  border-color: var(--danger-border);
-  color: var(--error);
 }
 
 /* === Search Source Picker === */

@@ -5,11 +5,9 @@ import {
   setSetting,
   deleteSetting,
   updateSettings,
-  getLanToken,
-  setLanToken,
   PUBLIC_SETTING_KEYS
 } from '../src/main/settings'
-import { DEFAULT_SEARCH_PLATFORMS, DEFAULT_BARCODE_PROVIDERS } from '../src/shared/platforms'
+import { DEFAULT_SEARCH_PLATFORMS } from '../src/shared/platforms'
 import { DEFAULT_APIFY_SETTINGS } from '../src/shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../src/shared/feishu'
 import { DEFAULT_SMART_SEARCH_SETTINGS } from '../src/shared/smart-search'
@@ -19,7 +17,6 @@ beforeEach(() => {
   // Derived from the real key list so a newly added setting cannot leak
   // between tests (and so this file never needs touching again).
   for (const key of PUBLIC_SETTING_KEYS) deleteSetting(key)
-  setLanToken('')
 })
 
 describe('settings', () => {
@@ -36,10 +33,6 @@ describe('settings', () => {
       feishu: DEFAULT_FEISHU_SETTINGS,
       searchPlatforms: DEFAULT_SEARCH_PLATFORMS,
       displayCurrency: 'USD',
-      lanEnabled: undefined,
-      lanHost: undefined,
-      lanPort: undefined,
-      barcodeProviders: DEFAULT_BARCODE_PROVIDERS,
       lastExportDirectory: undefined,
       autoUpdateEnabled: true,
       listingAccounts: []
@@ -69,36 +62,10 @@ describe('settings', () => {
     expect(getSettings().discogsToken).toBe('token-123')
   })
 
-  it('round-trips LAN settings without exposing the access token in getSettings', () => {
-    setSetting('lanEnabled', true)
-    setSetting('lanHost', '192.168.1.5')
-    setSetting('lanPort', 9000)
-    setLanToken('secret-token')
-
-    expect(getSetting('lanEnabled')).toBe(true)
-    expect(getSetting('lanHost')).toBe('192.168.1.5')
-    expect(getSetting('lanPort')).toBe(9000)
-    expect(getSettings()).toMatchObject({ lanEnabled: true, lanHost: '192.168.1.5', lanPort: 9000 })
-    expect('lanToken' in getSettings()).toBe(false)
-    expect(getLanToken()).toBe('secret-token')
-  })
-
   it('round-trips the last export directory', () => {
     setSetting('lastExportDirectory', '/Users/me/Exports')
     expect(getSetting('lastExportDirectory')).toBe('/Users/me/Exports')
     expect(getSettings().lastExportDirectory).toBe('/Users/me/Exports')
-  })
-
-  it('round-trips the barcode provider order', () => {
-    setSetting('barcodeProviders', ['tower', 'discogs', 'yahoo'] as never)
-
-    expect(getSetting('barcodeProviders')).toEqual(['tower', 'discogs', 'yahoo'])
-    expect(getSettings().barcodeProviders).toEqual(['discogs'])
-  })
-
-  it('self-heals to the default provider when every stored provider was removed', () => {
-    setSetting('barcodeProviders', ['tower', 'hmv'] as never)
-    expect(getSettings().barcodeProviders).toEqual(DEFAULT_BARCODE_PROVIDERS)
   })
 
   it('round-trips smart-search settings and normalizes the site list', () => {

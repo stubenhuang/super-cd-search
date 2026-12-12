@@ -23,7 +23,6 @@ function dialogParent(): BrowserWindow | undefined {
 
 /**
  * Encrypt the full public settings to a user-chosen `.scdset` file.
- * The LAN pairing token is never included (`getSettings()` omits it).
  */
 export async function exportSettingsBackup(password: string): Promise<SettingsTransferResult> {
   const weak = validateBackupPassword(password)

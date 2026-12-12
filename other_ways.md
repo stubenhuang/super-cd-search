@@ -20,7 +20,7 @@
 本次实测到的三个结构性原因：
 
 1. **CDJapan / Neowing 的搜索索引与商品库不一致（最关键）**。对 6 个代表编号（含 13 位 JAN）测 `https://www.cdjapan.co.jp/searchuni?q=...` 和 `https://www.neowing.co.jp/searchuni?q=...`，**全部返回 "Search Tips" 空结果页**，页面里只有 `/product/recent`、`/product/oricon` 两个导航链接；但同一编号直接访问 `/product/<目录号>` 却返回完整商品详情。停产 / 限量 / 绝版盘仍保留商品页，只是不再进入搜索索引 —— 这正好命中 CD 卖家的存量盘。
-2. **13 位 JAN 被当成目录号**。批量输入只做 `normalizeCatalogNumber`（大写、去空格、字母数字间补 `-`），不会改写 13 位数字，于是 JAN 被塞进 `catno=` / `q=`（`src/shared/utils.ts:5-8`、`src/main/orchestrator/index.ts:301-303`）。Discogs 其实有 `/database/search?barcode=`，但只在手机扫码 / LAN 条码解析链里使用（`src/main/queries/discogs.ts:329-401`、`src/main/barcode/resolver.ts`），不参与批量搜索。
+2. **13 位 JAN 被当成目录号**。批量输入只做 `normalizeCatalogNumber`（大写、去空格、字母数字间补 `-`），不会改写 13 位数字，于是 JAN 被塞进 `catno=` / `q=`（`src/shared/utils.ts:5-8`、`src/main/orchestrator/index.ts:301-303`）。Discogs 其实有 `/database/search?barcode=`，但当时只在手机扫码 / LAN 条码解析链里使用（`src/main/queries/discogs.ts:329-401`、`src/main/barcode/resolver.ts`），不参与批量搜索；该能力已随手机端功能移除（2026-12-12），此处记录的是调研时的状态。
 3. **这批编号以日本市场独占盘为主**：タワーレコード限定 SACD（TWSA / WQC* / 0302753BC）、MARQUEE / コジマ録音的进口盘与古典盘、Sony/avex/Universal 的 SHM-SACD。Discogs / eBay 的海外数据覆盖薄，而信息集中在日本零售站与图书馆书目里。
 
 ## 2. 结论：推荐渠道（按优先级）
@@ -68,7 +68,7 @@
 
 - **Yahoo! オークション**（`https://auctions.yahoo.co.jp/search/search?p=<编号>`，需 Puppeteer 渲染）：`TWSA-1137` 命中 1 件「河合奈保子 ブリリアント TWSA－1137 ★高音質 Super Audio HYBRID盤」当前 3,600 円 / 即決 3,700 円，适合补在售价、绝版盘行情；但 6 个抽样里另外 5 个都显示「`<编号>` に一致する商品はありません。関連する商品を表示しています」，**必须识别这句话**，否则会把无关推荐商品当成命中。Yahoo!フリマ / paypayfleamarket 的商品也通过 Yahoo 搜索索引被带到（如 `TWSA-1138`、`WQCP-1628`）。
 - **駿河屋 / ディスクユニオン / ジョーシン / ビックカメラ / 楽天ブックス / タワーレコード**：商品页里都有「型番（品番）/ 規格品番 / JANコード / SKU / 発売日 / アーティスト名」，是 A3 摘要的数据源，也是「拿到链接后再抓详情」的候选。历史 git 提交 `c9d6cc5`、`e13b831` 曾下线过 HMV / Yahoo / Tower / 駿河屋渠道，README.md:36 有记录；本次直连多数被 WAF 挡（见第 4 节），所以建议优先用搜索引擎摘要而不是复活整站爬虫。
-- **Discogs `barcode=`（现有能力，非新渠道）**：`src/main/queries/discogs.ts:329-401` 已实现条码反查，只被手机扫码调用。把 13 位 JAN 改走 LAN 扫码流程，是用现有代码就能改善这 5 个 JAN 的办法。无 token 直连 `api.discogs.com` 返回 401，故本次未用真实凭据验证命中率。
+- **Discogs `barcode=`（当时的现有能力，非新渠道）**：`src/main/queries/discogs.ts:329-401` 曾实现条码反查，只被手机扫码调用，把 13 位 JAN 改走 LAN 扫码流程曾是改善这 5 个 JAN 的办法。该链路已随手机端功能移除（2026-12-12），以下仅为当时的分析记录。无 token 直连 `api.discogs.com` 返回 401，故本次未用真实凭据验证命中率。
 - **楽天 API（未验证，需凭据）**：`https://app.rakuten.co.jp/services/api/IchibaItem/Search/20170706?applicationId=<免费 applicationId>&keyword=<品番或 JAN>` 可返回 itemName / price / 图片；Yahoo!ショッピング / Amazon PA-API 类似。本次没有相关 applicationId，未实测，仅作为后续可选项记录。
 
 ### 三渠道并集覆盖
@@ -166,7 +166,7 @@
 1. **A1 直达商品页**：把「目录号 → `/product/<目录号>` 猜 URL + 校验 `Catalog No.` / `商品番号` 与输入一致」作为现有 CDJapan 智能搜索的补充路径；Neowing 作为同结构的第二个 site，补日文标题、発売日、価格、封面。对已有架构改动最小，14/45 立刻可查。
 2. **A3 搜索引擎摘要 + JAN → 品番**：用 `r.jina.ai` 转发 Yahoo! JAPAN 加引号查询，解析结果链接与摘要；把检索到的品番回灌 A1 的直达链路，可覆盖 5 个 JAN 中的 2 个并保留其余的标题 / 価格线索。必须做域名白名单、编号精确匹配、`isBlockedPage` 类似的错误页判定，且严格节流（避免 Yahoo 429）。
 3. **A2 NDL**：作为纯 HTTP/XML 的权威兜底，放在最后一层；约 1 req/s + 429 退避；只填标题 / 艺人 / 厂牌 / 年份 / 定价，不指望封面与实时价格。
-4. **代码层面之外**：13 位 JAN 目前应优先走 LAN 扫码 / 条码解析（Discogs `barcode=`），而不是批量搜索输入框。
+4. **代码层面之外**：调研当时 13 位 JAN 建议优先走 LAN 扫码 / 条码解析（Discogs `barcode=`），而不是批量搜索输入框；该链路已随手机端功能移除（2026-12-12）。
 5. 若要复活 HMV / Tower / 駿河屋 等整站抓取，注意历史提交 `c9d6cc5` / `e13b831` 已下线过这些渠道，本次实测 WAF 依旧严格，建议只做「搜索结果链接 → 详情页」的按需抓取。
 
 **安全约定延续**：以后任何需要启动 Electron 的验证，仍按 `AGENTS.md` 的配置安全章节执行（`--user-data-dir` 前置隔离、`check:settings` 前后体检、剥离 `ELECTRON_RUN_AS_NODE` 与 `SETTINGS_ENCRYPTION_KEY`）；本次调研完全没有触发这些路径。

@@ -1,4 +1,4 @@
-import type { BarcodeProvider, Platform } from './types'
+import type { Platform } from './types'
 
 /**
  * Canonical platform order used across the app: result ordering, export
@@ -45,13 +45,3 @@ export function platformLabel(platform: Platform): string {
  * sources (Xianyu) and the local-session Taobao source stay opt-in.
  */
 export const DEFAULT_SEARCH_PLATFORMS: Platform[] = ['discogs', 'ebay']
-
-/** Barcode -> catalog-number providers in their default priority order. */
-export const BARCODE_PROVIDERS: BarcodeProvider[] = ['discogs']
-
-export const DEFAULT_BARCODE_PROVIDERS: BarcodeProvider[] = [...BARCODE_PROVIDERS]
-
-export const BARCODE_PROVIDER_LABELS: Record<BarcodeProvider, string> = {
-  discogs: 'Discogs'
-}
-

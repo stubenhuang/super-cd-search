@@ -4,8 +4,8 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { hostname, userInfo } from 'os'
 import electronStore from 'electron-store'
-import type { Settings, ApifySettings, FeishuSettings, Platform, DisplayCurrency, BarcodeProvider } from '../../shared/types'
-import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS, BARCODE_PROVIDERS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
+import type { Settings, ApifySettings, FeishuSettings, Platform, DisplayCurrency } from '../../shared/types'
+import { PLATFORMS, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
 import { DEFAULT_SMART_SEARCH_SETTINGS, resolveSmartSearchSettings } from '../../shared/smart-search'
 import { DEFAULT_APIFY_SETTINGS, resolveApifySettings } from '../../shared/apify'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
@@ -23,12 +23,6 @@ const schema = {
   proxyPort: { type: 'number' as const, default: 1080 },
   searchPlatforms: { type: 'array' as const, default: DEFAULT_SEARCH_PLATFORMS },
   displayCurrency: { type: 'string' as const, default: 'USD' },
-  lanEnabled: { type: 'boolean' as const, default: false },
-  lanHost: { type: 'string' as const, default: '' },
-  lanPort: { type: 'number' as const, default: 8787 },
-  /** Internal only: randomized access token embedded in the LAN QR URL. */
-  lanToken: { type: 'string' as const, default: '' },
-  barcodeProviders: { type: 'array' as const, default: DEFAULT_BARCODE_PROVIDERS },
   lastExportDirectory: { type: 'string' as const, default: '' },
   /** 品相 history: local convenience data, never exposed to settings backup. */
   conditionHistory: { type: 'array' as const, default: [] },
@@ -262,16 +256,6 @@ export function getSettings(): Settings {
     // unknown platform into a search run.
     searchPlatforms: ((raw.searchPlatforms as Platform[]) || DEFAULT_SEARCH_PLATFORMS).filter(p => PLATFORMS.includes(p)),
     displayCurrency: (raw.displayCurrency as DisplayCurrency) || 'USD',
-    lanEnabled: raw.lanEnabled as boolean || undefined,
-    lanHost: raw.lanHost as string || undefined,
-    lanPort: raw.lanPort as number || undefined,
-    // Old provider ids are dropped here so the settings UI never shows a
-    // supplier that no longer exists; an all-stale list self-heals to defaults.
-    barcodeProviders: (() => {
-      const stored = raw.barcodeProviders as BarcodeProvider[] | undefined
-      const allowed = (stored ?? []).filter(p => BARCODE_PROVIDERS.includes(p))
-      return allowed.length > 0 ? allowed : DEFAULT_BARCODE_PROVIDERS
-    })(),
     lastExportDirectory: raw.lastExportDirectory as string || undefined,
     autoUpdateEnabled: raw.autoUpdateEnabled !== false,
     listingAccounts: normalizeListingAccounts(raw.listingAccounts)
@@ -294,29 +278,14 @@ export function updateSettings(values: Partial<Settings>): void {
   store.set(values)
 }
 
-/**
- * Keys that are safe to expose and set via public IPC / settings backup.
- * The LAN pairing token (`lanToken`) is deliberately absent: it is a local
- * randomized credential and must never leave the machine.
- */
+/** Keys that are safe to expose and set via public IPC / settings backup. */
 export const PUBLIC_SETTING_KEYS = new Set<keyof Settings>([
   'discogsToken', 'ebayClientId', 'ebayClientSecret',
   'proxyEnabled', 'proxyHost', 'proxyPort', 'llm', 'apify', 'feishu',
   'searchPlatforms', 'displayCurrency',
-  'lanEnabled', 'lanHost', 'lanPort',
-  'barcodeProviders', 'lastExportDirectory', 'autoUpdateEnabled', 'listingAccounts'
+  'lastExportDirectory', 'autoUpdateEnabled', 'listingAccounts'
 ])
 
 export function deleteSetting<K extends keyof Settings>(key: K): void {
   store.delete(key)
-}
-
-/** LAN access token lives in the same encrypted settings file but is never
- * returned by getSettings(); only the LAN server manager reads/writes it. */
-export function getLanToken(): string {
-  return (store.get('lanToken') as string) || ''
-}
-
-export function setLanToken(token: string): void {
-  store.set('lanToken', token)
 }

@@ -45,7 +45,7 @@ function deriveKey(password: string, salt: Buffer): Buffer {
 
 /**
  * Encrypt a settings snapshot into a self-describing envelope. Never mutates
- * the input; the LAN pairing token must already be excluded by the caller.
+ * the input; non-public keys must already be excluded by the caller.
  */
 export function encryptSettings(settings: Settings, password: string): SettingsBackupEnvelope {
   const weak = validateBackupPassword(password)

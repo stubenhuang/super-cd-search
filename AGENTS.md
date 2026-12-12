@@ -3,7 +3,7 @@
 
 ## 分支与 worktree 约定
 - 主仓库停在 `main`（无 `master`）。新需求一律在 worktree 开发。
-- 新建：`git worktree add ../super-cd-search_wt/<feature> -b <feature>`；worktree 无 `node_modules` 时先软链，否则 `pretest` / `pretypecheck` 的 wasm 生成会失败。
+- 新建：`git worktree add ../super-cd-search_wt/<feature> -b <feature>`；worktree 无 `node_modules` 时先软链，否则 `npm run typecheck` / `npm test` / `npm run build` 找不到依赖。
 - 在 worktree 内开发、提交、验证（`npm run typecheck` / `npm test`，两者独立，CI 不代跑），再合并回 `main`。
 - 合并回 `main` 前用内置 `/code-review` slash command 审查 diff，不用 `code-review:code-review` PR 版（后者走 `gh` PR 流程、固定 5 个并行 reviewer 加每条 finding 一个打分 agent，本仓库本地分支合并不适用）：显式给出 effort 与分支 target，如 `/code-review medium <feature> --max-findings default`；effort 是首个位置参数 `low|medium|high|xhigh|max`，不传会沿用上次 level，`max` 仅在用户明确要求时使用；`--max-findings` 只限制报告条数、`default` 用于清除上次持久化的条数上限，两者都不是深度。
 - 勿用裸调用，默认 base `origin/HEAD` 可能滞后于本地 `main` 而审查到空 diff；显式指定分支后仍须人工核对实际 diff 范围，确认没把 `main` 上已合入的改动算进来。
@@ -15,7 +15,7 @@
 - 复审最终 HEAD 时一并复核凭证 `headSha`：审查、`npm run typecheck` / `npm test`、冒烟必须指向同一个提交；`git commit --amend`、rebase 或任何 HEAD 变化后必须重新人工确认并重跑 `npm run verify:ui`，凭证不能跨 HEAD 复用。
 - 门禁脚本 `scripts/check-merge-ui-smoke.mjs` 只读 git 元数据与 worktree 的 `artifacts/` 凭证，不启动 Electron、不跑体检、不读也不写真实 `settings.json`；hook 不代替也不豁免「配置安全」的人工确认要求。
 - 凭证是 `artifacts/` 下明文 JSON，可手工伪造；这是流程门禁而非安全边界：终端手动合并、`git pull`、`git rebase` / `cherry-pick` / `reset --hard`、git 别名、`sh -c` 等 shell 层变形不在覆盖范围内。
-- `.claude/settings.json` 被 `.gitignore:53` 忽略、不进任何分支与 worktree；换机器或新 clone 需按 `update-config` skill 重装 hook 并用 `jq` 校验，`code-review` skill 看不到它，须人工复核配置。
+- `.claude/settings.json` 被 `.gitignore:50` 忽略、不进任何分支与 worktree；换机器或新 clone 需按 `update-config` skill 重装 hook 并用 `jq` 校验，`code-review` skill 看不到它，须人工复核配置。
 - 收尾：`git worktree remove ../super-cd-search_wt/<feature>`；用 `git worktree list` 查看。
 - 此路径与 `EnterWorktree` 默认的 `.claude/worktrees/` 不同；用该工具时须显式指定路径。
 - 主仓库未提交改动保持原样，不动。
@@ -24,10 +24,10 @@
 - 面向 CD 卖家：按目录号批量查多平台 CD 信息、聚合详情比价、智能搜索 LLM 解析与补全、归档飞书多维表格。
 - TypeScript（strict）+ Electron 主/预加载/渲染三进程（`src/main/`、`src/preload/`、`src/renderer/`，IPC），`src/shared/` 仅放共享类型与常量；electron-vite 构建到 `out/`，electron-builder 打包；React 19 + 纯 CSS，无路由与状态管理库。
 - 抓取解析用 Puppeteer（`puppeteer-extra` + stealth、`socks-proxy-agent`）、jsdom + `@mozilla/readability`；`scripts/verify-ui.mjs` 用 playwright-core 的 `_electron`。
-- 运行时依赖 `electron-store`（配置）、`electron-updater`、Node 内置 `http`（LAN 服务）；`zxing-wasm` 是 devDependency，仅 `scripts/build-mobile-zxing.mjs` 构建期生成 `src/main/lan/zxing-wasm.browser.js`。
+- 运行时依赖 `electron-store`（配置）、`electron-updater`；`esbuild` 是 devDependency，供 `scripts/verify-search-urls.mjs` 使用。
 
 ## 日志规范
-- 业务代码只用 `logger`（`src/main/logger.ts`），禁止裸 `console.*`；logger 自身与上述生成物除外。
+- 业务代码只用 `logger`（`src/main/logger.ts`），禁止裸 `console.*`；logger 自身除外。
 - 格式：`logger.debug('module.tag', 'message', { meta })`；级别 `debug < info < warn < error`。
 - 默认级别按 `VITE_DEV_SERVER_URL` 判定：开发 `debug`、打包 `info`，初始化前为 `warn`；支持 `--log-level=debug` / `SUPER_CD_LOG_LEVEL`。
 - 脱敏 key/token/cookie，截断长内容。
@@ -59,7 +59,7 @@
 
 ### 启动 Electron 后
 8. `app.evaluate(({ app }) => app.getPath('userData'))` 断言等于隔离目录，并确认隔离目录内生成 `settings.json`；探针为空或不匹配一律抛错退出（现行脚本探针为空时跳过路径断言并记 PASS，需收紧）。
-9. 自检通过前禁止任何写配置动作：设置面板保存、导入备份、`updateSettings` / `setListingAccounts`、LAN 与上架页触发的写入均在内；入口分散在 `ipc/settings.ts`、`settings/backup.ts`、`lan/index.ts` 与多个 renderer 页面，勿把几个名字当白名单。
+9. 自检通过前禁止任何写配置动作：设置面板保存、导入备份、`updateSettings` / `setListingAccounts`、上架页触发的写入均在内；入口分散在 `ipc/settings.ts`、`settings/backup.ts` 与多个 renderer 页面，勿把几个名字当白名单。
 10. `verify-ui.mjs` 在 finally 复跑体检比对 `fileSha256` / `present`，变化时只记 FAIL 后退出、不会自动停应用：发现哈希变化或 `present` 减少立即停止一切写配置动作并人工介入。`missingCore` 含 `proxyEnabled` 且 `present` 判非空值，关代理等正常配置也会 `unhealthy`，别单独当损坏判据。
 11. 删临时目录前用 `path.relative` 断言目标在 `<repo>/artifacts/` 内；`rmSync` 绝不指向真实 userData。
 

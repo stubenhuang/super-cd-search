@@ -6,12 +6,6 @@ import type {
   BatchQueryProgress,
   BatchQueryResult,
   DisplayCurrency,
-  LanCandidate,
-  LanServerStatus,
-  LanCatalogAddedEvent,
-  LanSearchPhase,
-  LanSearchState,
-  BarcodeProvider,
   SettingsTransferResult,
   FeishuSettings,
   ListingAccount,
@@ -51,12 +45,6 @@ export type {
   Settings,
   BatchQueryResult,
   DisplayCurrency,
-  LanCandidate,
-  LanServerStatus,
-  LanCatalogAddedEvent,
-  LanSearchPhase,
-  LanSearchState,
-  BarcodeProvider,
   SettingsTransferResult,
   ClipboardImageResult,
   FeishuSettings,
@@ -118,13 +106,6 @@ export interface IElectronAPI {
   fetchOriginalImage: (url: string) => Promise<{ base64: string; mimeType: string } | null>
   /** PNG bytes from the OS clipboard, or a reason why none are available. */
   readClipboardImage: () => Promise<ClipboardImageResult>
-  getLanStatus: () => Promise<LanServerStatus>
-  getLanCandidates: () => Promise<LanCandidate[]>
-  applyLanServer: () => Promise<LanServerStatus>
-  regenerateLanToken: () => Promise<LanServerStatus>
-  setLanSearchAvailability: (available: boolean) => Promise<void>
-  setLanSearchCatalogCount: (count: number) => Promise<void>
-  setLanSearchState: (state: LanSearchState) => Promise<void>
   getUpdateState: () => Promise<UpdateState>
   checkForUpdates: () => Promise<UpdateState>
   downloadUpdate: () => Promise<UpdateState>

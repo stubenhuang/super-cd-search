@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import type { Settings, BarcodeProvider, SettingsTransferResult } from './electron-api'
+import type { Settings, SettingsTransferResult } from './electron-api'
 import type { ApifySettings, FeishuSettings, SmartSearchSite } from '../../shared/types'
 import {
   DEFAULT_APIFY_SETTINGS, XIANYU_MIN_ITEMS, XIANYU_MAX_ITEMS,
@@ -12,7 +12,6 @@ import {
   SMART_SEARCH_TIMEOUT_MAX_MS, SMART_SEARCH_TIMEOUT_MIN_MS, type SmartSearchSiteKind
 } from '../../shared/smart-search'
 import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
-import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { useI18n, type TranslationKey } from './i18n'
 import { useUpdateState } from './hooks/useUpdateState'
 import { useEscapeKey } from './hooks/useEscapeKey'
@@ -35,7 +34,7 @@ interface SettingsPanelProps {
   onSettingsCommitted?: () => void
 }
 
-export type SectionKey = 'api' | 'proxy' | 'barcode' | 'apify' | 'feishu' | 'llm' | 'backup' | 'about'
+export type SectionKey = 'api' | 'proxy' | 'apify' | 'feishu' | 'llm' | 'backup' | 'about'
 
 export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }: SettingsPanelProps) {
   const { t } = useI18n()
@@ -46,7 +45,6 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
   const [proxyEnabled, setProxyEnabled] = useState(false)
   const [proxyHost, setProxyHost] = useState('')
   const [proxyPort, setProxyPort] = useState(1080)
-  const [barcodeProviders, setBarcodeProviders] = useState<BarcodeProvider[]>(DEFAULT_BARCODE_PROVIDERS)
   const [llmApiKey, setLlmApiKey] = useState('')
   const [smartSites, setSmartSites] = useState<SmartSearchSite[]>([])
   const [smartTimeoutSeconds, setSmartTimeoutSeconds] = useState(DEFAULT_SMART_SEARCH_SETTINGS.timeoutMs / 1000)
@@ -95,7 +93,6 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     setProxyEnabled(settings.proxyEnabled || false)
     setProxyHost(settings.proxyHost || '')
     setProxyPort(settings.proxyPort || 1080)
-    setBarcodeProviders(settings.barcodeProviders ?? DEFAULT_BARCODE_PROVIDERS)
     const smart = settings.llm
     setLlmApiKey(smart?.apiKey || '')
     setSmartSites(smart?.sites ?? [])
@@ -175,7 +172,6 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
         proxyEnabled,
         proxyHost,
         proxyPort,
-        barcodeProviders,
         apify,
         feishu,
         llm: {
@@ -200,32 +196,11 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     }
   }
 
-  const toggleBarcodeProvider = (provider: BarcodeProvider) => {
-    setBarcodeProviders(prev => {
-      if (prev.includes(provider)) return prev.filter(p => p !== provider)
-      // Re-enable in the canonical provider order at the end of the list.
-      return BARCODE_PROVIDERS.filter(p => prev.includes(p) || p === provider)
-    })
-  }
-
-  const moveBarcodeProvider = (provider: BarcodeProvider, direction: -1 | 1) => {
-    setBarcodeProviders(prev => {
-      const index = prev.indexOf(provider)
-      const target = index + direction
-      if (index < 0 || target < 0 || target >= prev.length) return prev
-      const next = [...prev]
-      const [item] = next.splice(index, 1)
-      next.splice(target, 0, item)
-      return next
-    })
-  }
-
   if (!isOpen) return null
 
   const navItems: { key: SectionKey; icon: string; label: string }[] = [
     { key: 'api', icon: '◆', label: t('nav.api') },
     { key: 'proxy', icon: '◉', label: t('nav.proxy') },
-    { key: 'barcode', icon: '▣', label: t('nav.barcodeProviders') },
     { key: 'apify', icon: '▧', label: t('nav.apify') },
     { key: 'feishu', icon: '▤', label: t('nav.feishu') },
     { key: 'llm', icon: '◇', label: t('nav.llm') },
@@ -259,12 +234,12 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     try {
       const next = await checkForUpdates()
       if (next.status === 'error') {
-        showToast(t('about.checkFailed', { error: next.error || t('lan.unknownError') }), 'error')
+        showToast(t('about.checkFailed', { error: next.error || t('error.unknown') }), 'error')
       } else if (next.status === 'not-available') {
         showToast(t('about.upToDate'))
       }
     } catch {
-      showToast(t('about.checkFailed', { error: t('lan.unknownError') }), 'error')
+      showToast(t('about.checkFailed', { error: t('error.unknown') }), 'error')
     }
   }
 
@@ -272,10 +247,10 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
     try {
       const next = await downloadUpdate()
       if (next.status === 'error') {
-        showToast(t('about.checkFailed', { error: next.error || t('lan.unknownError') }), 'error')
+        showToast(t('about.checkFailed', { error: next.error || t('error.unknown') }), 'error')
       }
     } catch {
-      showToast(t('about.checkFailed', { error: t('lan.unknownError') }), 'error')
+      showToast(t('about.checkFailed', { error: t('error.unknown') }), 'error')
     }
   }
 
@@ -395,75 +370,6 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                   />
                 </div>
               </div>
-            </div>
-          </div>
-        )
-
-      case 'barcode':
-        return (
-          <div className="st-section-content">
-            <div className="st-section-desc">
-              {t('lan.providersDesc')}
-            </div>
-            <div className="st-field-group">
-              <div className="st-field-group-title">
-                <span className="st-icon">▣</span> {t('lan.providers')}
-              </div>
-              <div className="st-provider-list">
-                {barcodeProviders.map((provider, index) => (
-                  <div key={provider} className="st-provider-row">
-                    <span className="st-provider-order">{index + 1}</span>
-                    <div className="st-provider-info">
-                      <span className="st-provider-name">{BARCODE_PROVIDER_LABELS[provider]}</span>
-                    </div>
-                    <div className="st-provider-actions">
-                      <button
-                        type="button"
-                        className="st-btn-cancel st-provider-move"
-                        onClick={() => moveBarcodeProvider(provider, -1)}
-                        disabled={index === 0}
-                        title={t('lan.moveUp')}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        type="button"
-                        className="st-btn-cancel st-provider-move"
-                        onClick={() => moveBarcodeProvider(provider, 1)}
-                        disabled={index === barcodeProviders.length - 1}
-                        title={t('lan.moveDown')}
-                      >
-                        ↓
-                      </button>
-                      <label className="st-switch st-provider-switch" title={t('lan.disableProvider')}>
-                        <input
-                          type="checkbox"
-                          checked
-                          onChange={() => toggleBarcodeProvider(provider)}
-                        />
-                        <span className="st-slider"></span>
-                      </label>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              {BARCODE_PROVIDERS.filter(provider => !barcodeProviders.includes(provider)).length > 0 && (
-                <div className="st-provider-disabled">
-                  <div className="st-section-desc">{t('lan.disabledProviders')}</div>
-                  <div className="st-provider-disabled-list">
-                    {BARCODE_PROVIDERS.filter(provider => !barcodeProviders.includes(provider)).map(provider => (
-                      <button
-                        key={provider}
-                        type="button"
-                        className="st-btn-cancel"
-                        onClick={() => toggleBarcodeProvider(provider)}
-                      >
-                        + {BARCODE_PROVIDER_LABELS[provider]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         )
@@ -830,7 +736,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
               : status === 'available' ? t('about.available', { version: latestVersion })
                 : status === 'downloading' ? t('about.downloading', { percent })
                   : status === 'downloaded' ? t('about.downloaded', { version: latestVersion })
-                    : status === 'error' ? t('about.checkFailed', { error: updateState?.error || t('lan.unknownError') })
+                    : status === 'error' ? t('about.checkFailed', { error: updateState?.error || t('error.unknown') })
                       : status === 'unsupported' ? t('about.unsupported')
                         : t('about.idle')
         return (

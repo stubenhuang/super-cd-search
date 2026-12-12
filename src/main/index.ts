@@ -18,8 +18,6 @@ import { registerUpdaterIpc } from './ipc/updater'
 import { initUpdater, disposeUpdater } from './updater'
 import { initLogger, getLogLevel, logger, type LogLevel } from './logger'
 import { browserPool } from './browser'
-import { registerLanIpc } from './ipc/lan'
-import { applyLanServer, closeLanServer } from './lan'
 import { initCachePersistence, flushCacheToDisk } from './queries/cache'
 import { prewarmExchangeRates } from './currency'
 import { isAllowedRendererNavigation, isOpenableExternalUrl } from './security/urls'
@@ -144,7 +142,6 @@ app.whenReady().then(async () => {
   registerLoggingIpc()
   registerImageIpc()
   registerCoverResolutionIpc()
-  registerLanIpc()
   registerCurrencyIpc()
   registerUpdaterIpc()
   registerFeishuIpc()
@@ -173,16 +170,6 @@ app.whenReady().then(async () => {
     return true
   })
 
-  // Start the LAN server (when enabled) before the window appears so the
-  // settings panel can immediately show the QR code / status.
-  try {
-    await applyLanServer()
-  } catch (err) {
-    logger.error('lan', 'failed to apply LAN server settings on startup', {
-      error: errorMessage(err)
-    })
-  }
-
   createWindow()
   // After the window exists so the first state push reaches the renderer.
   initUpdater()
@@ -206,8 +193,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
-  logger.debug('main', 'before-quit: flushing cache and stopping LAN server')
+  logger.debug('main', 'before-quit: flushing cache')
   disposeUpdater()
   flushCacheToDisk()
-  void closeLanServer()
 })

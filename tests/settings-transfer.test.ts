@@ -22,10 +22,6 @@ const settings: Settings = {
   },
   searchPlatforms: ['discogs', 'smartSearch'],
   displayCurrency: 'CNY',
-  lanEnabled: true,
-  lanHost: '192.168.1.5',
-  lanPort: 9000,
-  barcodeProviders: ['tower', 'discogs'] as never,
   lastExportDirectory: '/tmp/exports'
 }
 

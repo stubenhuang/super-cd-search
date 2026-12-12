@@ -10,10 +10,6 @@
  *   artifacts/ui/shot-1-search.png   desktop search tab
  *   artifacts/ui/shot-2-listing.png   上架页（飞书未配置空态）
  *   artifacts/ui/shot-2b-listing-accounts.png  账号管理弹窗
- *   artifacts/ui/shot-3-mobile.png   LAN phone search page (rendered in a
- *                                    throwaway hidden Electron window)
- *   artifacts/ui/shot-3b-lan-panel.png  LAN panel (header button; must not
- *                                    move/grow after opening)
  *   artifacts/ui/shot-6b-settings.png     settings panel (no bottom-left close
  *                                        button, footer save reads 保存)
  *   artifacts/ui/shot-6b-apify.png        Apify 设置分区（Token / Actor / 运行参数）
@@ -53,7 +49,6 @@
 import { _electron as electron } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { RUN_FILENAME, STAMP_FILENAME, buildStamp, dirtyLines, invalidateStamp, writeStamp } from './lib/ui-verify-stamp.mjs'
 import {
@@ -421,31 +416,6 @@ async function checkEscapeClosesDialog(page, name, openButton, dialogSelector) {
   check(`Esc 可关闭${name}弹窗`, (await page.locator(dialogSelector).count()) === 0)
 }
 
-async function freePort() {
-  return await new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      const port = typeof address === 'object' && address ? address.port : 0
-      server.close(() => resolve(port))
-    })
-  })
-}
-
-/** Enable the LAN server on a free loopback port; returns its status. */
-async function enableLan(window, port) {
-  assertWritesAllowed()
-  return await window.evaluate(async candidatePort => {
-    await window.electronAPI.updateSettings({
-      lanEnabled: true,
-      lanHost: '127.0.0.1',
-      lanPort: candidatePort
-    })
-    return window.electronAPI.applyLanServer()
-  }, port)
-}
-
 // 第 5 条：childEnv 由公共模块构造（复制 env、删 ELECTRON_RUN_AS_NODE /
 // SETTINGS_ENCRYPTION_KEY、设隔离 HOME；绝不传自定义密钥）。
 // 第 6 条：所有 Chromium switch 都在 app path '.' 之前，隔离唯一有效支点是
@@ -683,78 +653,36 @@ try {
   await window.locator('.app-tabs button', { hasText: '搜索' }).click()
   check('切回搜索页后输入区仍可见', await window.locator('.left-panel .catalog-input').isVisible())
 
-  // 5. The LAN phone page. Electron is itself a Chromium, so the page is
-  //    rendered in a throwaway hidden window instead of requiring a separate
-  //    browser download (playwright-core ships no browser of its own).
-  let status = await enableLan(window, await freePort())
-  if (status.state !== 'running') {
-    // One retry: the port may have been grabbed between probe and bind.
-    status = await enableLan(window, await freePort())
-  }
-  if (status.state !== 'running' || !status.url) {
-    check('手机端搜索页（LAN 服务启动）', false, `state=${status.state} error=${status.error ?? ''}`)
-  } else {
-    const mobileWindowPromise = app.waitForEvent('window', { timeout: 20000 })
-    void mobileWindowPromise.catch(() => {})
-    await app.evaluate(async ({ BrowserWindow }, url) => {
-      const mobile = new BrowserWindow({
-        width: 390,
-        height: 844,
-        show: false,
-        paintWhenInitiallyHidden: true
-      })
-      await mobile.loadURL(url)
-    }, status.url)
-
-    const mobileWindow = await mobileWindowPromise
-    await mobileWindow.waitForSelector('#panel-search', { timeout: 10000 })
-    const mobileText = await mobileWindow.locator('body').innerText()
-    check(
-      '手机端搜索页内容（有搜索/扫码，无 CD 库）',
-      mobileText.includes('远程搜索') &&
-        mobileText.includes('扫码添加编号') &&
-        !mobileText.includes('CD 库')
-    )
-    await mobileWindow.screenshot({ path: join(ARTIFACTS, 'shot-3-mobile.png') })
-    checkScreenshot('手机端搜索页', join(ARTIFACTS, 'shot-3-mobile.png'))
-    await mobileWindow.close()
-  }
-
-  // 5b. The LAN panel itself. It used to grow after opening (status/QR arrived
-  //     after the first paint and re-centred the flex-centred panel), so the
-  //     box must stay put once it appears, and the QR must already be there.
-  await window.locator('.lan-button').click()
-  await window.waitForSelector('.lan-settings-panel', { timeout: 10000 })
-  const lanEasing = await window.locator('.lan-settings-panel').evaluate(node => getComputedStyle(node).animationTimingFunction)
-  check('弹窗入场缓动无回弹（不再冲过终点）', lanEasing === 'cubic-bezier(0.22, 1, 0.36, 1)', lanEasing)
-  // boundingBox() includes the entrance transform, so measure only after the
-  // 0.35s animation has settled.
-  await window.waitForTimeout(500)
-  const lanBoxBefore = await window.locator('.lan-settings-panel').boundingBox()
-  await window.waitForTimeout(1200)
-  const lanBoxAfter = await window.locator('.lan-settings-panel').boundingBox()
-  check(
-    '局域网面板打开后不再位移/长高',
-    lanBoxBefore && lanBoxAfter &&
-      Math.abs(lanBoxAfter.y - lanBoxBefore.y) <= 1 &&
-      Math.abs(lanBoxAfter.height - lanBoxBefore.height) <= 1,
-    `before=${JSON.stringify(lanBoxBefore)} after=${JSON.stringify(lanBoxAfter)}`
-  )
-  check('局域网面板首帧即含二维码', (await window.locator('.st-qr-image').count()) === 1)
-  await window.screenshot({ path: join(ARTIFACTS, 'shot-3b-lan-panel.png') })
-  checkScreenshot('局域网连接面板', join(ARTIFACTS, 'shot-3b-lan-panel.png'))
-  await checkOverlayClickKeepsDialog(window, '局域网面板', '.settings-overlay', '.lan-settings-panel')
-  await window.locator('.lan-settings-panel .settings-footer button', { hasText: '取消' }).click()
-  await window.waitForTimeout(200)
-  // Assert the overlay is gone after closing the LAN panel.
-  check('关闭局域网面板后弹窗消失', (await window.locator('.lan-settings-panel').count()) === 0)
-  await checkEscapeClosesDialog(window, '局域网面板',
-    window.locator('.lan-button'), '.lan-settings-panel')
+  // 5. The phone-side LAN feature is gone: no header button, no QR panel and
+  //    no LAN-only keys on the public settings API.
+  check('手机端入口已移除',
+    (await window.locator('.lan-button').count()) === 0 &&
+    (await window.locator('.lan-settings-panel').count()) === 0 &&
+    (await window.locator('.st-qr-image').count()) === 0)
+  const publicSettings = await window.evaluate(() => window.electronAPI.getSettings())
+  check('公开设置中不再含手机端配置',
+    !('lanEnabled' in publicSettings) && !('barcodeProviders' in publicSettings),
+    Object.keys(publicSettings).join(','))
 
   // 6b. Settings panel: the redundant bottom-left 关闭 button is gone, the
   //     footer save button reads 保存, and saving closes the panel.
   await window.locator('.settings-button').click()
   await window.waitForSelector('.settings-panel', { timeout: 5000 })
+  const panelEasing = await window.locator('.settings-panel').evaluate(node => getComputedStyle(node).animationTimingFunction)
+  check('弹窗入场缓动无回弹（不再冲过终点）', panelEasing === 'cubic-bezier(0.22, 1, 0.36, 1)', panelEasing)
+  // boundingBox() includes the entrance transform, so measure only after the
+  // 0.35s animation has settled.
+  await window.waitForTimeout(500)
+  const panelBoxBefore = await window.locator('.settings-panel').boundingBox()
+  await window.waitForTimeout(1200)
+  const panelBoxAfter = await window.locator('.settings-panel').boundingBox()
+  check(
+    '设置面板打开后不再位移/长高',
+    panelBoxBefore && panelBoxAfter &&
+      Math.abs(panelBoxAfter.y - panelBoxBefore.y) <= 1 &&
+      Math.abs(panelBoxAfter.height - panelBoxBefore.height) <= 1,
+    `before=${JSON.stringify(panelBoxBefore)} after=${JSON.stringify(panelBoxAfter)}`
+  )
   check('设置面板左下角没有「关闭」按钮', (await window.locator('.st-close-button').count()) === 0)
   check('设置面板底部保留「取消」', (await window.locator('.settings-footer .st-btn-cancel', { hasText: '取消' }).count()) === 1)
   const settingsSave = window.locator('.settings-footer .st-btn-save')
@@ -1903,8 +1831,8 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-11-listing-virtual.png') })
   checkScreenshot('大列表虚拟滚动', join(ARTIFACTS, 'shot-11-listing-virtual.png'))
 
-  // 10. The old 智能生成 stage and its FlowDialog (desktop + mobile, plus the
-  //     detail:enrich IPC) are gone. A real search — with the new-shaped
+  // 10. The old 智能生成 stage, its FlowDialog and the detail:enrich IPC are
+  //     gone. A real search — with the new-shaped
   //     smart-search config active and all three channels still served from
   //     the seeded cache — must finish without any flow modal appearing.
   //     Reload lands back on 搜索 and re-reads getSettings() once on mount.

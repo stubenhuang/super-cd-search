@@ -3,9 +3,8 @@ import { BrowserWindow } from 'electron'
 /**
  * Send one IPC payload to every live renderer window.
  *
- * Used by all the push channels (query progress, the LAN remote-control
- * channels, and other main-process notifications) so a window that is being torn
- * down is skipped in exactly one place instead of in every emitter.
+ * Used by all the push channels (query progress and other main-process
+ * notifications) so a window that is being torn down is skipped in exactly one place instead of in every emitter.
  */
 export function broadcastToWindows(channel: string, payload?: unknown): void {
   for (const window of BrowserWindow.getAllWindows()) {

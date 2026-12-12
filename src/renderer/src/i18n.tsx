@@ -42,10 +42,10 @@ export const zh = {
   // Errors
   'error.noCatalog': '请至少输入一个目录号',
   'error.maxCatalog': `最多允许 ${MAX_SEARCH_INPUT_CATALOGS} 个目录号`,
-  'mobile.addedToast': '已从手机添加编号：{catalogNumber}',
   'error.noPlatforms': '请先在搜索页至少勾选一个搜索源',
   'error.noAvailablePlatforms': '当前勾选的搜索源均不可用，请先在「设置」中配置对应 API 凭证、智能搜索 API Key / 网页勾选与代理',
   'error.queryFailed': '查询失败',
+  'error.unknown': '未知错误',
 
   // Progress / results
   'progress.done': '{done}/{total} 完成',
@@ -87,8 +87,6 @@ export const zh = {
 
   'nav.api': 'API 令牌',
   'nav.proxy': '代理',
-  'nav.lan': '局域网连接',
-  'nav.barcodeProviders': '条码解析供应商',
   'nav.apify': '闲鱼 (Apify)',
   'nav.feishu': '飞书多维表格',
   'nav.llm': '智能搜索配置',
@@ -120,7 +118,7 @@ export const zh = {
   'update.banner.later': '稍后',
 
   // Backup & restore
-  'backup.desc': '将全部设置（含 API 密钥）导出为加密文件；导入时需输入相同密码。局域网配对凭证不会包含在内。',
+  'backup.desc': '将全部设置（含 API 密钥）导出为加密文件；导入时需输入相同密码。仅包含公开设置项。',
   'backup.password': '设置密码',
   'backup.passwordHint': '至少 8 位',
   'backup.confirmPassword': '确认密码',
@@ -151,39 +149,9 @@ export const zh = {
   // Proxy
   'proxy.desc': '通过 SOCKS5 代理转发网页抓取、Discogs / eBay / Apify 请求、封面图下载与自动更新，用于隐私保护或地区访问。',
   'proxy.enable': '启用 SOCKS5 代理',
-  'proxy.enableDesc': 'LLM、飞书、汇率与局域网服务仍直连',
+  'proxy.enableDesc': 'LLM、飞书与汇率仍直连',
   'proxy.host': '主机',
   'proxy.port': '端口',
-
-  // LAN connection
-  'lan.buttonTitle': '局域网连接',
-  'lan.desc': '在本机启动一个只监听局域网地址的 HTTP 服务。手机与电脑连接同一 Wi-Fi 后，扫描二维码即可访问。服务绝不会绑定公网地址。',
-  'lan.enable': '启用局域网连接',
-  'lan.enableDesc': '允许同一局域网内的手机扫码连接到本机',
-  'lan.bindAddress': '绑定 IP',
-  'lan.refresh': '刷新检测',
-  'lan.autoDetect': '自动检测（推荐）',
-  'lan.customAddress': '手动输入…',
-  'lan.customAddressLabel': '手动输入局域网 IPv4 地址',
-  'lan.bindHint': '只会绑定 192.168.x.x / 10.x.x.x / 172.16-31.x.x 等局域网地址；公网 IP 会被拒绝。',
-  'lan.providers': '条码解析供应商',
-  'lan.providersDesc': '手机扫码后按从上到下的顺序查询；高置信度命中会直接添加并停止，低置信度会在手机上列出候选。',
-  'lan.moveUp': '上移',
-  'lan.moveDown': '下移',
-  'lan.disableProvider': '取消该供应商',
-  'lan.disabledProviders': '已取消的供应商',
-  'lan.port': '端口',
-  'lan.stateRunning': '服务运行中：http://{host}:{port}/',
-  'lan.stateDisabled': '服务未启用。保存并启用后才会显示二维码。',
-  'lan.stateError': '服务启动失败：{error}',
-  'lan.stateNoNetwork': '未检测到局域网 IPv4 地址，请手动选择或输入',
-  'lan.unknownError': '未知错误',
-  'lan.scanHint': '使用手机相机扫描二维码，手机与电脑需连接同一局域网。',
-  'lan.qrAlt': '局域网连接二维码',
-  'lan.regenerateToken': '更换访问令牌',
-  'lan.regenerating': '更换中…',
-  'lan.tokenRegenerated': '访问令牌已更换，旧二维码立即失效',
-  'lan.tokenRegenerateFailed': '更换访问令牌失败',
 
   // Search cache (shown in the "关于" section)
   'cache.label': '搜索缓存',

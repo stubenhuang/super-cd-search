@@ -1,11 +1,10 @@
 /**
  * Accept-Language header shared by the browser-driving modules.
  *
- * The Japanese retailers (Kojima / CDJapan) and the barcode providers serve
- * a localized page that is still parseable in English, so they all use the
- * same `ja,en` string. Keeping one constant stops the literal drifting
- * between the query modules, the barcode providers and the 智能搜索 web
- * sources.
+ * The Japanese retailers (Kojima / CDJapan) serve a localized page that is
+ * still parseable in English, so they all use the same `ja,en` string. Keeping
+ * one constant stops the literal drifting between the query modules and the
+ * 智能搜索 web sources.
  */
 
 /** Japanese-first, with an English fallback. */

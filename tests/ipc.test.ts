@@ -44,16 +44,6 @@ vi.mock('../src/main/feishu/sync', () => ({
   testFeishu: mockTestFeishu
 }))
 
-const { mockGetLanStatus, mockGetLanCandidates, mockApplyLanServer, mockRegenerateLanToken, mockSetLanSearchAvailability, mockSetLanSearchCatalogCount, mockSetLanSearchState } = vi.hoisted(() => ({
-  mockGetLanStatus: vi.fn(),
-  mockGetLanCandidates: vi.fn(),
-  mockApplyLanServer: vi.fn(),
-  mockRegenerateLanToken: vi.fn(),
-  mockSetLanSearchAvailability: vi.fn(),
-  mockSetLanSearchCatalogCount: vi.fn(),
-  mockSetLanSearchState: vi.fn()
-}))
-
 vi.mock('../src/main/settings', async () => {
   // The real key list is the single source of truth: a hard-coded copy here
   // drifts silently whenever a setting is added (it already had, twice).
@@ -95,16 +85,6 @@ vi.mock('../src/main/currency', () => ({
   getUsdToDisplayRate: mockGetUsdToDisplayRate
 }))
 
-vi.mock('../src/main/lan', () => ({
-  applyLanServer: mockApplyLanServer,
-  getLanServerStatus: mockGetLanStatus,
-  listLanCandidates: mockGetLanCandidates,
-  regenerateLanToken: mockRegenerateLanToken,
-  setLanSearchAvailability: mockSetLanSearchAvailability,
-  setLanSearchCatalogCount: mockSetLanSearchCatalogCount,
-  setLanSearchState: mockSetLanSearchState
-}))
-
 vi.mock('../src/main/logger', () => ({
   logger: {
     debug: vi.fn(),
@@ -121,7 +101,6 @@ import { registerImageIpc } from '../src/main/ipc/image'
 import { registerCoverResolutionIpc } from '../src/main/ipc/cover-resolution'
 import { registerCurrencyIpc } from '../src/main/ipc/currency'
 import { registerLoggingIpc } from '../src/main/ipc/log'
-import { registerLanIpc } from '../src/main/ipc/lan'
 import { registerFeishuIpc } from '../src/main/ipc/feishu'
 
 const handler = (channel: string) => registeredHandler(ipcMain, channel)
@@ -196,33 +175,6 @@ describe('registerSettingsIpc', () => {
     // Blank values never create a history entry or a settings write.
     expect(await handler('condition:history:record')(null, '   ')).toEqual([{ value: '全新', at: 1 }])
     expect(mockSetSetting).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('registerLanIpc', () => {
-  it('registers the LAN status, candidate and lifecycle handlers', async () => {
-    mockGetLanStatus.mockReturnValue({ state: 'disabled', enabled: false, host: '', port: 8787 })
-    mockGetLanCandidates.mockReturnValue([{ address: '192.168.1.5', interfaceName: 'en0' }])
-    mockApplyLanServer.mockResolvedValue({ state: 'running', enabled: true, host: '192.168.1.5', port: 8787, url: 'http://192.168.1.5:8787/?token=x' })
-    mockRegenerateLanToken.mockResolvedValue({ state: 'running', enabled: true, host: '192.168.1.5', port: 8787, url: 'http://192.168.1.5:8787/?token=y' })
-
-    registerLanIpc()
-
-    expect(await handler('lan:getStatus')()).toEqual({ state: 'disabled', enabled: false, host: '', port: 8787 })
-    expect(await handler('lan:getCandidates')()).toEqual([{ address: '192.168.1.5', interfaceName: 'en0' }])
-    expect(await handler('lan:apply')()).toMatchObject({ state: 'running' })
-    expect(await handler('lan:regenerateToken')()).toMatchObject({ url: 'http://192.168.1.5:8787/?token=y' })
-
-    await handler('lan:setAvailability')(null, true)
-    expect(mockSetLanSearchAvailability).toHaveBeenCalledWith(true)
-    await handler('lan:setAvailability')(null, false)
-    expect(mockSetLanSearchAvailability).toHaveBeenCalledWith(false)
-
-    await handler('lan:setCatalogCount')(null, 10)
-    expect(mockSetLanSearchCatalogCount).toHaveBeenCalledWith(10)
-
-    await handler('lan:setSearchState')(null, { phase: 'searching', input: 'TOCP-1' })
-    expect(mockSetLanSearchState).toHaveBeenCalledWith({ phase: 'searching', input: 'TOCP-1' })
   })
 })
 
@@ -308,7 +260,6 @@ describe('retired channels', () => {
     registerCoverResolutionIpc()
     registerCurrencyIpc()
     registerLoggingIpc()
-    registerLanIpc()
     registerFeishuIpc()
 
     expect(handler('detail:enrich')).toBeUndefined()

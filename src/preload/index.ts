@@ -4,9 +4,6 @@ import type {
   BatchQueryResult,
   Platform,
   DisplayCurrency,
-  LanCandidate,
-  LanServerStatus,
-  LanSearchState,
   SettingsTransferResult
 } from '../shared/types'
 import type { UpdateState } from '../shared/updater'
@@ -30,9 +27,6 @@ import { QueryEvents } from '../shared/events'
 
 const validReceiveChannels = [
   QueryEvents.PROGRESS,
-  'lan:catalog-added',
-  'lan:input-changed',
-  'lan:search-requested',
   'updater:state',
   'listing:tabs',
   LISTING_COVER_PROGRESS_CHANNEL,
@@ -93,20 +87,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Read the OS clipboard as a PNG; never exposes the clipboard object itself. */
   readClipboardImage: (): Promise<ClipboardImageResult> =>
     ipcRenderer.invoke('clipboard:read-image'),
-  getLanStatus: (): Promise<LanServerStatus> =>
-    ipcRenderer.invoke('lan:getStatus'),
-  getLanCandidates: (): Promise<LanCandidate[]> =>
-    ipcRenderer.invoke('lan:getCandidates'),
-  applyLanServer: (): Promise<LanServerStatus> =>
-    ipcRenderer.invoke('lan:apply'),
-  regenerateLanToken: (): Promise<LanServerStatus> =>
-    ipcRenderer.invoke('lan:regenerateToken'),
-  setLanSearchAvailability: (available: boolean): Promise<void> =>
-    ipcRenderer.invoke('lan:setAvailability', available),
-  setLanSearchCatalogCount: (count: number): Promise<void> =>
-    ipcRenderer.invoke('lan:setCatalogCount', count),
-  setLanSearchState: (state: LanSearchState): Promise<void> =>
-    ipcRenderer.invoke('lan:setSearchState', state),
   /** Queue a background 入库 task; the outcome arrives on the feishu:progress channel. */
   syncFeishu: (payload: FeishuSyncPayload): Promise<FeishuSyncAck> =>
     ipcRenderer.invoke('feishu:sync', payload),
