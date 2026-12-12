@@ -333,8 +333,9 @@ const zh = {
   'platformDetail.column.price': '价格',
   'platformDetail.column.link': '跳转链接',
   'platformDetail.openLink': '打开链接',
-  'platformDetail.expandRows': '显示更多（还有 {count} 条）',
+  'platformDetail.expandRows': '再显示 {count} 条',
   'platformDetail.collapseRows': '收起',
+  'platformDetail.maxRows': '最多显示 {max} 条，还有 {count} 条未显示',
 
   // 上架页
   'tab.listing': '上架',

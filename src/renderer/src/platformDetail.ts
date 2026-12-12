@@ -4,13 +4,14 @@ import { platformTableImageColumn } from '../../shared/feishu'
 import type { TranslationKey } from './i18n'
 
 /**
- * Renderer-side cap on raw detail rows. Taobao/Xianyu can return up to
+ * Renderer-side hard cap on raw detail rows. Taobao/Xianyu can return up to
  * 1000/1500 raw items per catalog; each cover cell owns a `useCoverImage`
  * hook, so an unbounded table would mount thousands of them at once. The table
- * starts at DEFAULT_DETAIL_ROWS and expands in bounded chunks on user click.
+ * starts at DEFAULT_DETAIL_ROWS and expands up to MAX_DETAIL_ROWS on user click.
  */
 export const DEFAULT_DETAIL_ROWS = 8
-export const DETAIL_ROWS_CHUNK = 50
+export const MAX_DETAIL_ROWS = 50
+export const DETAIL_ROWS_CHUNK = MAX_DETAIL_ROWS - DEFAULT_DETAIL_ROWS
 
 /** External-link protocols accepted by the main process (src/main/security/urls.ts). */
 const SAFE_PROTOCOLS = new Set(['http:', 'https:'])
@@ -173,7 +174,10 @@ export function detailPrice(item: RawItem, col: DetailColumn): string {
   for (const key of col.priceKeys ?? []) {
     const value = firstRawValue(item, [key.key])
     if (value === null) continue
-    if (key.verbatim) return typeof value === 'string' ? value.trim() : String(value)
+    if (key.verbatim) {
+      if (typeof value !== 'string') continue
+      return value.trim()
+    }
     const amount = numericPrice(value)
     if (amount === null) continue
     const currency = priceCurrency(item, key)
@@ -185,10 +189,18 @@ export function detailPrice(item: RawItem, col: DetailColumn): string {
 /**
  * Only absolute http(s) links are clickable, except for columns with a fixed
  * origin (Discogs `uri`): a relative path is resolved against that origin and
- * re-validated. `isSafeLink` itself stays strict for archive/summary callers.
+ * re-validated. An absolute value in an origin-pinned column must belong to
+ * that same origin. `isSafeLink` itself stays strict for archive/summary callers.
  */
 export function resolveDetailLink(value: unknown, origin?: string): string | null {
-  if (isSafeLink(value)) return value
+  if (isSafeLink(value)) {
+    if (!origin) return value
+    try {
+      return new URL(value).origin === origin ? value : null
+    } catch {
+      return null
+    }
+  }
   if (!origin || typeof value !== 'string' || value.length > 4096) return null
   if (!value.startsWith('/') || value.startsWith('//') || /[\s\\\u0000-\u001f]/.test(value)) return null
   try {
@@ -210,7 +222,7 @@ export function capRows<T>(items: readonly T[], cap: number = DEFAULT_DETAIL_ROW
   return { shown, hidden: Math.max(0, items.length - shown.length) }
 }
 
-/** Bounded expansion step for the "show more" button. */
+/** Bounded expansion step for the "show more" button, never past the hard cap. */
 export function nextDetailRowLimit(current: number, total: number): number {
-  return Math.min(Math.max(0, total), Math.max(0, current) + DETAIL_ROWS_CHUNK)
+  return Math.min(MAX_DETAIL_ROWS, Math.max(0, total), Math.max(0, current) + DETAIL_ROWS_CHUNK)
 }

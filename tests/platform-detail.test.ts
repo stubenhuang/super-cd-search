@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { Platform, QueryResult, RawItem } from '../src/shared/types'
 import { PLATFORMS } from '../src/shared/platforms'
@@ -5,7 +6,9 @@ import { PLATFORM_TABLE_FIELDS, PLATFORM_TABLE_IMAGE_FIELDS, platformTableImageC
 import {
   DEFAULT_DETAIL_ROWS,
   DETAIL_COLUMN_KINDS,
+  DETAIL_COLUMN_LABEL_KEYS,
   DETAIL_ROWS_CHUNK,
+  MAX_DETAIL_ROWS,
   capRows,
   detailColumns,
   detailImageUrl,
@@ -100,16 +103,19 @@ describe('detailColumns', () => {
     }
   })
 
-  it('projects only the four semantic fields, never raw-key headers or metadata', () => {
-    const rawKeys = ['title', 'name', 'cover_image', 'coverUrl', 'imageUrl', 'uri', 'site',
-      'confidence', 'stage', 'editionScore', 'itemId', 'priceText', 'priceCurrency',
-      '编号', '目录号', '序号']
+  it('labels the four columns with translated Chinese headers, never raw keys', () => {
+    const i18nSource = readFileSync(new URL('../src/renderer/src/i18n.tsx', import.meta.url), 'utf8')
+    const headers: Record<DetailColumnKind, string> = {
+      title: '标题', image: '图片', price: '价格', link: '跳转链接'
+    }
+    for (const [kind, header] of Object.entries(headers) as [DetailColumnKind, string][]) {
+      expect(DETAIL_COLUMN_LABEL_KEYS[kind]).toBe(`platformDetail.column.${kind}`)
+      expect(i18nSource).toContain(`'platformDetail.column.${kind}': '${header}'`)
+    }
     const metadata = ['site', 'confidence', 'stage', 'editionScore', 'itemId',
       'shopName', 'paidCount', 'communityHave', 'communityWant']
     for (const platform of PLATFORMS) {
-      const columns = detailColumns(platform)
-      for (const col of columns) expect(rawKeys).not.toContain(col.labelKey)
-      const keys = columns.flatMap(col => [
+      const keys = detailColumns(platform).flatMap(col => [
         ...(col.keys ?? []),
         ...(col.priceKeys ?? []).map(price => price.key)
       ])
@@ -125,6 +131,9 @@ describe('detailColumns', () => {
     expect(column('discogs', 'price').priceKeys).toBeUndefined()
     expect(column('discogs', 'link').keys).toEqual(['uri'])
     expect(column('discogs', 'link').origin).toBe('https://www.discogs.com')
+    const discogsSource = readFileSync(new URL('../src/main/queries/discogs.ts', import.meta.url), 'utf8')
+    const mainOrigin = /const DISCOGS_WEB_URL = '(https:\/\/[^']+)'/.exec(discogsSource)?.[1]
+    expect(column('discogs', 'link').origin).toBe(mainOrigin)
     expect(column('ebay', 'price').priceKeys).toEqual([{ key: 'priceValue', currencyKey: 'priceCurrency' }])
     expect(column('ebay', 'link').keys).toEqual(['itemWebUrl'])
     expect(column('smartSearch', 'title').keys).toEqual(['name', 'title'])
@@ -256,6 +265,12 @@ describe('detailPrice', () => {
     expect(detailPrice({ priceCNY: null }, price('taobao'))).toBe('—')
   })
 
+  it('only accepts a string verbatim label and falls through otherwise', () => {
+    expect(detailPrice({ priceText: 0, price: 168 }, price('smartSearch'))).toBe('168 USD')
+    expect(detailPrice({ priceText: false, price: 168 }, price('smartSearch'))).toBe('168 USD')
+    expect(detailPrice({ priceText: '  ', price: 168 }, price('smartSearch'))).toBe('168 USD')
+  })
+
   it('shows a dash for platforms without a price field or with no value', () => {
     expect(detailPrice({ title: 'X' }, price('discogs'))).toBe('—')
     expect(detailPrice({}, price('smartSearch'))).toBe('—')
@@ -268,8 +283,9 @@ describe('resolveDetailLink / detailLink', () => {
   it('accepts absolute http(s) URLs unchanged', () => {
     expect(resolveDetailLink('https://example.com/release/1')).toBe('https://example.com/release/1')
     expect(resolveDetailLink('http://example.com')).toBe('http://example.com')
-    // Only relative paths are pinned to the column's origin.
-    expect(resolveDetailLink('https://evil.com/x', origin)).toBe('https://evil.com/x')
+    // Only relative paths are resolved against the column's origin.
+    expect(resolveDetailLink('https://www.discogs.com/release/1', origin))
+      .toBe('https://www.discogs.com/release/1')
   })
 
   it('resolves Discogs relative uri against its fixed origin', () => {
@@ -280,6 +296,7 @@ describe('resolveDetailLink / detailLink', () => {
 
   it('rejects protocol-relative, foreign, unsafe and malformed values', () => {
     expect(resolveDetailLink('//evil.com/x', origin)).toBeNull()
+    expect(resolveDetailLink('https://evil.com/x', origin)).toBeNull()
     expect(resolveDetailLink('javascript:alert(1)', origin)).toBeNull()
     expect(resolveDetailLink('/a b', origin)).toBeNull()
     expect(resolveDetailLink('/a\\b', origin)).toBeNull()
@@ -319,10 +336,11 @@ describe('capRows / nextDetailRowLimit', () => {
     expect(capRows([])).toEqual({ shown: [], hidden: 0 })
   })
 
-  it('expands in bounded chunks and stops at the total', () => {
-    expect(DETAIL_ROWS_CHUNK).toBe(50)
-    expect(nextDetailRowLimit(DEFAULT_DETAIL_ROWS, 1000)).toBe(58)
-    expect(nextDetailRowLimit(58, 1000)).toBe(108)
+  it('expands in bounded chunks, stops at the total and never passes the hard cap', () => {
+    expect(MAX_DETAIL_ROWS).toBe(50)
+    expect(DETAIL_ROWS_CHUNK).toBe(MAX_DETAIL_ROWS - DEFAULT_DETAIL_ROWS)
+    expect(nextDetailRowLimit(DEFAULT_DETAIL_ROWS, 1000)).toBe(MAX_DETAIL_ROWS)
+    expect(nextDetailRowLimit(MAX_DETAIL_ROWS, 1000)).toBe(MAX_DETAIL_ROWS)
     expect(nextDetailRowLimit(DEFAULT_DETAIL_ROWS, 20)).toBe(20)
     expect(nextDetailRowLimit(20, 20)).toBe(20)
     expect(nextDetailRowLimit(DEFAULT_DETAIL_ROWS, 3)).toBe(3)

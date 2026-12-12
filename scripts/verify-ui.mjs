@@ -1132,7 +1132,8 @@ try {
     JSON.stringify(discogsColumns))
   check('明细表格按原始条数渲染（不超过 8 行不折叠）',
     (await window.locator('.platform-detail-table tbody tr').count()) === 2 &&
-      (await window.locator('.detail-rows-toggle').count()) === 0)
+      (await window.locator('.detail-rows-toggle').count()) === 0 &&
+      (await window.locator('.detail-rows-hint').count()) === 0)
   const detailLinks = await window.locator('.platform-detail-table a').evaluateAll(
     els => els.map(el => ({ href: el.getAttribute('href'), text: el.textContent || '' })))
   check('相对路径 uri 补全官网域名后成为安全外链',

@@ -7,6 +7,7 @@ import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import {
   DEFAULT_DETAIL_ROWS,
+  MAX_DETAIL_ROWS,
   capRows,
   detailColumns,
   detailImageUrl,
@@ -67,10 +68,14 @@ interface PlatformTableProps {
 function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
   const { t } = useI18n()
   const columns = detailColumns(platform)
-  // The table remounts on tab change (key={effectivePlatform}), so every
-  // channel starts collapsed at the default row count.
+  // The table remounts on tab change (key={effectivePlatform}) and on a row-count
+  // change, so progress-driven result updates cannot keep a stale expansion.
   const [limit, setLimit] = useState(DEFAULT_DETAIL_ROWS)
-  const { shown, hidden } = capRows(items, limit)
+  const effectiveLimit = Math.min(Math.max(limit, DEFAULT_DETAIL_ROWS), items.length, MAX_DETAIL_ROWS)
+  const { shown, hidden } = capRows(items, effectiveLimit)
+  const expanded = shown.length > DEFAULT_DETAIL_ROWS
+  const canExpand = hidden > 0 && effectiveLimit < MAX_DETAIL_ROWS
+  const addedRows = Math.max(0, nextDetailRowLimit(effectiveLimit, items.length) - effectiveLimit)
   const tableId = `${panelId}-table`
 
   const handleLinkClick = (e: MouseEvent<HTMLAnchorElement>, url: string) => {
@@ -140,29 +145,34 @@ function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
           ))}
         </tbody>
       </table>
-      {(hidden > 0 || limit > DEFAULT_DETAIL_ROWS) && (
+      {(canExpand || expanded || hidden > 0) && (
         <div className="detail-rows-actions">
-          {hidden > 0 && (
+          {canExpand && (
             <button
               type="button"
               className="detail-rows-toggle"
-              aria-expanded={limit > DEFAULT_DETAIL_ROWS}
+              aria-expanded={expanded}
               aria-controls={tableId}
-              onClick={() => setLimit(nextDetailRowLimit(limit, items.length))}
+              onClick={() => setLimit(nextDetailRowLimit(effectiveLimit, items.length))}
             >
-              {t('platformDetail.expandRows', { count: hidden })}
+              {t('platformDetail.expandRows', { count: addedRows })}
             </button>
           )}
-          {limit > DEFAULT_DETAIL_ROWS && (
+          {expanded && (
             <button
               type="button"
               className="detail-rows-toggle"
-              aria-expanded={limit > DEFAULT_DETAIL_ROWS}
+              aria-expanded={expanded}
               aria-controls={tableId}
               onClick={() => setLimit(DEFAULT_DETAIL_ROWS)}
             >
               {t('platformDetail.collapseRows')}
             </button>
+          )}
+          {hidden > 0 && !canExpand && (
+            <p className="detail-rows-hint">
+              {t('platformDetail.maxRows', { max: MAX_DETAIL_ROWS, count: hidden })}
+            </p>
           )}
         </div>
       )}
@@ -213,7 +223,12 @@ export function PlatformDetailPanel({ id, catalogNumber, results }: PlatformDeta
               )
             })}
           </div>
-          <PlatformTable key={effectivePlatform} platform={effectivePlatform} items={activeItems} panelId={id} />
+          <PlatformTable
+            key={`${effectivePlatform}:${activeItems.length}`}
+            platform={effectivePlatform}
+            items={activeItems}
+            panelId={id}
+          />
         </>
       )}
     </section>

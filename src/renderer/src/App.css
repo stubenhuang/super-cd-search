@@ -1807,6 +1807,14 @@ html[data-platform='win32'] .app-header {
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
+.detail-rows-hint {
+  margin: 0;
+  align-self: center;
+  color: var(--text-muted);
+  font-family: var(--font-body);
+  font-size: 12px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
