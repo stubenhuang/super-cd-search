@@ -5,8 +5,11 @@
 - 主仓库停在 `main`（无 `master`）。新需求一律在 worktree 开发。
 - 新建：`git worktree add ../super-cd-search_wt/<feature> -b <feature>`；worktree 无 `node_modules` 时先软链，否则 `pretest` / `pretypecheck` 的 wasm 生成会失败。
 - 在 worktree 内开发、提交、验证（`npm run typecheck` / `npm test`，两者独立，CI 不代跑），再合并回 `main`。
-- 合并回 `main` 前调用 `code-review` skill 审查改动：显式指定分支与深度（如 `/code-review <feature> --max-findings default`），以 `AGENTS.md` 为约定清单（本仓库无 `CLAUDE.md`，skill 不会自动检查它）；勿用裸调用，默认 base `origin/HEAD` 可能滞后于本地 `main` 而审查到空 diff。
-- 修复审查发现的问题后重跑 `npm run typecheck` / `npm test` 并对最终 HEAD 复审，确认审查、验证与待合并的是同一个提交，再合并。
+- 合并回 `main` 前用内置 `/code-review` slash command 审查 diff，不用 `code-review:code-review` PR 版（后者走 `gh` PR 流程、固定 5 个并行 reviewer 加每条 finding 一个打分 agent，本仓库本地分支合并不适用）：显式给出 effort 与分支 target，如 `/code-review medium <feature> --max-findings default`；effort 是首个位置参数 `low|medium|high|xhigh|max`，不传会沿用上次 level，`max` 仅在用户明确要求时使用；`--max-findings` 只限制报告条数、`default` 用于清除上次持久化的条数上限，两者都不是深度。
+- 勿用裸调用，默认 base `origin/HEAD` 可能滞后于本地 `main` 而审查到空 diff；显式指定分支后仍须人工核对实际 diff 范围，确认没把 `main` 上已合入的改动算进来。
+- 以 `AGENTS.md` 为约定清单（本仓库无 `CLAUDE.md`，skill 不会自动检查它）时只喂与代码产物直接相关的条目：日志规范、测试规范、项目技术栈约束、配置安全里的代码约束；分支 / worktree、合并门禁、冒烟凭证等流程性条目由 hook 与人工复核保证，不进审查清单，避免流程描述被当成 finding。
+- 只修高置信且影响正确性（或违反上条代码产物约定）的 finding；低置信 / 风格类只记录，不为它触发新一轮。复审最多 2 轮，超出先向用户说明再继续；修复尽量合并成一个提交，减少 HEAD 变化次数。
+- 修复审查发现的问题后重跑 `npm run typecheck` / `npm test` 并对最终 HEAD 复审，沿用相同 effort 与 `--max-findings`，确认审查、验证与待合并的是同一个提交，再合并。
 - 合并回 `main` 的触发条件：`git merge <feature>` 由主仓库 `.claude/settings.json` 的 `PreToolUse` hook 硬拦截，无跳过开关；只有 `../super-cd-search_wt/<feature>/artifacts/ui-verify-stamp.json` 的 `headSha` / `branch` / `repoRoot` 与待合并 HEAD 及该 worktree 一致，且 `exitCode` / `healthOk` / `isolatedUserDataOk` / `mockDataOnly` 全通过才放行，否则拒绝并提示重跑冒烟。
 - 冒烟只在 worktree 内做：先按「配置安全」完成人工确认（`pgrep` / `env` / 用户 `Cmd+Q` 与明确要求），再跑 `npm run verify:ui`；输入只能是隔离 profile 的 mock 数据（种子缓存、占位配置、IPC 桩），禁止把真实 userData 配置或凭据当测试输入。凭证由 `scripts/verify-ui.mjs` 的 finally 写出，启动前与失败时作废旧凭证。
 - 复审最终 HEAD 时一并复核凭证 `headSha`：审查、`npm run typecheck` / `npm test`、冒烟必须指向同一个提交；`git commit --amend`、rebase 或任何 HEAD 变化后必须重新人工确认并重跑 `npm run verify:ui`，凭证不能跨 HEAD 复用。
