@@ -53,6 +53,17 @@ export function tokenize(segment) {
   return tokens
 }
 
+/** Strip shell syntax that would otherwise be mistaken for merge refs. */
+function cleanSegment(raw) {
+  return raw.trim()
+    .replace(/&\s*$/, '')
+    .replace(/#[^\n]*$/, '')
+    .replace(/\d*>&\d+/g, ' ')
+    .replace(/\d*>>?\s*\S+/g, ' ')
+    .replace(/\d*<\s*\S+/g, ' ')
+    .trim()
+}
+
 /**
  * { kind: 'not-merge' | 'merge' | 'unresolvable',
  *   ref?, reason?, cdChain?, gitRepo? }
@@ -75,7 +86,7 @@ export function parseMergeCommand(command) {
   let sawMaintenance = false
 
   for (const raw of normalized.split(/&&|\|\||;|\||\n/)) {
-    const segment = raw.trim().replace(/&\s*$/, '').trim()
+    const segment = cleanSegment(raw)
     if (!segment) continue
     let tokens = tokenize(segment)
     while (tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0])) tokens = tokens.slice(1)
@@ -110,6 +121,11 @@ export function parseMergeCommand(command) {
     sawMerge = true
     cdAtMerge = [...cwdChain]
     gitRepo = repo
+    // --git-dir / --work-tree / GIT_DIR overrides can retarget the merge to a
+    // different checkout than the one we just scoped; fail closed.
+    if (/--git-dir|--work-tree|GIT_(DIR|WORK_TREE)=/.test(segment)) {
+      return { kind: 'unresolvable', reason: '无法安全解析 git 目录覆盖', cdChain: cdAtMerge }
+    }
     i += 1
     if (i < tokens.length && MAINTENANCE.has(tokens[i])) {
       sawMaintenance = true
@@ -177,12 +193,13 @@ export function parseWorktreePorcelain(text) {
 }
 
 /** Array-form execFileSync (no shell); every ref is passed after --end-of-options. */
-function git(root, args) {
-  return execFileSync('git', ['-C', root, ...args], {
+function git(root, args, { trim = true } = {}) {
+  const output = execFileSync('git', ['-C', root, ...args], {
     encoding: 'utf8',
     timeout: GIT_TIMEOUT,
     stdio: ['ignore', 'pipe', 'pipe']
-  }).trim()
+  })
+  return trim ? output.trim() : output
 }
 
 function instruction({
@@ -312,7 +329,7 @@ export function evaluate(input, env = process.env) {
     }
   }
   try {
-    if (dirtyLines(git(worktreePath, ['status', '--porcelain'])).length > 0) {
+    if (dirtyLines(git(worktreePath, ['status', '--porcelain'], { trim: false })).length > 0) {
       return {
         mergeSeen: true,
         decision: 'deny',
@@ -355,8 +372,11 @@ export function evaluate(input, env = process.env) {
   // Defensive cross-check: the receipt must agree with the smoke's own log.
   try {
     const log = readFileSync(join(worktreePath, 'artifacts', 'ui', 'console.log'), 'utf8')
-    const passes = (log.match(/^PASS /gm) || []).length
-    if (/^FAIL /m.test(log) || passes === 0 || passes !== stamp.checks.total) {
+    // Only the leading results block is structured; appended process logs may
+    // contain lines that happen to start with FAIL/PASS.
+    const resultsBlock = log.split(/\n\s*\n/)[0]
+    const passes = (resultsBlock.match(/^PASS /gm) || []).length
+    if (/^FAIL /m.test(resultsBlock) || passes === 0 || passes !== stamp.checks.total) {
       return {
         mergeSeen: true,
         decision: 'deny',
@@ -398,8 +418,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const mergeSeen = quick.kind === 'merge' || quick.kind === 'unresolvable'
   try {
     if (parseFailed) {
-      // `if: Bash(git *)` limits this hook to git commands; unparsable input
-      // must not silently disable the gate.
+      // Unparsable input must not silently disable the gate; the script's
+      // not-merge fast path keeps unrelated Bash calls cheap.
       writeSync(1, `${JSON.stringify(denyJson(
         instruction({ reason: 'hook 输入无法解析，按硬拦截处理' })
       ))}\n`)

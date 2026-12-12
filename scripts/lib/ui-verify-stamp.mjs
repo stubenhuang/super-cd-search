@@ -77,8 +77,9 @@ export function readStamp(artifactsRoot) {
 /** 只忽略 <repo>/artifacts/ 下的产物，不误放含 artifacts/ 的源码路径。 */
 export function dirtyLines(porcelain) {
   return String(porcelain ?? '').split('\n').filter(line => {
-    if (!line.trim()) return false
-    const path = line.slice(3).trim()
+    const match = /^(.{2})\s+(.+)$/.exec(line)
+    if (!match) return false
+    const path = match[2]
     const target = path.includes(' -> ') ? path.split(' -> ')[1] : path
     return !(target === 'artifacts' || target.startsWith('artifacts/'))
   })

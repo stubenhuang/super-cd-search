@@ -1927,6 +1927,8 @@ try {
         checks: { total: results.length, failed: failed.length }
       }))
       console.log(`${TAG} 合并门禁凭证已写入 artifacts/${STAMP_FILENAME} (${smokeStart.headSha.slice(0, 7)})`)
+      // 直接 `node scripts/verify-ui.mjs` 不应复用上次的 build 前标记。
+      rmSync(join(ARTIFACTS_ROOT, RUN_FILENAME), { force: true })
     } else {
       invalidateStamp(ARTIFACTS_ROOT)
     }

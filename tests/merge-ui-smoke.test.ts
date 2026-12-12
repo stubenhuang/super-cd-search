@@ -130,6 +130,8 @@ describe('parseMergeCommand', () => {
     ['command git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['git merge gate-feature && git worktree remove /tmp/wt', { kind: 'merge', ref: FEATURE }],
     ['git merge gate-feature; cd /tmp', { kind: 'merge', ref: FEATURE }],
+    ['git merge gate-feature > /tmp/merge.log', { kind: 'merge', ref: FEATURE }],
+    ['git merge gate-feature # done', { kind: 'merge', ref: FEATURE }],
     ['cd /tmp && git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['git merge --abort && git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['git status', { kind: 'not-merge' }],
@@ -144,6 +146,7 @@ describe('parseMergeCommand', () => {
     ['bash -c "gi""t merge gate-feature"', { kind: 'unresolvable' }],
     ['bash -c "git $CMD gate-feature"', { kind: 'unresolvable' }],
     ['git -c alias.m=merge m gate-feature', { kind: 'unresolvable' }],
+    ['git --git-dir=/x/.git --work-tree=/x merge gate-feature', { kind: 'unresolvable' }],
     ['echo $(git merge gate-feature)', { kind: 'unresolvable' }]
   ])('parses %s', (command, expected) => {
     expect(parseMergeCommand(command as string)).toMatchObject(expected as object)
@@ -225,6 +228,8 @@ describe('ui-verify-stamp helpers', () => {
 
   it('dirtyLines ignores only <repo>/artifacts/, not source paths containing artifacts/', () => {
     expect(dirtyLines('?? artifacts/\n?? artifacts/ui/x.png\n M tests/artifacts/fixture.ts\n'))
+      .toEqual([' M tests/artifacts/fixture.ts'])
+    expect(dirtyLines(' M artifacts/foo\n M tests/artifacts/fixture.ts\n'))
       .toEqual([' M tests/artifacts/fixture.ts'])
   })
 

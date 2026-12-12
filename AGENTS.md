@@ -11,7 +11,7 @@
 - 冒烟只在 worktree 内做：先按「配置安全」完成人工确认（`pgrep` / `env` / 用户 `Cmd+Q` 与明确要求），再跑 `npm run verify:ui`；输入只能是隔离 profile 的 mock 数据（种子缓存、占位配置、IPC 桩），禁止把真实 userData 配置或凭据当测试输入。凭证由 `scripts/verify-ui.mjs` 的 finally 写出，启动前与失败时作废旧凭证。
 - 复审最终 HEAD 时一并复核凭证 `headSha`：审查、`npm run typecheck` / `npm test`、冒烟必须指向同一个提交；`git commit --amend`、rebase 或任何 HEAD 变化后必须重新人工确认并重跑 `npm run verify:ui`，凭证不能跨 HEAD 复用。
 - 门禁脚本 `scripts/check-merge-ui-smoke.mjs` 只读 git 元数据与 worktree 的 `artifacts/` 凭证，不启动 Electron、不跑体检、不读也不写真实 `settings.json`；hook 不代替也不豁免「配置安全」的人工确认要求。
-- 凭证是 `artifacts/` 下明文 JSON，可手工伪造；这是流程门禁而非安全边界：终端手动合并、`git pull`、git 别名、`sh -c` 等 shell 层变形不在覆盖范围内。
+- 凭证是 `artifacts/` 下明文 JSON，可手工伪造；这是流程门禁而非安全边界：终端手动合并、`git pull`、`git rebase` / `cherry-pick` / `reset --hard`、git 别名、`sh -c` 等 shell 层变形不在覆盖范围内。
 - `.claude/settings.json` 被 `.gitignore:53` 忽略、不进任何分支与 worktree；换机器或新 clone 需按 `update-config` skill 重装 hook 并用 `jq` 校验，`code-review` skill 看不到它，须人工复核配置。
 - 收尾：`git worktree remove ../super-cd-search_wt/<feature>`；用 `git worktree list` 查看。
 - 此路径与 `EnterWorktree` 默认的 `.claude/worktrees/` 不同；用该工具时须显式指定路径。
