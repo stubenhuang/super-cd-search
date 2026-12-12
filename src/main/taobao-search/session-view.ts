@@ -76,18 +76,22 @@ function isSearchUrlAllowed(raw: string): boolean {
   return ALLOWED_HOSTS.some(allowed => host === allowed || host.endsWith(`.${allowed}`))
 }
 
+const RESULT_PAGE_PATH = /^\/(?:search|imgsearch|list|pailitao)/i
+const NON_RESULT_PATH = /\/login|\/item\.|\/member|\/api\/|\/security/i
+
 /**
- * A 拍立淘 result page, as opposed to the image-search entry or a login hop.
- * Reading `wc.getURL()` when the capture settles is unreliable: the new-tab
- * loadURL is fire-and-forget and the hidden view is shared by the serial queue.
+ * A 拍立淘 result page, as opposed to the image-search entry, a login hop, a
+ * security challenge or an item page. Reading `wc.getURL()` when the capture
+ * settles is unreliable: the new-tab loadURL is fire-and-forget and the hidden
+ * view is shared by the serial queue.
  */
 function isResultPageUrl(raw: string): boolean {
   if (!isSearchUrlAllowed(raw) || isLoginUrl(raw)) return false
   try {
     const parsed = new URL(raw)
-    const entry = new URL(TAOBAO_IMAGE_SEARCH_URL)
-    if (parsed.hostname === entry.hostname && parsed.pathname === '/' && !parsed.search) return false
-    return /search|imgsearch|list|pailitao/i.test(parsed.pathname) || parsed.search.length > 0
+    if (parsed.hash) return false
+    const path = parsed.pathname.toLowerCase()
+    return RESULT_PAGE_PATH.test(path) && !NON_RESULT_PATH.test(path)
   } catch {
     return false
   }

@@ -108,11 +108,15 @@ describe('normalizeTaobaoListPageUrl', () => {
       'https://s.taobao.com/search?q=cover')
     expect(normalizeTaobaoListPageUrl('https://www.tmall.com/list.htm?spm=x')).toBe(
       'https://www.tmall.com/list.htm')
+    expect(normalizeTaobaoListPageUrl(
+      'https://s.taobao.com/search?q=SICP%206480&tab=mall&spm=a1.b2')).toBe(
+      'https://s.taobao.com/search?q=SICP%206480&tab=mall')
     for (const value of [
       'https://h5api.m.taobao.com/h5/mtop.taobao.pailitao/1.0/',
       'https://item.taobao.com/item.htm?id=1',
       'https://s.taobao.com/member/login.jhtml',
-      'https://www.taobao.com/api/search'
+      'https://www.taobao.com/api/search',
+      'https://s.taobao.com/#/search?q=cover&x5secdata=deadbeef'
     ]) expect(normalizeTaobaoListPageUrl(value)).toBeNull()
   })
 })

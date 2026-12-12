@@ -60,6 +60,14 @@ const VOLATILE_QUERY_KEYS = new Set([
 ])
 const TAOBAO_API_HOSTS = new Set(['h5api.m.taobao.com', 'h5api.m.tmall.com'])
 
+/** Drop volatile pairs without re-encoding the remaining query bytes. */
+function stripVolatileQuery(raw: string): string {
+  return raw.split('&').filter(pair => {
+    const key = pair.split('=')[0]
+    try { return !VOLATILE_QUERY_KEYS.has(decodeURIComponent(key).toLowerCase()) } catch { return false }
+  }).join('&')
+}
+
 /**
  * A result-page URL captured from the local 拍立淘 session, or null when it is
  * unsafe/irrelevant. Cached and archived values are user-editable inputs, so
@@ -78,10 +86,12 @@ export function normalizeTaobaoListPageUrl(raw: unknown): string | null {
     if (!isTaobaoHost) return null
     // Login redirects, item pages and API endpoints are not list pages.
     if (/\/login|\/item\.|\/member|\/api\//.test(parsed.pathname.toLowerCase())) return null
-    for (const key of [...parsed.searchParams.keys()]) {
-      if (VOLATILE_QUERY_KEYS.has(key.toLowerCase())) parsed.searchParams.delete(key)
-    }
-    return parsed.href
+    // Hash-routed queries can carry the same tokens; reject instead of guessing.
+    if (parsed.hash) return null
+    const query = stripVolatileQuery(parsed.search.replace(/^\?/, ''))
+    parsed.search = ''
+    const cleaned = parsed.href + (query ? `?${query}` : '')
+    return isOpenableExternalUrl(cleaned) ? cleaned : null
   } catch {
     return null
   }
