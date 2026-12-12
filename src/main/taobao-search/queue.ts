@@ -181,7 +181,9 @@ export function beginTaobaoBatch(): void {
   batchId++
   blocked = false
   blockedMessage = '淘宝搜索需要登录或滑动验证'
-  // Leave activeCatalog alone while a job still owns the view; pump() clears it.
+  // A stale dialog is retired by onTaobaoBatchStart(), so no old job may still
+  // own the view when the next dialog opens.
+  activeCatalog = null
 }
 
 export function taobaoQueueState(): { pending: number; active: boolean; paused: boolean; phaseOne: number } {

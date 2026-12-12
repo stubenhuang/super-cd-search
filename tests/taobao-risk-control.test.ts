@@ -492,6 +492,66 @@ describe('recovery and terminal states', () => {
     expect(mockResume).toHaveBeenCalled()
   })
 
+  it('keeps a confirmed QR login across later normal responses', async () => {
+    const r = await freshRisk()
+    const view = adapter(true, true)
+    r.registerRiskViewAdapter(view)
+    r.reportTaobaoRisk('login')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(view.isLoggedIn).toHaveBeenCalledTimes(1)
+
+    // A navigation after the cookie poll must not discard the confirmation.
+    r.reportNormalTaobaoResponse()
+    await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS)
+    expect(r.getTaobaoRiskState()).toMatchObject({ phase: 'done', reason: 'recovered' })
+    expect(mockBlock).not.toHaveBeenCalled()
+  })
+
+  it('lets a slider dialog recover once the view leaves the login domain', async () => {
+    const r = await freshRisk()
+    const view = adapter(true)
+    r.registerRiskViewAdapter(view)
+    r.reportTaobaoRisk('slider')
+    r.reportNormalTaobaoResponse()
+    await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS * 2)
+    expect(r.getTaobaoRiskState().phase).toBe('challenge')
+
+    view.isLoginUrl.mockReturnValue(false)
+    r.reportNormalTaobaoResponse()
+    await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS)
+    expect(r.getTaobaoRiskState().phase).toBe('done')
+  })
+
+  it('retires a stale active dialog when a fresh batch starts', async () => {
+    const r = await freshRisk()
+    const view = adapter(true)
+    r.registerRiskViewAdapter(view)
+    r.reportTaobaoRisk('login')
+    mockBatchId.mockReturnValue(1)
+    const guard = r.createRiskGuard()
+    const rejection = guard.promise.then(() => null, err => err as Error)
+
+    r.onTaobaoBatchStart()
+
+    expect(r.getTaobaoRiskState()).toMatchObject({ phase: 'cancelled', reason: 'abort' })
+    expect(await rejection).toBeInstanceOf(r.TaobaoChallengeError)
+    expect(mockBlock).not.toHaveBeenCalled()
+    expect(mockResume).toHaveBeenCalled()
+    expect(view.setVisibleRect).toHaveBeenLastCalledWith(null)
+    expect(mockSetOverlay).toHaveBeenLastCalledWith('taobao-risk', false)
+    guard.dispose()
+    // No stale poll/timeout may reopen recovery after the dialog was retired.
+    await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS * 2)
+    expect(r.getTaobaoRiskState().phase).toBe('cancelled')
+    expect(mockBlock).not.toHaveBeenCalled()
+  })
+
+  it('releases the queue on batch start when no dialog is open', async () => {
+    const r = await freshRisk()
+    r.onTaobaoBatchStart()
+    expect(mockResume).toHaveBeenCalled()
+  })
+
   it('returns a copy from getTaobaoRiskState', async () => {
     const r = await freshRisk()
     const snapshot = r.getTaobaoRiskState()

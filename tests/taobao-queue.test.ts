@@ -395,7 +395,7 @@ describe('batch circuit', () => {
     q.endPhaseOne()
   })
 
-  it('advances the batch generation and keeps the active catalog', async () => {
+  it('advances the batch generation and clears the stale catalog', async () => {
     const q = await freshQueue()
     const before = q.taobaoBatchId()
     let release: () => void = () => {}
@@ -407,7 +407,7 @@ describe('batch circuit', () => {
 
     q.beginTaobaoBatch()
     expect(q.taobaoBatchId()).toBe(before + 1)
-    expect(q.currentTaobaoCatalog()).toBe('CAT-1')
+    expect(q.currentTaobaoCatalog()).toBeNull()
     release()
     expect(await job).toBe('first')
   })

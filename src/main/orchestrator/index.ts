@@ -15,7 +15,7 @@ import { broadcastToWindows } from '../window-broadcast'
 import { loadArchivedFoundResults } from '../feishu/archived'
 import { getSetting } from '../settings'
 import { beginPhaseOne, beginTaobaoBatch, drainTaobaoQueue, endPhaseOne } from '../taobao-search/queue'
-import { onTaobaoBatchEnd } from '../taobao-search/risk'
+import { onTaobaoBatchEnd, onTaobaoBatchStart } from '../taobao-search/risk'
 import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
 import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
 
@@ -345,7 +345,10 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
     }
     // Only a fresh, Taobao-enabled batch may retry after a skipped verification.
     // A search without Taobao keeps the circuit so late signals stay ignored.
-    if (eligible.includes('taobao')) beginTaobaoBatch()
+    if (eligible.includes('taobao')) {
+      beginTaobaoBatch()
+      onTaobaoBatchStart()
+    }
 
     // One batch-level Feishu read before any network query starts. Only `found`
     // channels come back; a disabled/failed/offline Feishu returns an empty map

@@ -39,6 +39,8 @@ let bounds: TaobaoViewBounds | null = null
 let generation = 0
 /** Batch that opened the current dialog; a stale dialog must not skip a new one. */
 let dialogBatch = 0
+/** Sticky per dialog: a later navigation must not discard the cookie confirmation. */
+let cookieConfirmed = false
 let lastRiskAt = 0
 let timeoutTimer: ReturnType<typeof setTimeout> | undefined
 let recoveryTimer: ReturnType<typeof setTimeout> | undefined
@@ -202,6 +204,7 @@ export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogN
   }
   generation++
   dialogBatch = taobaoBatchId()
+  cookieConfirmed = false
   clearTimers()
   lastRiskAt = Date.now()
   const phase: TaobaoRiskPhase = kind === 'login' ? 'login' : 'challenge'
@@ -237,33 +240,32 @@ export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogN
  */
 export function reportNormalTaobaoResponse(_meta?: Partial<ResponseMeta>, loggedIn = false): void {
   if (state.phase === 'idle' || TERMINAL_PHASES.includes(state.phase)) return
-  scheduleRecovery(generation, loggedIn)
+  if (loggedIn) cookieConfirmed = true
+  scheduleRecovery(generation)
 }
 
-function scheduleRecovery(atGeneration: number, loggedIn: boolean, delayMs = TAOBAO_RECOVERY_QUIET_MS): void {
+function scheduleRecovery(atGeneration: number, delayMs = TAOBAO_RECOVERY_QUIET_MS): void {
   if (recoveryTimer) clearTimeout(recoveryTimer)
   recoveryTimer = setTimeout(() => {
-    confirmRecovery(atGeneration, loggedIn)
+    confirmRecovery(atGeneration)
   }, delayMs)
 }
 
-function confirmRecovery(atGeneration: number, loggedIn: boolean): void {
+function confirmRecovery(atGeneration: number): void {
   if (generation !== atGeneration || TERMINAL_PHASES.includes(state.phase)) return
   const quietFor = TAOBAO_RECOVERY_QUIET_MS - (Date.now() - lastRiskAt)
   // A risk signal inside the quiet window must not abandon recovery silently;
-  // re-arm for the remaining time and keep the confirmed cookie flag.
+  // re-arm for the remaining time. The cookie flag is sticky per dialog, so a
+  // later navigation cannot overwrite a confirmed QR login.
   if (quietFor > 0) {
-    scheduleRecovery(atGeneration, loggedIn, quietFor)
+    scheduleRecovery(atGeneration, quietFor)
     return
   }
   // Read the current reason: a slider dialog can be promoted to login while
   // this timer is pending, in which case only the cookie poll can recover it.
   if (state.reason === 'login') {
-    if (!loggedIn) return
-  } else if (adapter?.isLoginUrl()) {
-    scheduleRecovery(atGeneration, loggedIn)
-    return
-  }
+    if (!cookieConfirmed) return
+  } else if (adapter?.isLoginUrl()) return
   finalize('done', 'recovered', '验证完成，继续淘宝搜索')
 }
 
@@ -278,6 +280,21 @@ export function cancelTaobaoRisk(reason: 'cancel' | 'timeout' | 'abort'): void {
 /** Batch end must never tear down a dialog the user still needs (login/slider). */
 export function onTaobaoBatchEnd(): void {
   if (state.phase === 'idle' || TERMINAL_PHASES.includes(state.phase)) resumeTaobaoQueue()
+}
+
+/**
+ * A fresh Taobao-enabled batch retires a dialog left open by the previous one:
+ * its timers, pause and guards belong to the old batch, not to the new jobs.
+ */
+export function onTaobaoBatchStart(): void {
+  if (state.phase !== 'idle' && !TERMINAL_PHASES.includes(state.phase)) {
+    // Reject the old batch's guards before retiring its timers, so a stale
+    // timeout cannot later reject a guard owned by the new batch.
+    rejectGuards('新一轮搜索已开始')
+    finalize('cancelled', 'abort', '新一轮搜索已开始，旧验证窗口已收起')
+    return
+  }
+  resumeTaobaoQueue()
 }
 
 function hostOf(raw: string): string {
