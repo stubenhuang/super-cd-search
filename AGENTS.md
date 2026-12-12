@@ -10,7 +10,7 @@
 - 以 `AGENTS.md` 为约定清单（本仓库无 `CLAUDE.md`，skill 不会自动检查它）时只喂与代码产物直接相关的条目：日志规范、测试规范、项目技术栈约束、配置安全里的代码约束；分支 / worktree、合并门禁、冒烟凭证等流程性条目由 hook 与人工复核保证，不进审查清单，避免流程描述被当成 finding。
 - 只修高置信且影响正确性（或违反上条代码产物约定）的 finding；低置信 / 风格类只记录，不为它触发新一轮。复审最多 2 轮，超出先向用户说明再继续；修复尽量合并成一个提交，减少 HEAD 变化次数。
 - 修复审查发现的问题后重跑 `npm run typecheck` / `npm test` 并对最终 HEAD 复审，沿用相同 effort 与 `--max-findings`，确认审查、验证与待合并的是同一个提交，再合并。
-- 合并回 `main` 的触发条件：`git merge <feature>` 由主仓库 `.claude/settings.json` 的 `PreToolUse` hook 硬拦截，无跳过开关；只有 `../super-cd-search_wt/<feature>/artifacts/ui-verify-stamp.json` 的 `headSha` / `branch` / `repoRoot` 与待合并 HEAD 及该 worktree 一致，且 `exitCode` / `healthOk` / `isolatedUserDataOk` / `mockDataOnly` 全通过才放行，否则拒绝并提示重跑冒烟。
+- 合并门禁由主仓库 `.claude/settings.json` 的 `PreToolUse` hook 硬拦截（无跳过开关），凭证校验条件见「测试规范」。
 - 冒烟只在 worktree 内做：先按「配置安全」完成人工确认（`pgrep` / `env` / 用户 `Cmd+Q` 与明确要求），再跑 `npm run verify:ui`；输入只能是隔离 profile 的 mock 数据（种子缓存、占位配置、IPC 桩），禁止把真实 userData 配置或凭据当测试输入。凭证由 `scripts/verify-ui.mjs` 的 finally 写出，启动前与失败时作废旧凭证。
 - 复审最终 HEAD 时一并复核凭证 `headSha`：审查、`npm run typecheck` / `npm test`、冒烟必须指向同一个提交；`git commit --amend`、rebase 或任何 HEAD 变化后必须重新人工确认并重跑 `npm run verify:ui`，凭证不能跨 HEAD 复用。
 - 门禁脚本 `scripts/check-merge-ui-smoke.mjs` 只读 git 元数据与 worktree 的 `artifacts/` 凭证，不启动 Electron、不跑体检、不读也不写真实 `settings.json`；hook 不代替也不豁免「配置安全」的人工确认要求。
@@ -37,9 +37,10 @@
 - Vitest，测试匹配 `tests/**/*.test.ts`；Electron 依赖由 `tests/setup.ts` mock（内存态，不落盘）。
 - 纯函数直接单测；网络/浏览器逻辑用 mock。
 - `vitest.config.ts` 已设语句/分支/函数/行 ≥ 70% 门禁；命令 `npm test`、`npm run test:coverage`、`npm run typecheck`。
+- `npm run lint` 目前是占位脚本（`echo "No lint configured yet"`），不构成检查门禁。
 - 常用命令：`npm install`、`npm run build`、`./super-cd.sh fresh`（会启动真实应用，先过「配置安全」）。
 - `npm run verify:ui` 不在 `npm test` 内；运行前必读「配置安全」，只在 worktree 内取得用户明确的人工确认后运行，成功后才生成 `artifacts/ui-verify-stamp.json`。
-- 合并门禁的触发条件（勿删）：主仓库 `main` 上每次 `git merge <feature>` 前，`PreToolUse` hook 自动检查该 worktree 的冒烟凭证；凭证缺失、schema / HEAD / 分支 / `repoRoot` 不符或 `exitCode` 非 0 一律拒绝，不允许跳过；操作顺序见「分支与 worktree 约定」。
+- 合并门禁的触发条件（勿删）：主仓库 `main` 上每次 `git merge <feature>` 前，`PreToolUse` hook 自动检查 `../super-cd-search_wt/<feature>/artifacts/ui-verify-stamp.json`；凭证缺失、schema / HEAD / 分支 / `repoRoot` 不符，或 `exitCode` / `healthOk` / `isolatedUserDataOk` / `mockDataOnly` 未全通过一律拒绝并提示重跑冒烟，不允许跳过；操作顺序见「分支与 worktree 约定」。
 - 门禁自身用 `tests/merge-ui-smoke.test.ts` 覆盖：合成 stdin 子进程调 `scripts/check-merge-ui-smoke.mjs`、临时 git 仓与合成凭证，不启动 Electron、不读真实配置；`npm test` 不代跑 hook 配置，配置按 `update-config` skill 流程用 `jq` / pipe-test / sentinel 验证后清理。
 
 ## 配置安全（本文件内最高优先级；用户明确要求方可例外）
