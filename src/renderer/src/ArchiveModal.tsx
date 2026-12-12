@@ -570,7 +570,7 @@ export function ArchiveModal({
                 placeholder="0.00"
               />
             </label>
-            <label className="archive-field archive-quantity-field">
+            <label className="archive-field archive-field-wide archive-quantity-field">
               <span>{t('archive.quantity')}</span>
               <input
                 type="number"
@@ -578,7 +578,7 @@ export function ArchiveModal({
                 step="1"
                 value={form.quantity}
                 onChange={e => setField('quantity', e.target.value)}
-                placeholder="1"
+                placeholder={t('archive.quantityHint')}
               />
             </label>
             <label className="archive-field archive-field-wide">

@@ -154,6 +154,31 @@ export function aggregateFieldTypes(): Record<string, number> {
 export type FeishuFieldValue = string | number | boolean | Array<{ file_token: string }>
 
 /**
+ * Flatten one number/text cell into scalar candidates. A legacy text column or
+ * a `text_field_as_array` response can hold `{ text }` segments, strings or
+ * numbers; the first usable candidate wins everywhere in the app so the 入库
+ * dialog and the 上架 drawer always agree on the same cell.
+ */
+export function parseNumericCell(raw: unknown): number | null {
+  const candidates: unknown[] = Array.isArray(raw) ? raw : [raw]
+  for (const segment of candidates) {
+    const value = segment && typeof segment === 'object' && !Array.isArray(segment)
+      ? (segment as Record<string, unknown>).text
+      : segment
+    let parsed: number
+    if (typeof value === 'number') parsed = value
+    else if (typeof value === 'string') {
+      const text = value.trim()
+      if (!text) continue
+      parsed = Number(text)
+    } else continue
+    // A negative price, count or ms epoch is never an app-written value.
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed
+  }
+  return null
+}
+
+/**
  * Checkbox cells arrive as booleans, but a manually created text column or a
  * `text_field_as_array` response can hold strings instead. Missing/empty means
  * "not listed" so legacy rows stay visible under 仅显示未上架.

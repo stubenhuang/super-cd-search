@@ -5,6 +5,7 @@ import {
   FEISHU_AUTO_FIELDS,
   FEISHU_FIELD_TYPE_CHECKBOX,
   FEISHU_FIELD_TYPE_NUMBER,
+  FEISHU_FIELD_TYPE_TEXT,
   FEISHU_IMAGE_FIELD,
   FEISHU_LISTED_FIELD,
   FEISHU_PRIMARY_FIELD,
@@ -43,6 +44,7 @@ import {
 import { getLocalImage } from './local-image'
 import { parseArchivedResults } from './archived'
 import { buildFeishuFields } from './record'
+import { resetArchiveFieldSet } from './field-set'
 import { beginArchiveWrite, finishArchiveWrite } from './archive-cache'
 
 /**
@@ -165,7 +167,10 @@ export async function doSync(
       fieldTypes: {
         [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX,
         ...aggregateFieldTypes()
-      }
+      },
+      // A newly created column (e.g. 数量 after an upgrade) is absent from the
+      // cached 汇总表 field set, so detail reads would omit it for the whole TTL.
+      onCreated: resetArchiveFieldSet
     })
     report('lookup', 45)
     const catalogNumbers = list.map(row => row.catalogNumber)
@@ -241,12 +246,16 @@ export async function doSync(
       }
       const fields = applyImageDecision(base, FEISHU_IMAGE_FIELD, decision)
       // A hand-created number column may still be text; Feishu rejects a number
-      // there, so downgrade the value rather than failing the whole 入库.
+      // there, so write a string instead. Any other column type (formula, select,
+      // …) cannot accept this optional value at all: drop just that cell rather
+      // than letting one hand-made column fail the whole batch 入库.
       for (const name of [FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, FEISHU_QUANTITY_FIELD]) {
         const value = fields[name]
-        if (types.get(name) !== FEISHU_FIELD_TYPE_NUMBER && typeof value === 'number') {
-          fields[name] = String(value)
-        }
+        if (typeof value !== 'number') continue
+        const type = types.get(name)
+        if (type === FEISHU_FIELD_TYPE_NUMBER) continue
+        if (type === FEISHU_FIELD_TYPE_TEXT) fields[name] = String(value)
+        else delete fields[name]
       }
       const recordId = ids.get(row.catalogNumber)
       // A failed archive read means we cannot safely merge. Never overwrite an

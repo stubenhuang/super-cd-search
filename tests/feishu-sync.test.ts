@@ -437,6 +437,16 @@ describe('manual 入库 number columns', () => {
     expect(created[0]['数量']).toBe('3')
   })
 
+  it('drops 数量 when the existing column is not a writable text/number column', async () => {
+    setSetting('feishu', CONFIG)
+    mockEnsureFields.mockResolvedValue(new Map([['priceCNY', 2], ['priceUSD', 2], ['数量', 19]]))
+    const result = await syncToFeishu({ rows: [{ ...oneRow('A'), manual }] })
+    expect(result.status).toBe('ok')
+    const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, unknown>>
+    expect(created[0]).not.toHaveProperty('数量')
+    expect(created[0].priceCNY).toBe(88.5)
+  })
+
   it('does not write 数量 when the dialog left it empty', async () => {
     setSetting('feishu', CONFIG)
     mockEnsureFields.mockResolvedValue(new Map([['数量', 2]]))

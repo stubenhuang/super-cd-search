@@ -406,6 +406,7 @@ describe('toRecordSnapshot', () => {
   it('reads a legacy text 数量 cell and rejects malformed values', () => {
     const raw = (quantity: unknown) => toRecordSnapshot({ 数量: quantity }).fields?.quantity ?? null
     expect(raw([{ text: '6', type: 'text' }])).toBe(6)
+    expect(raw([{ text: '1' }, { text: '2' }])).toBe(1)
     expect(raw('7')).toBe(7)
     expect(raw(0)).toBe(0)
     expect(raw('bad')).toBeNull()

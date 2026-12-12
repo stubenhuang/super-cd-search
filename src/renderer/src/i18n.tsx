@@ -219,7 +219,7 @@ export const zh = {
   'apify.timeoutHint': '整段 Actor 运行的墙钟上限；取消批次会立即停止轮询。',
 
   // Feishu Bitable archiving (manual 入库)
-  'feishu.desc': '搜索结果不再自动同步。在结果行点「入库」，确认并编辑商品详情后才会按目录号写入飞书智能多维表格；重复入库会更新同一编号的记录。首次入库会自动补建所需字段（含价格与库存位置）。',
+  'feishu.desc': '搜索结果不再自动同步。在结果行点「入库」，确认并编辑商品详情后才会按目录号写入飞书智能多维表格；重复入库会更新同一编号的记录。首次入库会自动补建所需字段（含价格、数量与库存位置）。',
   'feishu.primaryHint': '前置设置：请把飞书表格第一列（主字段 / 索引列）命名为「编号」。飞书不允许通过 API 更换主字段，应用也不会自动创建这一列；主字段不是「编号」时入库会报错。',
   'feishu.enable': '启用飞书入库',
   'feishu.enableDesc': '默认关闭。未启用或配置不完整时不会发起任何飞书请求，也无法入库。',
@@ -300,6 +300,7 @@ export const zh = {
   'archive.priceCNY': '国内价格 (CNY)',
   'archive.priceUSD': '国际价格 (USD)',
   'archive.quantity': '数量',
+  'archive.quantityHint': '留空不填写',
   'archive.stockLocation': '库存位置',
   'archive.stockLocationHint': '填写库存位置',
   'archive.copy': '复制信息',

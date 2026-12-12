@@ -424,6 +424,8 @@ export async function createField(
 export interface EnsureFieldsOptions {
   /** Type overrides for columns that need creating; existing columns keep their type. */
   fieldTypes?: Record<string, number>
+  /** Called once after any column was created, so callers can drop stale read caches. */
+  onCreated?: () => void
   signal?: AbortSignal
 }
 
@@ -452,6 +454,7 @@ export async function ensureFields(
     }
   }
   logger.debug('feishu', 'fields ensured', { created })
+  if (created > 0) options.onCreated?.()
   return types
 }
 

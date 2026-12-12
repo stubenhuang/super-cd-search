@@ -14,6 +14,7 @@ import {
   FEISHU_CONDITION_FIELD,
   FEISHU_QUANTITY_FIELD,
   FEISHU_LAST_UPDATED_FIELD,
+  parseNumericCell,
   type FeishuRecordFields,
   type FeishuRecordSnapshot,
   type FeishuRecordSnapshotFields,
@@ -69,15 +70,9 @@ export function putNumberField(fields: FeishuRecordFields, name: string, value: 
 export function toRecordSnapshot(raw: Record<string, unknown> | undefined): FeishuRecordSnapshot {
   if (!raw) return { exists: false }
   const text = (key: string): string => parsePrimaryFieldText(raw[key])
-  const number = (key: string): number | null => {
-    const value = raw[key]
-    if (typeof value === 'number') return Number.isFinite(value) ? value : null
-    // A legacy text column arrives as segments or an array of strings instead.
-    const text = typeof value === 'string' ? value : parsePrimaryFieldText(value)
-    if (text.trim().length === 0) return null
-    const parsed = Number(text.trim())
-    return Number.isFinite(parsed) ? parsed : null
-  }
+  // Same defensive parse as the 上架 detail read, so a legacy text column looks
+  // identical in the dialog and the drawer.
+  const number = (key: string): number | null => parseNumericCell(raw[key])
   const quantity = number(FEISHU_QUANTITY_FIELD)
   const fields: FeishuRecordSnapshotFields = {
     name: text('name'),
@@ -89,7 +84,7 @@ export function toRecordSnapshot(raw: Record<string, unknown> | undefined): Feis
     genre: text('genre'),
     priceCNY: number(FEISHU_PRICE_CNY_FIELD),
     priceUSD: number(FEISHU_PRICE_USD_FIELD),
-    quantity: quantity !== null && quantity >= 0 ? quantity : null,
+    quantity,
     stockLocation: text(FEISHU_STOCK_LOCATION_FIELD),
     condition: text(FEISHU_CONDITION_FIELD)
   }

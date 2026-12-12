@@ -17,7 +17,7 @@ vi.mock('../src/main/feishu/client', async (importOriginal) => {
   }
 })
 
-import { loadListingArchive, parseArchiveRecords } from '../src/main/feishu/archive-list'
+import { loadListingArchive, parseArchiveRecords, parseDetailRecord } from '../src/main/feishu/archive-list'
 import { resetArchiveFieldSet } from '../src/main/feishu/field-set'
 
 const CONFIGured = {
@@ -173,6 +173,10 @@ describe('parseArchiveRecords', () => {
     expect(rows[2]).toMatchObject({ priceCNY: 88.5, priceUSD: 12, quantity: 5, lastUpdated: 1_700_000_000_000 })
     expect(rows[1]).toMatchObject({ priceCNY: 99, priceUSD: null, quantity: 7, lastUpdated: null })
     expect(rows[0]).toMatchObject({ priceCNY: null, priceUSD: null, quantity: null, lastUpdated: null })
+    // Same first-candidate rule as the 入库 dialog's snapshot read.
+    expect(parseDetailRecord(record('D', {
+      '编号': 'D', '数量': [{ text: '1' }, { text: '2' }]
+    }))?.quantity).toBe(1)
   })
 
   it('restores attachment covers, 品相 and 库存位置 for not_found rows', () => {

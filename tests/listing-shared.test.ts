@@ -19,7 +19,7 @@ import {
   sortArchivedByTime,
   listingEffectiveTime
 } from '../src/shared/listing'
-import { parseListedFlag } from '../src/shared/feishu'
+import { parseListedFlag, parseNumericCell } from '../src/shared/feishu'
 import {
   buildListingCopyValue,
   buildListingDetailText,
@@ -274,15 +274,29 @@ describe('listing copy helpers', () => {
 })
 
 describe('formatListingQuantity', () => {
-  it('shows finite non-negative counts verbatim, including 0', () => {
-    expect(formatListingQuantity(0)).toBe('0')
+  it('shows positive integer counts verbatim', () => {
+    expect(formatListingQuantity(1)).toBe('1')
     expect(formatListingQuantity(3)).toBe('3')
-    expect(formatListingQuantity(12.5)).toBe('12.5')
   })
 
-  it('hides missing, malformed and negative legacy cells', () => {
-    for (const value of [null, undefined, NaN, Infinity, -1, '3', { text: '3' }]) {
+  it('hides values outside the dialog\'s positive-integer domain', () => {
+    for (const value of [0, -1, 1.5, null, undefined, NaN, Infinity, '3', { text: '3' }]) {
       expect(formatListingQuantity(value)).toBeNull()
+    }
+  })
+})
+
+describe('parseNumericCell', () => {
+  it('takes the first usable scalar from a text or number cell', () => {
+    expect(parseNumericCell(3)).toBe(3)
+    expect(parseNumericCell(' 3.5 ')).toBe(3.5)
+    expect(parseNumericCell([{ text: '1' }, { text: '2' }])).toBe(1)
+    expect(parseNumericCell(['bad', { text: '4' }])).toBe(4)
+  })
+
+  it('degrades empty, malformed and negative cells to null', () => {
+    for (const value of [null, undefined, '', 'bad', -1, NaN, Infinity, [{ text: '-2' }]]) {
+      expect(parseNumericCell(value)).toBeNull()
     }
   })
 })

@@ -13,11 +13,12 @@ export function finiteOrNull(value: number | null | undefined): number | null {
 }
 
 /**
- * Read-only display value of the 数量 number column. Tolerates legacy/mock rows
- * where the cell is missing or has a non-numeric shape; 0 stays visible as '0'.
+ * Read-only display value of the 数量 number column. Uses the same domain as
+ * the 入库 dialog (positive integers), so a legacy 0 / 1.5 cell is hidden rather
+ * than shown alongside an empty input; missing or malformed shapes are safe.
  */
 export function formatListingQuantity(value: unknown): string | null {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1
     ? String(value)
     : null
 }
