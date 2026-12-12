@@ -26,8 +26,10 @@ switch ($Command.ToLower()) {
         if ($LASTEXITCODE -ne 0) { Error "Build failed" }
         Info "Starting dev server..."
         npm run dev
+        $devStatus = $LASTEXITCODE
         node scripts/check-dev-launch.mjs after
         if ($LASTEXITCODE -ne 0) { Error "真实配置发生变化，已停止；按 AGENTS.md 恢复流程人工介入" }
+        if ($devStatus -ne 0) { exit $devStatus }
     }
     "win" {
         Clean

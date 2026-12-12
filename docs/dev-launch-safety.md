@@ -32,6 +32,8 @@ node scripts/check-dev-launch.mjs after  [--user-data-dir=<path>] [--json]
 
 退出码：`0` 通过、`1` 配置漂移需人工介入、`2` 前置条件不满足（拒绝启动）。
 
+`--json` 是给人工排查用的**逐行 JSON 事件流**（每行一个 `{status, ...}` 对象，不是单一 JSON 文档）；体检子进程的结构性 BLOCKED 行会走 stderr。两种输出都只含键名、指纹、状态与路径，不含凭据值。
+
 ## 判据说明
 
 体检脚本的 `CORE` 含 `proxyEnabled`，`present` 判非空值，所以关代理时 `missingCore` 非空、`status` 为 `unhealthy`、退出码 1。公共模块用报告里的 `decryptable` 把它与「无法解密」区分开：前者只 warn 并继续，后者才 blocked 中止。这符合 `AGENTS.md` 第 10 条「别单独当损坏判据」。
