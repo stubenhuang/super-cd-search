@@ -13,16 +13,42 @@ interface ExchangeRates {
 
 let cachedRates: ExchangeRates | null = null
 const CACHE_DURATION = 60 * 60 * 1000 // 1 hour
-const RATE_API = 'https://api.frankfurter.dev/v1/latest?base=USD'
+const RATE_API = 'https://api.frankfurter.dev/v2/rates?base=USD&quotes=JPY,EUR,GBP,CNY'
 /**
  * Cold starts through the app's SOCKS session can take a few seconds longer
  * than a direct request. The fetch is non-blocking for query-critical paths,
  * so a slightly longer budget avoids a spurious timeout on every startup.
  */
-const RATE_FETCH_TIMEOUT_MS = 6000
+const RATE_FETCH_TIMEOUT_MS = 10_000
 /** One failed fetch must not make every price conversion retry the API. */
 const FAILURE_COOLDOWN_MS = 30_000
 let lastFailedAt = 0
+
+/** v2 returns an array of { date, base, quote, rate } rows; rate = 1 USD -> X foreign. */
+function parseV2Rates(data: unknown): Omit<ExchangeRates, 'updatedAt'> | null {
+  if (!Array.isArray(data)) return null
+  const usdToForeign = new Map<string, number>()
+  for (const entry of data as unknown[]) {
+    if (typeof entry !== 'object' || entry === null) return null
+    const { quote, rate } = entry as Record<string, unknown>
+    if (typeof quote !== 'string' || typeof rate !== 'number') return null
+    if (!Number.isFinite(rate) || rate <= 0 || !Number.isFinite(1 / rate)) return null
+    usdToForeign.set(quote, rate)
+  }
+
+  const jpy = usdToForeign.get('JPY')
+  const eur = usdToForeign.get('EUR')
+  const gbp = usdToForeign.get('GBP')
+  const cny = usdToForeign.get('CNY')
+  if (jpy === undefined || eur === undefined || gbp === undefined || cny === undefined) return null
+
+  return {
+    JPY: 1 / jpy, // JPY to USD
+    EUR: 1 / eur, // EUR to USD
+    GBP: 1 / gbp, // GBP to USD
+    CNY: 1 / cny // CNY to USD
+  }
+}
 
 async function fetchExchangeRates(): Promise<ExchangeRates | null> {
   try {
@@ -38,17 +64,12 @@ async function fetchExchangeRates(): Promise<ExchangeRates | null> {
       return null
     }
 
-    const data = await response.json()
-    if (!data.rates) return null
+    const data: unknown = await response.json()
+    const rates = parseV2Rates(data)
+    if (!rates) return null
 
-    logger.debug('currency', 'exchange rates fetched', { jpyToUsd: 1 / data.rates.JPY, cnyToUsd: 1 / data.rates.CNY })
-    return {
-      JPY: 1 / data.rates.JPY, // JPY to USD
-      EUR: 1 / data.rates.EUR, // EUR to USD
-      GBP: 1 / data.rates.GBP, // GBP to USD
-      CNY: 1 / data.rates.CNY, // CNY to USD
-      updatedAt: Date.now()
-    }
+    logger.debug('currency', 'exchange rates fetched', { jpyToUsd: rates.JPY, cnyToUsd: rates.CNY })
+    return { ...rates, updatedAt: Date.now() }
   } catch (err) {
     logger.warn('currency', 'failed to fetch exchange rates, using fallback', { error: errorMessage(err) })
     return null
