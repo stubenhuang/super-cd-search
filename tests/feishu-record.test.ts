@@ -316,6 +316,15 @@ describe('manual 入库 fields', () => {
     expect(fields).not.toHaveProperty('库存位置')
   })
 
+  it('ignores out-of-domain 数量 values arriving over IPC', () => {
+    for (const quantity of [-1, 1.5, Number.MAX_SAFE_INTEGER + 2]) {
+      const fields = buildFeishuFields({
+        catalogNumber: 'X-14', results: [result()], manual: { ...manual, quantity }
+      })
+      expect(fields).not.toHaveProperty('数量')
+    }
+  })
+
   it('does not overwrite stored 库存位置 / 品相 when the dialog left them untouched', () => {
     const fields = buildFeishuFields({
       catalogNumber: 'X-13',

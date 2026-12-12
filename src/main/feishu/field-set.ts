@@ -73,7 +73,11 @@ export function resetArchiveFieldSet(): void {
  * the TTL cache, so such an outside change can still take up to one TTL to show.
  */
 export function resetArchiveFieldSetIfStale(names: ReadonlySet<string>): boolean {
-  if (!snapshot) return false
+  if (!snapshot) {
+    // An in-flight listFields may still install its (possibly stale) result.
+    resetArchiveFieldSet()
+    return false
+  }
   if (snapshot.names.size === names.size && [...names].every(name => snapshot?.names.has(name))) {
     return false
   }

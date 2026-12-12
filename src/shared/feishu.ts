@@ -177,29 +177,10 @@ export function parseNumericCell(raw: unknown): number | null {
   } else return null
   if (!text) return null
   const joined = Number(text)
-  // A negative price, count or ms epoch is never an app-written value.
-  if (Number.isFinite(joined) && joined >= 0) return joined
-  // Rich-text cells sometimes mix ONE number with unit/label segments. Only
-  // accept a fallback when no other segment looks numeric, so a date-like cell
-  // cannot invent a plausible-but-wrong count, price or ms epoch.
-  if (Array.isArray(raw)) {
-    const numeric = raw.filter(segment => {
-      const value = segment && typeof segment === 'object'
-        ? (segment as Record<string, unknown>).text
-        : segment
-      if (typeof value !== 'number' && typeof value !== 'string') return false
-      const candidate = typeof value === 'string' ? value.trim() : String(value)
-      return candidate.length > 0 && Number.isFinite(Number(candidate))
-    })
-    if (numeric.length === 1) {
-      const value = numeric[0] && typeof numeric[0] === 'object'
-        ? (numeric[0] as Record<string, unknown>).text
-        : numeric[0]
-      const parsed = Number(typeof value === 'string' ? String(value).trim() : value)
-      if (Number.isFinite(parsed) && parsed >= 0) return parsed
-    }
-  }
-  return null
+  // A negative price, count or ms epoch is never an app-written value. Mixed
+  // rich-text cells are rejected: a date-like or unit-labelled cell must not
+  // invent a plausible-but-wrong count, price or timestamp.
+  return Number.isFinite(joined) && joined >= 0 ? joined : null
 }
 
 /**

@@ -302,12 +302,11 @@ describe('parseNumericCell', () => {
     }
   })
 
-  it('falls back to the first numeric segment of a mixed rich-text cell', () => {
-    expect(parseNumericCell([{ text: '88' }, { text: '元' }])).toBe(88)
-    expect(parseNumericCell(['bad', { text: '4' }])).toBe(4)
-    // Only one numeric-looking segment may act as a fallback.
-    expect(parseNumericCell([{ text: '2023' }, { text: '-01' }])).toBeNull()
-    expect(parseNumericCell([{ text: '2023' }, { text: '年' }, { text: '5' }])).toBeNull()
+  it('rejects mixed rich-text cells instead of inventing a number', () => {
+    for (const value of [[{ text: '88' }, { text: '元' }], ['bad', { text: '4' }],
+      [{ text: '2023' }, { text: '年' }, { text: '5' }], [{ text: '2023' }, { text: '-01' }]]) {
+      expect(parseNumericCell(value)).toBeNull()
+    }
   })
 })
 

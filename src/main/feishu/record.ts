@@ -159,7 +159,11 @@ export function buildFeishuFields(
   if (manual) {
     putNumberField(fields, FEISHU_PRICE_CNY_FIELD, manual.priceCNY)
     putNumberField(fields, FEISHU_PRICE_USD_FIELD, manual.priceUSD)
-    putNumberField(fields, FEISHU_QUANTITY_FIELD, manual.quantity)
+    // The dialog only accepts positive safe integers; guard the IPC boundary too.
+    const quantity = manual.quantity
+    putNumberField(fields, FEISHU_QUANTITY_FIELD,
+      typeof quantity === 'number' && Number.isSafeInteger(quantity) && quantity >= 1
+        ? quantity : null)
     // Optional: the dialog only sends these when the user (or a default
     // location) actually changed them, so untouched Feishu values survive.
     putField(fields, FEISHU_STOCK_LOCATION_FIELD, manual.stockLocation)

@@ -183,6 +183,14 @@ export async function doSync(
     for (const name of [FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, FEISHU_QUANTITY_FIELD]) {
       const type = types.get(name)
       if (type === undefined || type === FEISHU_FIELD_TYPE_NUMBER || type === FEISHU_FIELD_TYPE_TEXT) continue
+      // Only fail when this batch really wants to write that column; a blank
+      // 数量 on a table with a formula column must not block the whole 入库.
+      const willWrite = list.some(row => {
+        const manualValue = name === FEISHU_QUANTITY_FIELD ? row.manual?.quantity
+          : name === FEISHU_PRICE_CNY_FIELD ? row.manual?.priceCNY : row.manual?.priceUSD
+        return typeof manualValue === 'number' && Number.isFinite(manualValue)
+      })
+      if (!willWrite) continue
       const label = name === FEISHU_PRICE_CNY_FIELD ? '国内价格'
         : name === FEISHU_PRICE_USD_FIELD ? '国际价格' : FEISHU_QUANTITY_FIELD
       throw new Error(`飞书「${label}」列不是数字或文本列，无法写入；请把该列改成数字或文本列后重试`)
