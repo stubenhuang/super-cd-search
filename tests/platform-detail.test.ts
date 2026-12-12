@@ -421,8 +421,8 @@ describe('platformListLinks', () => {
       ['ndl', 'kojima', 'kojima', 'neowing', 'yahooJina', 'unknown' as SmartSearchSite])
     expect(links.map(link => link.id)).toEqual(['kojima', 'yahooJina', 'ndl'])
     expect(links[0].url).toBe('https://kojimarokuon.com/search/?q=SICP-6480')
-    expect(links[1].url).toBe('https://r.jina.ai/https://search.yahoo.co.jp/search?p=%22SICP-6480%22')
-    expect(links[2].url).toBe('https://ndlsearch.ndl.go.jp/api/opensearch?any=SICP-6480&cnt=10')
+    expect(links[1].url).toBe('https://search.yahoo.co.jp/search?p=%22SICP-6480%22')
+    expect(links[2].url).toBe('https://ndlsearch.ndl.go.jp/search?cs=bib&keyword=SICP-6480')
     expect(platformListLinks('smartSearch', 'SICP-6480', [])).toEqual([])
   })
 

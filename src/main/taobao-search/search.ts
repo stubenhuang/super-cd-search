@@ -55,14 +55,10 @@ export async function runTaobaoSearch(
       return { ...notFound('taobao'), error: '无可用封面图，无法执行拍立淘图搜' }
     }
     // Snapshot the successful attempt's result page before the async price
-    // conversion: the hidden view is shared, and a did-navigate/new-tab
-    // redirect or an abandoned risk-retry attempt can replace its URL later.
-    let listUrl: string | null = null
-    try {
-      listUrl = session.getUrl()
-    } catch {
-      listUrl = null
-    }
+    // conversion. The session records it from did-navigate / new-tab handling;
+    // reading wc.getURL() at settle time can still be the entry page or the
+    // previous job's results, since the hidden view is shared by the queue.
+    const listUrl = session.getResultPageUrl()
     return await itemsToQueryResult(rows, ctx, listUrl)
   }
   throw new TaobaoChallengeError()

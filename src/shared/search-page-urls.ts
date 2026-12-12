@@ -33,13 +33,32 @@ export function ndlSearchUrl(catalogNumber: string): string {
   return `https://ndlsearch.ndl.go.jp/api/opensearch?any=${enc(catalogNumber)}&cnt=10`
 }
 
-/** Only sources with a search-page template; neowing has a productUrl only. */
+/**
+ * Human-facing search pages for the two sources whose fetch URLs are API
+ * responses (Reader markdown / OpenSearch XML), not browsable list pages.
+ */
+export function yahooWebSearchUrl(catalogNumber: string): string {
+  return `https://search.yahoo.co.jp/search?p=%22${enc(catalogNumber)}%22`
+}
+
+export function ndlWebSearchUrl(catalogNumber: string): string {
+  return `https://ndlsearch.ndl.go.jp/search?cs=bib&keyword=${enc(catalogNumber)}`
+}
+
+/** Only sources with a browsable search page; neowing has a productUrl only. */
 export const SMART_SEARCH_SITE_SEARCH_URLS: Partial<Record<SmartSearchSite, (catalogNumber: string) => string>> = {
   kojima: kojimaSearchUrl,
   cdjapan: cdjapanSearchUrl,
-  yahooJina: yahooJinaSearchUrl,
-  ndl: ndlSearchUrl
+  yahooJina: yahooWebSearchUrl,
+  ndl: ndlWebSearchUrl
 }
+
+/** Volatile anti-bot / tracking params must not be cached or archived. */
+const VOLATILE_QUERY_KEYS = new Set([
+  'x5secdata', 'x5sec', 'bxsign', 'spm', '_u', 'sign', 'token', 'appkey',
+  't', 'timestamp', 'suid', 'utparam', 'scm', '_'
+])
+const TAOBAO_API_HOSTS = new Set(['h5api.m.taobao.com', 'h5api.m.tmall.com'])
 
 /**
  * A result-page URL captured from the local 拍立淘 session, or null when it is
@@ -53,10 +72,16 @@ export function normalizeTaobaoListPageUrl(raw: unknown): string | null {
     const parsed = new URL(raw)
     if (parsed.username || parsed.password) return null
     const host = parsed.hostname.toLowerCase().replace(/\.+$/, '')
-    if (host.startsWith('login.')) return null
+    if (host.startsWith('login.') || TAOBAO_API_HOSTS.has(host)) return null
     const isTaobaoHost = host === 'taobao.com' || host.endsWith('.taobao.com') ||
       host === 'tmall.com' || host.endsWith('.tmall.com')
-    return isTaobaoHost ? raw : null
+    if (!isTaobaoHost) return null
+    // Login redirects, item pages and API endpoints are not list pages.
+    if (/\/login|\/item\.|\/member|\/api\//.test(parsed.pathname.toLowerCase())) return null
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (VOLATILE_QUERY_KEYS.has(key.toLowerCase())) parsed.searchParams.delete(key)
+    }
+    return parsed.href
   } catch {
     return null
   }

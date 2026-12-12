@@ -46,6 +46,8 @@ export interface TaobaoSession {
   setVisibleRect(bounds: TaobaoViewBounds | null): void
   isLoginUrl(): boolean
   getUrl(): string
+  /** Result page of the last successful 拍立淘 attempt, or null before it lands. */
+  getResultPageUrl(): string | null
   dispose(): void
 }
 
@@ -54,6 +56,7 @@ interface SessionState {
   wc: WebContents
   capture: NetworkCapture
   ready: boolean
+  resultPageUrl: string | null
 }
 
 let state: SessionState | null = null
@@ -71,6 +74,23 @@ function isSearchUrlAllowed(raw: string): boolean {
   if (!isAllowedListingUrl(raw)) return false
   const host = hostOf(raw)
   return ALLOWED_HOSTS.some(allowed => host === allowed || host.endsWith(`.${allowed}`))
+}
+
+/**
+ * A 拍立淘 result page, as opposed to the image-search entry or a login hop.
+ * Reading `wc.getURL()` when the capture settles is unreliable: the new-tab
+ * loadURL is fire-and-forget and the hidden view is shared by the serial queue.
+ */
+function isResultPageUrl(raw: string): boolean {
+  if (!isSearchUrlAllowed(raw) || isLoginUrl(raw)) return false
+  try {
+    const parsed = new URL(raw)
+    const entry = new URL(TAOBAO_IMAGE_SEARCH_URL)
+    if (parsed.hostname === entry.hostname && parsed.pathname === '/' && !parsed.search) return false
+    return /search|imgsearch|list|pailitao/i.test(parsed.pathname) || parsed.search.length > 0
+  } catch {
+    return false
+  }
 }
 
 function applyBounds(view: WebContentsViewType, bounds: TaobaoViewBounds | null): void {
@@ -123,6 +143,13 @@ function createState(): SessionState {
   const capture = createNetworkCapture(wc, 'taobao.capture')
   capture.onRisk = (kind, meta) => reportTaobaoRisk(kind, { url: meta.url })
   capture.onNormalResponse = () => reportNormalTaobaoResponse()
+  const current: SessionState = { view, wc, capture, ready: false, resultPageUrl: null }
+
+  const recordResultPage = (url: string) => {
+    if (!isResultPageUrl(url)) return
+    current.resultPageUrl = url
+    logger.debug(TAG, '拍立淘 result page captured', { host: hostOf(url) })
+  }
 
   wc.on('will-navigate', (event: { preventDefault: () => void }, url: string) => {
     if (!isSearchUrlAllowed(url)) {
@@ -139,6 +166,7 @@ function createState(): SessionState {
     void capture.refresh().catch(() => {})
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
     else reportNormalTaobaoResponse()
+    recordResultPage(url)
   })
   wc.on('did-redirect-navigation', (_event: unknown, url: string) => {
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
@@ -148,13 +176,14 @@ function createState(): SessionState {
     // navigate that view to the allowed URL instead of dropping the page.
     if (isSearchUrlAllowed(url)) {
       logger.debug(TAG, 'redirecting new window into hidden view', { location: hostOf(url) })
+      recordResultPage(url)
       void wc.loadURL(url).catch(() => {})
     }
     return { action: 'deny' } as const
   })
 
   logger.debug(TAG, 'hidden search view created', { partition: TAOBAO_SEARCH_PARTITION })
-  return { view, wc, capture, ready: false }
+  return current
 }
 
 export async function navigateSession(
@@ -163,6 +192,9 @@ export async function navigateSession(
   signal?: AbortSignal
 ): Promise<void> {
   if (!isSearchUrlAllowed(url)) throw new Error('淘宝视图阻止了非平台地址')
+  // Every 拍立淘 attempt starts from the image-search entry: drop the previous
+  // job's result URL so a capture settling before navigation cannot reuse it.
+  if (url === TAOBAO_IMAGE_SEARCH_URL) current.resultPageUrl = null
   await withTimeout(async () => {
     const loaded = waitForLoad(current.wc, NAVIGATION_TIMEOUT_MS)
     await current.wc.loadURL(url)
@@ -212,6 +244,7 @@ export function getTaobaoSession(): TaobaoSession {
     setVisibleRect: bounds => applyBounds(current.view, bounds),
     isLoginUrl: () => isLoginUrl(current.wc.getURL()),
     getUrl: () => current.wc.getURL(),
+    getResultPageUrl: () => current.resultPageUrl,
     dispose: () => dispose()
   }
 }

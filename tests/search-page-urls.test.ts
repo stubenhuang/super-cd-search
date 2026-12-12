@@ -6,8 +6,10 @@ import {
   ebaySearchUrl,
   kojimaSearchUrl,
   ndlSearchUrl,
+  ndlWebSearchUrl,
   normalizeTaobaoListPageUrl,
-  yahooJinaSearchUrl
+  yahooJinaSearchUrl,
+  yahooWebSearchUrl
 } from '../src/shared/search-page-urls'
 import { isOpenableExternalUrl } from '../src/shared/url-safety'
 import { LLM_SEARCH_SOURCE_CONFIGS } from '../src/main/queries/llm-search-sources'
@@ -31,6 +33,17 @@ describe('search-page URL templates', () => {
       'https://ndlsearch.ndl.go.jp/api/opensearch?any=SICP-6480&cnt=10')
   })
 
+  it('uses browsable search pages for the Reader/XML sources', () => {
+    expect(yahooWebSearchUrl(CATALOG)).toBe(
+      'https://search.yahoo.co.jp/search?p=%22SICP-6480%22')
+    expect(ndlWebSearchUrl(CATALOG)).toBe(
+      'https://ndlsearch.ndl.go.jp/search?cs=bib&keyword=SICP-6480')
+    expect(SMART_SEARCH_SITE_SEARCH_URLS.yahooJina).toBe(yahooWebSearchUrl)
+    expect(SMART_SEARCH_SITE_SEARCH_URLS.ndl).toBe(ndlWebSearchUrl)
+    expect(SMART_SEARCH_SITE_SEARCH_URLS.yahooJina?.(CATALOG)).not.toContain('r.jina.ai')
+    expect(SMART_SEARCH_SITE_SEARCH_URLS.ndl?.(CATALOG)).not.toContain('/api/opensearch')
+  })
+
   it('appends the CDJapan page parameter only past page one', () => {
     expect(cdjapanSearchUrl(CATALOG, 1)).toBe('https://www.cdjapan.co.jp/searchuni?q=SICP-6480')
     expect(cdjapanSearchUrl(CATALOG, 2)).toBe('https://www.cdjapan.co.jp/searchuni?q=SICP-6480&page=2')
@@ -46,6 +59,10 @@ describe('search-page URL templates', () => {
     expect(yahooJinaSearchUrl(catalog)).toBe(
       `https://r.jina.ai/https://search.yahoo.co.jp/search?p=%22${enc}%22`)
     expect(ndlSearchUrl(catalog)).toBe(`https://ndlsearch.ndl.go.jp/api/opensearch?any=${enc}&cnt=10`)
+    expect(yahooWebSearchUrl(catalog)).toBe(
+      `https://search.yahoo.co.jp/search?p=%22${enc}%22`)
+    expect(ndlWebSearchUrl(catalog)).toBe(
+      `https://ndlsearch.ndl.go.jp/search?cs=bib&keyword=${enc}`)
   })
 
   it('is the single source of truth for the main-process config tables', () => {
@@ -83,5 +100,19 @@ describe('normalizeTaobaoListPageUrl', () => {
       `https://s.taobao.com/${'x'.repeat(5000)}`
     ]
     for (const value of rejected) expect(normalizeTaobaoListPageUrl(value)).toBeNull()
+  })
+
+  it('strips volatile params and rejects non-list pages', () => {
+    expect(normalizeTaobaoListPageUrl(
+      'https://s.taobao.com/search?q=cover&x5secdata=abc&spm=a1.b2&_u=xyz')).toBe(
+      'https://s.taobao.com/search?q=cover')
+    expect(normalizeTaobaoListPageUrl('https://www.tmall.com/list.htm?spm=x')).toBe(
+      'https://www.tmall.com/list.htm')
+    for (const value of [
+      'https://h5api.m.taobao.com/h5/mtop.taobao.pailitao/1.0/',
+      'https://item.taobao.com/item.htm?id=1',
+      'https://s.taobao.com/member/login.jhtml',
+      'https://www.taobao.com/api/search'
+    ]) expect(normalizeTaobaoListPageUrl(value)).toBeNull()
   })
 })

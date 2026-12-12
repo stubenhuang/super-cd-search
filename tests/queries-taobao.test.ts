@@ -24,7 +24,7 @@ const {
 }))
 
 vi.mock('../src/main/taobao-search/search', () => ({
-  TAOBAO_CACHE_CONTEXT: 'taobao-pailitao-v3',
+  TAOBAO_CACHE_CONTEXT: 'taobao-pailitao-v4',
   runTaobaoSearch: mockRunTaobaoSearch
 }))
 vi.mock('../src/main/taobao-search/queue', () => ({

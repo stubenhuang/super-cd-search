@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   injectFile: vi.fn(async () => true),
   capture: vi.fn(),
   getTaobaoSession: vi.fn(),
-  getUrl: vi.fn(() => 'https://s.taobao.com/search?mock=1'),
+  getResultPageUrl: vi.fn(() => 'https://s.taobao.com/search?mock=1'),
   waitForImageSlot: vi.fn(async () => {}),
   markImageSearchStarted: vi.fn(),
   loadTaobaoCover: vi.fn(),
@@ -77,7 +77,7 @@ describe('runTaobaoSearch', () => {
       armCapture: mocks.armCapture,
       injectFile: mocks.injectFile,
       capture: mocks.capture,
-      getUrl: mocks.getUrl
+      getResultPageUrl: mocks.getResultPageUrl
     })
     mocks.createRiskGuard.mockReturnValue({ promise: new Promise<never>(() => {}), dispose })
     mocks.loadTaobaoCover.mockResolvedValue({ buffer: Buffer.from('jpeg'), mimeType: 'image/jpeg' })
@@ -90,7 +90,7 @@ describe('runTaobaoSearch', () => {
   })
 
   it('exports a fixed cache context that isolates the retired Lens cache', () => {
-    expect(TAOBAO_CACHE_CONTEXT).toBe('taobao-pailitao-v3')
+    expect(TAOBAO_CACHE_CONTEXT).toBe('taobao-pailitao-v4')
   })
 
   it('returns not_found without creating the hidden view when no cover exists', async () => {
@@ -113,8 +113,8 @@ describe('runTaobaoSearch', () => {
     expect(dispose).toHaveBeenCalled()
   })
 
-  it('snapshots the result page before the async price conversion, tolerating a disposed view', async () => {
-    mocks.getUrl.mockImplementationOnce(() => { throw new Error('view disposed') })
+  it('passes null when the 拍立淘 result page has not landed yet', async () => {
+    mocks.getResultPageUrl.mockReturnValueOnce(null)
     const ctx = context()
     const result = await runTaobaoSearch(ctx)
     expect(mocks.itemsToQueryResult).toHaveBeenCalledWith(

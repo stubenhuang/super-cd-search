@@ -36,13 +36,19 @@ function titleBarOverlay() {
 }
 
 /** Structure only: external result URLs can carry one-time tokens (x5secdata/spm/_u). */
-function externalLinkMeta(raw: unknown): { host: string; hasQuery: boolean } {
-  if (typeof raw !== 'string') return { host: 'invalid', hasQuery: false }
+function externalLinkMeta(raw: unknown): { host: string; path: string; protocol: string; hasQuery: boolean } {
+  const invalid = { host: 'invalid', path: '', protocol: 'unknown', hasQuery: false }
+  if (typeof raw !== 'string') return invalid
   try {
     const parsed = new URL(raw)
-    return { host: parsed.hostname, hasQuery: parsed.search.length > 0 }
+    return {
+      host: parsed.hostname,
+      path: parsed.pathname.slice(0, 120),
+      protocol: parsed.protocol,
+      hasQuery: parsed.search.length > 0
+    }
   } catch {
-    return { host: 'invalid', hasQuery: false }
+    return invalid
   }
 }
 

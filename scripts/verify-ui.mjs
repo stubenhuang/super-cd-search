@@ -1234,7 +1234,7 @@ try {
       'https://www.cdjapan.co.jp/searchuni?q=SICP-6480'
     ]) &&
       smartListLabels.includes('Kojima Rokuon') && smartListLabels.includes('CDJapan') &&
-      !smartListLinks.some(href => /neowing|r\.jina\.ai|ndlsearch/.test(href || '')),
+      !smartListLinks.some(href => /neowing|r\.jina\.ai|ndlsearch\.ndl\.go\.jp\/api/.test(href || '')),
     JSON.stringify(smartListLinks.map(href => (href || '').split('?')[0])))
   const smartColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
   const smartTableText = await window.locator('.platform-detail-table').innerText()
