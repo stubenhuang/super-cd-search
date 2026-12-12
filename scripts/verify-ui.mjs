@@ -147,7 +147,7 @@ function seedQueryCache() {
   if (!taobaoContext) throw new Error('无法从 shared/taobao-search.ts 读取 TAOBAO_CACHE_CONTEXT')
   const taobaoKey = `v${version}:taobao:${taobaoContext}:${SEEDED_CATALOG}`
   // Four rows carry a product image, the fifth exercises the 无图 fallback.
-  // `url` stays null so the tab cannot add external links to the detail table.
+  // `url` stays null so the 跳转链接 column takes the dash path (no anchors).
   const taobaoRows = Array.from({ length: 5 }, (_, i) => ({
     title: `Pink Floyd ANIMALS 2018 REMIX 拍立淘 ${i + 1}`,
     itemId: `64800000000${i + 1}`,
@@ -178,9 +178,9 @@ function seedQueryCache() {
             coverUrl: 'https://img.discogs.com/smoke/SICP-6480.jpg',
             link: 'https://www.discogs.com/release/24580325',
             status: 'found',
-            // Raw rows that also feed the per-platform Feishu detail table.
-            // Empty cover_image and a relative uri deliberately exercise the
-            // placeholder / non-link paths in PlatformDetailPanel.
+            // Raw rows keep the full shared column contract; the display layer
+            // projects four columns. Empty cover_image and a relative uri
+            // deliberately exercise the 无图 placeholder / origin resolution.
             rawItems: [
               {
                 id: 24580325,
@@ -233,8 +233,8 @@ function seedQueryCache() {
             coverUrl: null,
             link: '',
             status: 'found',
-            // One evidence row per fetched web site, using the union columns
-            // from PLATFORM_TABLE_FIELDS.smartSearch (site / confidence ...).
+            // One evidence row per fetched web site, keeping the full raw
+            // key set; the display layer only shows four semantic columns.
             rawItems: [
               {
                 site: 'Kojima Rokuon',
@@ -1116,40 +1116,54 @@ try {
   // 8b. Platform detail panels are always visible; the row owns a 入库 button.
   const archiveButton = window.locator('.archive-button').first()
   check('结果行含「入库」按钮', (await archiveButton.count()) === 1)
-  check('平台详情默认展开且不再有折叠按钮',
+  check('平台详情默认展开且无面板折叠按钮',
     (await window.locator('.result-detail-toggle').count()) === 0 &&
       (await window.locator('.platform-detail-panel').count()) === 1)
   const tabTexts = await window.locator('.platform-detail-tab').allInnerTexts()
   check('出现 Discogs 与「智能搜索」平台标签',
     tabTexts.includes('Discogs') && tabTexts.includes('智能搜索'), JSON.stringify(tabTexts))
+  const detailColumnsExpected = ['标题', '图片', '价格', '跳转链接']
+  const discogsColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
   const tableText = await window.locator('.platform-detail-table').innerText()
-  check('明细表格含缓存原始行与列名',
-    tableText.includes('Animals (2018 Remix)') && tableText.includes('title'), tableText.slice(0, 80))
-  check('明细表格按原始条数渲染',
-    (await window.locator('.platform-detail-table tbody tr').count()) === 2)
-  check('相对路径 uri 与空封面不渲染为链接',
-    (await window.locator('.platform-detail-table a').count()) === 0)
-  const scrollState = await window.locator('.platform-detail-table-scroll').evaluate(el => {
-    const scrollWidth = el.scrollWidth
-    const clientWidth = el.clientWidth
-    el.scrollLeft = scrollWidth
-    const after = el.scrollLeft
-    el.scrollLeft = 0
-    return { scrollWidth, clientWidth, after }
-  })
-  check('明细表格可横向滚动查看全部列',
-    scrollState.scrollWidth > scrollState.clientWidth && scrollState.after > 0,
+  check('明细表格只显示 标题/图片/价格/跳转链接 四列',
+    JSON.stringify(discogsColumns) === JSON.stringify(detailColumnsExpected) &&
+      tableText.includes('Animals (2018 Remix)') &&
+      !['序号', 'catno', 'cover_image', 'uri'].some(text => tableText.includes(text)),
+    JSON.stringify(discogsColumns))
+  check('明细表格按原始条数渲染（不超过 8 行不折叠）',
+    (await window.locator('.platform-detail-table tbody tr').count()) === 2 &&
+      (await window.locator('.detail-rows-toggle').count()) === 0)
+  const detailLinks = await window.locator('.platform-detail-table a').evaluateAll(
+    els => els.map(el => ({ href: el.getAttribute('href'), text: el.textContent || '' })))
+  check('相对路径 uri 补全官网域名后成为安全外链',
+    detailLinks.length === 2 &&
+      detailLinks.every(link => link.text === '打开链接' &&
+        (link.href || '').startsWith('https://www.discogs.com/release/')),
+    JSON.stringify(detailLinks))
+  check('空封面显示无图占位，Discogs 无价格列值',
+    (await window.locator('.detail-cover-fallback').count()) === 2 &&
+      (await window.locator('.platform-detail-table tbody .col-price').allInnerTexts())
+        .every(text => text.trim() === '—'))
+  const scrollState = await window.locator('.platform-detail-table-scroll').evaluate(el => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+    overflowX: getComputedStyle(el).overflowX
+  }))
+  check('四列适配面板且保留窄窗横向滚动兜底',
+    scrollState.scrollWidth <= scrollState.clientWidth && scrollState.overflowX === 'auto',
     JSON.stringify(scrollState))
-  // 智能搜索 is one QueryResult whose rawItems are the per-site union rows.
+  // 智能搜索 is one QueryResult whose rawItems keep the full shared column set;
+  // the display layer projects them onto the same four columns.
   await window.locator('.platform-detail-tab', { hasText: '智能搜索' }).click()
   const smartColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
   const smartTableText = await window.locator('.platform-detail-table').innerText()
-  check('智能搜索明细按并集列展示两个网页的 site / confidence 行',
-    smartColumns.includes('site') && smartColumns.includes('confidence') &&
-      smartColumns.includes('name') && smartColumns.includes('price') &&
+  check('智能搜索按四列展示两个网页的价格文案，不展示并集列',
+    JSON.stringify(smartColumns) === JSON.stringify(detailColumnsExpected) &&
       (await window.locator('.platform-detail-table tbody tr').count()) === 2 &&
-      smartTableText.includes('Kojima Rokuon') && smartTableText.includes('CDJapan') &&
-      smartTableText.includes('0.93') && smartTableText.includes('0.81'),
+      (await window.locator('.platform-detail-table a').count()) === 0 &&
+      smartTableText.includes('￥24,200') && smartTableText.includes('￥24,500') &&
+      smartTableText.includes('Animals (2018 Remix)') &&
+      !['Kojima Rokuon', 'CDJapan', '0.93', '0.81'].some(text => smartTableText.includes(text)),
     JSON.stringify(smartColumns))
   await window.waitForTimeout(500)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-7-platform-detail.png') })
@@ -1779,25 +1793,23 @@ try {
   check('出现淘宝详情标签', (await taobaoTab.count()) === 1)
   await taobaoTab.click()
   const taobaoColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
-  check('淘宝明细恰好 5 行且列名含 coverUrl',
+  const taobaoTableText = await window.locator('.platform-detail-table').innerText()
+  check('淘宝明细恰好 5 行且只显示四列',
     (await window.locator('.platform-detail-table tbody tr').count()) === 5 &&
-      taobaoColumns.includes('coverUrl') && taobaoColumns.includes('title'),
+      JSON.stringify(taobaoColumns) === JSON.stringify(detailColumnsExpected) &&
+      (await window.locator('.detail-rows-toggle').count()) === 0 &&
+      taobaoTableText.includes('168 CNY') && taobaoTableText.includes('拍立淘 1') &&
+      !['coverUrl', 'title', 'stage', 'itemId'].some(text => taobaoTableText.includes(text)),
     JSON.stringify(taobaoColumns))
-  // useCoverImage is lazy (IntersectionObserver), so centre the image column
-  // in the horizontally scrollable table before waiting for the stubbed IPC.
-  await window.locator('.platform-detail-table-scroll').evaluate(el => {
-    const cell = el.querySelector('.detail-cover-cell')
-    if (!cell) return
-    const box = cell.getBoundingClientRect()
-    const pane = el.getBoundingClientRect()
-    el.scrollLeft += box.left - pane.left - pane.width / 2 + box.width / 2
-  })
+  // 四列都在视口内，useCoverImage 的 lazy IntersectionObserver 会直接触发。
   await window.waitForTimeout(1000)
   const thumbSrcs = await window.locator('.detail-cover-thumb').evaluateAll(
     els => els.map(el => el.getAttribute('src') || ''))
-  check('淘宝明细 4 张商品图由 fetchImage 桩渲染为 data URL 且无外链',
+  check('淘宝明细 4 张商品图由 fetchImage 桩渲染为 data URL，跳转链接列为空值',
     thumbSrcs.length === 4 && thumbSrcs.every(src => src.startsWith('data:image/png;base64,')) &&
-      (await window.locator('.platform-detail-table a').count()) === 0,
+      (await window.locator('.platform-detail-table a').count()) === 0 &&
+      (await window.locator('.platform-detail-table tbody .col-link').allInnerTexts())
+        .every(text => text.trim() === '—'),
     JSON.stringify(thumbSrcs.map(src => src.slice(0, 30))))
   check('无图行显示「无图」占位', (await window.locator('.detail-cover-fallback').count()) === 1)
   await window.screenshot({ path: join(ARTIFACTS, 'shot-7b-platform-detail-taobao.png') })

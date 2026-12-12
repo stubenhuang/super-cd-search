@@ -1,15 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import type { QueryResult } from '../src/shared/types'
+import type { Platform, QueryResult, RawItem } from '../src/shared/types'
 import { PLATFORMS } from '../src/shared/platforms'
-import { PLATFORM_TABLE_FIELDS } from '../src/shared/feishu'
+import { PLATFORM_TABLE_FIELDS, PLATFORM_TABLE_IMAGE_FIELDS, platformTableImageColumn } from '../src/shared/feishu'
 import {
-  MAX_DETAIL_ROWS,
+  DEFAULT_DETAIL_ROWS,
+  DETAIL_COLUMN_KINDS,
+  DETAIL_ROWS_CHUNK,
   capRows,
+  detailColumns,
+  detailImageUrl,
+  detailLink,
+  detailPrice,
+  firstRawValue,
   formatRawValue,
   getPlatformTabs,
+  isBlankRawValue,
   isSafeLink,
-  visibleColumns
+  nextDetailRowLimit,
+  resolveDetailLink
 } from '../src/renderer/src/platformDetail'
+import type { DetailColumn, DetailColumnKind } from '../src/renderer/src/platformDetail'
 
 function result(platform: QueryResult['platform'], rawItems?: QueryResult['rawItems']): QueryResult {
   return {
@@ -23,6 +33,12 @@ function result(platform: QueryResult['platform'], rawItems?: QueryResult['rawIt
     status: rawItems ? 'found' : 'not_found',
     ...(rawItems ? { rawItems } : {})
   }
+}
+
+function column(platform: Platform, kind: DetailColumnKind): DetailColumn {
+  const found = detailColumns(platform).find(col => col.kind === kind)
+  if (!found) throw new Error(`missing ${kind} column for ${platform}`)
+  return found
 }
 
 describe('getPlatformTabs', () => {
@@ -70,30 +86,60 @@ describe('getPlatformTabs', () => {
   })
 })
 
-describe('visibleColumns', () => {
-  it('equals the curated Feishu detail columns for the platform', () => {
-    expect(visibleColumns('discogs')).toEqual(PLATFORM_TABLE_FIELDS.discogs)
-    expect(visibleColumns('taobao')).toEqual(PLATFORM_TABLE_FIELDS.taobao)
-    // 拍立淘时代的列：不再有 Lens 的 dhashDistance / confidence。
-    expect(visibleColumns('taobao')).toContain('stage')
-    expect(visibleColumns('taobao')).toContain('editionScore')
-    expect(visibleColumns('taobao')).not.toContain('dhashDistance')
-    expect(visibleColumns('taobao')).not.toContain('confidence')
+describe('detailColumns', () => {
+  it('shows the same four columns in the required order for every platform', () => {
+    expect(DETAIL_COLUMN_KINDS).toEqual(['title', 'image', 'price', 'link'])
+    for (const platform of PLATFORMS) {
+      expect(detailColumns(platform).map(col => col.kind)).toEqual(['title', 'image', 'price', 'link'])
+      expect(detailColumns(platform).map(col => col.labelKey)).toEqual([
+        'platformDetail.column.title',
+        'platformDetail.column.image',
+        'platformDetail.column.price',
+        'platformDetail.column.link'
+      ])
+    }
   })
 
-  it('shows the 智能搜索 union columns with site/confidence identity', () => {
-    expect(visibleColumns('smartSearch')).toEqual(PLATFORM_TABLE_FIELDS.smartSearch)
-    expect(visibleColumns('smartSearch')).toContain('site')
-    expect(visibleColumns('smartSearch')).toContain('confidence')
+  it('projects only the four semantic fields, never raw-key headers or metadata', () => {
+    const rawKeys = ['title', 'name', 'cover_image', 'coverUrl', 'imageUrl', 'uri', 'site',
+      'confidence', 'stage', 'editionScore', 'itemId', 'priceText', 'priceCurrency',
+      '编号', '目录号', '序号']
+    const metadata = ['site', 'confidence', 'stage', 'editionScore', 'itemId',
+      'shopName', 'paidCount', 'communityHave', 'communityWant']
+    for (const platform of PLATFORMS) {
+      const columns = detailColumns(platform)
+      for (const col of columns) expect(rawKeys).not.toContain(col.labelKey)
+      const keys = columns.flatMap(col => [
+        ...(col.keys ?? []),
+        ...(col.priceKeys ?? []).map(price => price.key)
+      ])
+      expect(keys.some(key => metadata.includes(key))).toBe(false)
+    }
   })
 
-  it('excludes the per-record metadata columns', () => {
-    const cols = visibleColumns('discogs')
-    expect(cols).not.toContain('编号')
-    expect(cols).not.toContain('目录号')
-    expect(cols).not.toContain('序号')
-    expect(cols).toContain('cover_image')
-    expect(cols).toContain('uri')
+  it('maps each platform to its own raw keys and reuses the shared image column', () => {
+    for (const platform of PLATFORMS) {
+      expect(column(platform, 'image').keys).toEqual([platformTableImageColumn(platform)])
+    }
+    expect(column('discogs', 'title').keys).toEqual(['title'])
+    expect(column('discogs', 'price').priceKeys).toBeUndefined()
+    expect(column('discogs', 'link').keys).toEqual(['uri'])
+    expect(column('discogs', 'link').origin).toBe('https://www.discogs.com')
+    expect(column('ebay', 'price').priceKeys).toEqual([{ key: 'priceValue', currencyKey: 'priceCurrency' }])
+    expect(column('ebay', 'link').keys).toEqual(['itemWebUrl'])
+    expect(column('smartSearch', 'title').keys).toEqual(['name', 'title'])
+    expect(column('smartSearch', 'link').keys).toEqual(['link'])
+    expect(column('xianyu', 'link').keys).toEqual(['url'])
+    expect(column('taobao', 'link').keys).toEqual(['url'])
+    expect(column('taobao', 'price').priceKeys).toEqual([{ key: 'priceCNY', currency: 'CNY' }])
+  })
+
+  it('leaves the shared raw-item contract intact (main process + 入库选图)', () => {
+    expect(PLATFORM_TABLE_FIELDS.smartSearch).toContain('site')
+    expect(PLATFORM_TABLE_FIELDS.smartSearch).toContain('confidence')
+    expect(PLATFORM_TABLE_FIELDS.taobao).toContain('stage')
+    expect(PLATFORM_TABLE_FIELDS.taobao).toContain('editionScore')
+    expect(PLATFORM_TABLE_IMAGE_FIELDS.discogs).toBe('cover_image')
   })
 })
 
@@ -143,24 +189,143 @@ describe('formatRawValue', () => {
   })
 })
 
-describe('capRows', () => {
-  it('returns everything when below or at the cap', () => {
+describe('firstRawValue / isBlankRawValue', () => {
+  it('takes the first non-empty candidate', () => {
+    expect(firstRawValue({ name: null, title: 'T' }, ['name', 'title'])).toBe('T')
+    expect(firstRawValue({ name: '', title: 'T' }, ['name', 'title'])).toBe('T')
+    expect(firstRawValue({ name: '  ', title: 'T' }, ['name', 'title'])).toBe('T')
+    expect(firstRawValue({ name: NaN, title: 'T' }, ['name', 'title'])).toBe('T')
+  })
+
+  it('keeps zero and false but skips nullish, blank and non-finite values', () => {
+    expect(firstRawValue({ a: 0, b: false }, ['a'])).toBe(0)
+    expect(firstRawValue({ a: false }, ['a'])).toBe(false)
+    expect(isBlankRawValue(null)).toBe(true)
+    expect(isBlankRawValue(undefined)).toBe(true)
+    expect(isBlankRawValue('  ')).toBe(true)
+    expect(isBlankRawValue(Infinity)).toBe(true)
+    expect(isBlankRawValue(0)).toBe(false)
+    expect(isBlankRawValue(false)).toBe(false)
+  })
+
+  it('returns null for missing keys or no candidates', () => {
+    expect(firstRawValue({}, ['title'])).toBeNull()
+    expect(firstRawValue({ title: 'T' })).toBeNull()
+    expect(firstRawValue({ title: 'T' }, [])).toBeNull()
+  })
+})
+
+describe('detailImageUrl', () => {
+  const image = column('discogs', 'image')
+
+  it('returns only safe absolute image URLs', () => {
+    expect(detailImageUrl({ cover_image: 'https://img.discogs.com/a.jpg' }, image)).toBe('https://img.discogs.com/a.jpg')
+    expect(detailImageUrl({ cover_image: 'http://img.discogs.com/a.jpg' }, image)).toBe('http://img.discogs.com/a.jpg')
+  })
+
+  it('rejects empty, relative, unsafe and over-long values', () => {
+    expect(detailImageUrl({ cover_image: '' }, image)).toBeNull()
+    expect(detailImageUrl({ cover_image: '/a.jpg' }, image)).toBeNull()
+    expect(detailImageUrl({ cover_image: 'javascript:alert(1)' }, image)).toBeNull()
+    expect(detailImageUrl({ cover_image: `https://example.com/${'x'.repeat(4096)}` }, image)).toBeNull()
+    expect(detailImageUrl({}, image)).toBeNull()
+  })
+})
+
+describe('detailPrice', () => {
+  const price = (platform: Platform) => column(platform, 'price')
+
+  it('prefers the verbatim scraped label for 智能搜索', () => {
+    const item: RawItem = { priceText: '￥24,200', price: 168, priceCurrency: 'JPY' }
+    expect(detailPrice(item, price('smartSearch'))).toBe('￥24,200')
+  })
+
+  it('falls back to a numeric price with its currency code', () => {
+    expect(detailPrice({ price: 168, priceCurrency: 'JPY' }, price('smartSearch'))).toBe('168 USD')
+    expect(detailPrice({ priceValue: 175, priceCurrency: 'USD' }, price('ebay'))).toBe('175 USD')
+    expect(detailPrice({ priceCNY: 168 }, price('taobao'))).toBe('168 CNY')
+    expect(detailPrice({ priceCNY: 168 }, price('xianyu'))).toBe('168 CNY')
+    expect(detailPrice({ priceValue: 159.19 }, price('ebay'))).toBe('159.19')
+  })
+
+  it('ignores invalid currency codes, non-numeric and non-positive values', () => {
+    expect(detailPrice({ priceValue: 175, priceCurrency: 'US Dollar' }, price('ebay'))).toBe('175')
+    expect(detailPrice({ priceCNY: 'abc' }, price('taobao'))).toBe('—')
+    expect(detailPrice({ priceCNY: 0 }, price('taobao'))).toBe('—')
+    expect(detailPrice({ priceCNY: -1 }, price('taobao'))).toBe('—')
+    expect(detailPrice({ priceCNY: null }, price('taobao'))).toBe('—')
+  })
+
+  it('shows a dash for platforms without a price field or with no value', () => {
+    expect(detailPrice({ title: 'X' }, price('discogs'))).toBe('—')
+    expect(detailPrice({}, price('smartSearch'))).toBe('—')
+  })
+})
+
+describe('resolveDetailLink / detailLink', () => {
+  const origin = 'https://www.discogs.com'
+
+  it('accepts absolute http(s) URLs unchanged', () => {
+    expect(resolveDetailLink('https://example.com/release/1')).toBe('https://example.com/release/1')
+    expect(resolveDetailLink('http://example.com')).toBe('http://example.com')
+    // Only relative paths are pinned to the column's origin.
+    expect(resolveDetailLink('https://evil.com/x', origin)).toBe('https://evil.com/x')
+  })
+
+  it('resolves Discogs relative uri against its fixed origin', () => {
+    expect(resolveDetailLink('/release/24580325', origin)).toBe('https://www.discogs.com/release/24580325')
+    expect(detailLink({ uri: '/release/24580325' }, column('discogs', 'link')))
+      .toBe('https://www.discogs.com/release/24580325')
+  })
+
+  it('rejects protocol-relative, foreign, unsafe and malformed values', () => {
+    expect(resolveDetailLink('//evil.com/x', origin)).toBeNull()
+    expect(resolveDetailLink('javascript:alert(1)', origin)).toBeNull()
+    expect(resolveDetailLink('/a b', origin)).toBeNull()
+    expect(resolveDetailLink('/a\\b', origin)).toBeNull()
+    expect(resolveDetailLink(`/release/${'x'.repeat(4096)}`, origin)).toBeNull()
+    expect(resolveDetailLink(42, origin)).toBeNull()
+    expect(resolveDetailLink(null, origin)).toBeNull()
+    expect(resolveDetailLink('/release/1')).toBeNull()
+  })
+
+  it('does not resolve relative values on platforms without an origin', () => {
+    expect(detailLink({ url: '/release/1' }, column('taobao', 'link'))).toBeNull()
+    expect(detailLink({ url: 'https://item.taobao.com/a' }, column('taobao', 'link')))
+      .toBe('https://item.taobao.com/a')
+    expect(detailLink({ link: null }, column('smartSearch', 'link'))).toBeNull()
+  })
+})
+
+describe('capRows / nextDetailRowLimit', () => {
+  it('defaults to 8 rows for every channel', () => {
+    expect(DEFAULT_DETAIL_ROWS).toBe(8)
     expect(capRows([1, 2, 3])).toEqual({ shown: [1, 2, 3], hidden: 0 })
-    const atCap = Array.from({ length: MAX_DETAIL_ROWS }, (_, i) => i)
+    const atCap = Array.from({ length: DEFAULT_DETAIL_ROWS }, (_, i) => i)
     expect(capRows(atCap)).toEqual({ shown: atCap, hidden: 0 })
   })
 
-  it('bounds large lists and reports the hidden count', () => {
+  it('folds the remaining rows and reports the hidden count', () => {
     const all = Array.from({ length: 1000 }, (_, i) => i)
     const { shown, hidden } = capRows(all)
-    expect(shown).toHaveLength(MAX_DETAIL_ROWS)
-    expect(hidden).toBe(950)
+    expect(shown).toHaveLength(DEFAULT_DETAIL_ROWS)
+    expect(hidden).toBe(992)
     expect(shown[0]).toBe(0)
-    expect(shown[49]).toBe(49)
+    expect(shown[7]).toBe(7)
   })
 
   it('honours a custom cap and handles empty input', () => {
     expect(capRows([1, 2, 3, 4], 2)).toEqual({ shown: [1, 2], hidden: 2 })
     expect(capRows([])).toEqual({ shown: [], hidden: 0 })
+  })
+
+  it('expands in bounded chunks and stops at the total', () => {
+    expect(DETAIL_ROWS_CHUNK).toBe(50)
+    expect(nextDetailRowLimit(DEFAULT_DETAIL_ROWS, 1000)).toBe(58)
+    expect(nextDetailRowLimit(58, 1000)).toBe(108)
+    expect(nextDetailRowLimit(DEFAULT_DETAIL_ROWS, 20)).toBe(20)
+    expect(nextDetailRowLimit(20, 20)).toBe(20)
+    expect(nextDetailRowLimit(DEFAULT_DETAIL_ROWS, 3)).toBe(3)
+    expect(nextDetailRowLimit(0, 0)).toBe(0)
   })
 })

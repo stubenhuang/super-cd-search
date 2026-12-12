@@ -324,11 +324,17 @@ const zh = {
   'detail.released': '发行',
   'detail.genre': '类型',
 
-  // Platform detail panel (per-platform Feishu detail table mirror)
+  // Platform detail panel (four-column per-platform display)
   'platformDetail.toggle': '平台详情',
   'platformDetail.catalog': '目录号：{catalog}',
   'platformDetail.empty': '暂无平台详情数据（该结果没有可显示的原始明细，或来自旧缓存）',
-  'platformDetail.moreRows': '仅显示前 {max} 条，还有 {count} 条未显示',
+  'platformDetail.column.title': '标题',
+  'platformDetail.column.image': '图片',
+  'platformDetail.column.price': '价格',
+  'platformDetail.column.link': '跳转链接',
+  'platformDetail.openLink': '打开链接',
+  'platformDetail.expandRows': '显示更多（还有 {count} 条）',
+  'platformDetail.collapseRows': '收起',
 
   // 上架页
   'tab.listing': '上架',

@@ -1,16 +1,22 @@
-import type { Platform, QueryResult, RawItemValue } from '../../shared/types'
+import type { Platform, QueryResult, RawItem, RawItemValue } from '../../shared/types'
 import { PLATFORMS } from '../../shared/platforms'
-import { PLATFORM_TABLE_FIELDS } from '../../shared/feishu'
+import { platformTableImageColumn } from '../../shared/feishu'
+import type { TranslationKey } from './i18n'
 
 /**
  * Renderer-side cap on raw detail rows. Taobao/Xianyu can return up to
  * 1000/1500 raw items per catalog; each cover cell owns a `useCoverImage`
- * hook, so an unbounded table would mount thousands of them at once.
+ * hook, so an unbounded table would mount thousands of them at once. The table
+ * starts at DEFAULT_DETAIL_ROWS and expands in bounded chunks on user click.
  */
-export const MAX_DETAIL_ROWS = 50
+export const DEFAULT_DETAIL_ROWS = 8
+export const DETAIL_ROWS_CHUNK = 50
 
 /** External-link protocols accepted by the main process (src/main/security/urls.ts). */
 const SAFE_PROTOCOLS = new Set(['http:', 'https:'])
+/** Same value as DISCOGS_WEB_URL in src/main/queries/discogs.ts; resolves relative `uri` values. */
+const DISCOGS_WEB_ORIGIN = 'https://www.discogs.com'
+const ISO_CURRENCY = /^[A-Za-z]{3}$/
 
 /**
  * Platforms that actually carry raw detail items, in canonical PLATFORMS
@@ -27,9 +33,85 @@ export function getPlatformTabs(results: readonly QueryResult[]): Platform[] {
   return PLATFORMS.filter(platform => withItems.has(platform))
 }
 
-/** Curated columns of a platform's Feishu detail table (raw scraper keys). */
-export function visibleColumns(platform: Platform): readonly string[] {
-  return PLATFORM_TABLE_FIELDS[platform]
+/** The four detail-table columns, in the order required by the UI. */
+export type DetailColumnKind = 'title' | 'image' | 'price' | 'link'
+export const DETAIL_COLUMN_KINDS: readonly DetailColumnKind[] = ['title', 'image', 'price', 'link']
+
+export const DETAIL_COLUMN_LABEL_KEYS: Record<DetailColumnKind, TranslationKey> = {
+  title: 'platformDetail.column.title',
+  image: 'platformDetail.column.image',
+  price: 'platformDetail.column.price',
+  link: 'platformDetail.column.link'
+}
+
+interface DetailPriceKey {
+  readonly key: string
+  /** Show the scraped label verbatim (e.g. `￥24,200`), without a currency code. */
+  readonly verbatim?: boolean
+  /** Fixed ISO code for a numeric price. */
+  readonly currency?: string
+  /** Raw key holding the ISO code for a numeric price. */
+  readonly currencyKey?: string
+}
+
+interface DetailColumnSpec {
+  /** Candidate raw keys; the first non-empty value wins. */
+  readonly keys?: readonly string[]
+  readonly priceKeys?: readonly DetailPriceKey[]
+  /** Fixed origin used to resolve a relative link path (Discogs only). */
+  readonly origin?: string
+}
+
+export interface DetailColumn extends DetailColumnSpec {
+  readonly kind: DetailColumnKind
+  readonly labelKey: TranslationKey
+}
+
+/**
+ * Display projection: which raw scraper keys feed each of the four columns.
+ * The shared PLATFORM_TABLE_FIELDS contract keeps its full key set (the main
+ * process builds smart-search raw items from it), so only the renderer view
+ * model is trimmed. The image column always reuses platformTableImageColumn().
+ */
+const PLATFORM_DETAIL_FIELDS: Record<Platform, Record<Exclude<DetailColumnKind, 'image'>, DetailColumnSpec>> = {
+  discogs: {
+    title: { keys: ['title'] },
+    price: {},
+    link: { keys: ['uri'], origin: DISCOGS_WEB_ORIGIN }
+  },
+  ebay: {
+    title: { keys: ['title'] },
+    price: { priceKeys: [{ key: 'priceValue', currencyKey: 'priceCurrency' }] },
+    link: { keys: ['itemWebUrl'] }
+  },
+  smartSearch: {
+    title: { keys: ['name', 'title'] },
+    price: { priceKeys: [{ key: 'priceText', verbatim: true }, { key: 'price', currency: 'USD' }] },
+    link: { keys: ['link'] }
+  },
+  xianyu: {
+    title: { keys: ['title'] },
+    price: { priceKeys: [{ key: 'priceCNY', currency: 'CNY' }] },
+    link: { keys: ['url'] }
+  },
+  taobao: {
+    title: { keys: ['title'] },
+    price: { priceKeys: [{ key: 'priceCNY', currency: 'CNY' }] },
+    link: { keys: ['url'] }
+  }
+}
+
+/** Column descriptors with a fixed order, identical for every platform. */
+export function detailColumns(platform: Platform): readonly DetailColumn[] {
+  const specs: Record<DetailColumnKind, DetailColumnSpec> = {
+    ...PLATFORM_DETAIL_FIELDS[platform],
+    image: { keys: [platformTableImageColumn(platform)] }
+  }
+  return DETAIL_COLUMN_KINDS.map(kind => ({
+    kind,
+    labelKey: DETAIL_COLUMN_LABEL_KEYS[kind],
+    ...specs[kind]
+  }))
 }
 
 /**
@@ -53,8 +135,82 @@ export function formatRawValue(value: RawItemValue | undefined): string {
   return String(value)
 }
 
+export function isBlankRawValue(value: RawItemValue | undefined): boolean {
+  if (value === null || value === undefined) return true
+  if (typeof value === 'string') return value.trim() === ''
+  return typeof value === 'number' ? !Number.isFinite(value) : false
+}
+
+/** First non-empty candidate value, so old cache rows can still fill a column. */
+export function firstRawValue(item: RawItem, keys?: readonly string[]): RawItemValue | null {
+  for (const key of keys ?? []) {
+    const value = item[key]
+    if (!isBlankRawValue(value)) return value ?? null
+  }
+  return null
+}
+
+export function detailImageUrl(item: RawItem, col: DetailColumn): string | null {
+  const value = firstRawValue(item, col.keys)
+  return isSafeLink(value) ? value : null
+}
+
+function numericPrice(value: RawItemValue | null): number | null {
+  if (value === null) return null
+  const amount = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN
+  return Number.isFinite(amount) && amount > 0 ? amount : null
+}
+
+function priceCurrency(item: RawItem, key: DetailPriceKey): string | null {
+  if (key.currency) return ISO_CURRENCY.test(key.currency) ? key.currency : null
+  if (!key.currencyKey) return null
+  const value = item[key.currencyKey]
+  return typeof value === 'string' && ISO_CURRENCY.test(value) ? value : null
+}
+
+/** Verbatim scraped label first, otherwise a numeric price with its ISO code. */
+export function detailPrice(item: RawItem, col: DetailColumn): string {
+  for (const key of col.priceKeys ?? []) {
+    const value = firstRawValue(item, [key.key])
+    if (value === null) continue
+    if (key.verbatim) return typeof value === 'string' ? value.trim() : String(value)
+    const amount = numericPrice(value)
+    if (amount === null) continue
+    const currency = priceCurrency(item, key)
+    return currency ? `${amount} ${currency}` : String(amount)
+  }
+  return formatRawValue(null)
+}
+
+/**
+ * Only absolute http(s) links are clickable, except for columns with a fixed
+ * origin (Discogs `uri`): a relative path is resolved against that origin and
+ * re-validated. `isSafeLink` itself stays strict for archive/summary callers.
+ */
+export function resolveDetailLink(value: unknown, origin?: string): string | null {
+  if (isSafeLink(value)) return value
+  if (!origin || typeof value !== 'string' || value.length > 4096) return null
+  if (!value.startsWith('/') || value.startsWith('//') || /[\s\\\u0000-\u001f]/.test(value)) return null
+  try {
+    const resolved = new URL(value, origin)
+    if (resolved.origin !== origin) return null
+    return isSafeLink(resolved.href) ? resolved.href : null
+  } catch {
+    return null
+  }
+}
+
+export function detailLink(item: RawItem, col: DetailColumn): string | null {
+  return resolveDetailLink(firstRawValue(item, col.keys), col.origin)
+}
+
 /** Truncate a raw-item list to a bounded prefix and report the hidden count. */
-export function capRows<T>(items: readonly T[], cap: number = MAX_DETAIL_ROWS): { shown: readonly T[]; hidden: number } {
+export function capRows<T>(items: readonly T[], cap: number = DEFAULT_DETAIL_ROWS): { shown: readonly T[]; hidden: number } {
   const shown = items.slice(0, cap)
   return { shown, hidden: Math.max(0, items.length - shown.length) }
+}
+
+/** Bounded expansion step for the "show more" button. */
+export function nextDetailRowLimit(current: number, total: number): number {
+  return Math.min(Math.max(0, total), Math.max(0, current) + DETAIL_ROWS_CHUNK)
 }

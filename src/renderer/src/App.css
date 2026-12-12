@@ -1687,8 +1687,8 @@ html[data-platform='win32'] .app-header {
   overflow-x: auto;
 }
 
-/* Keep the horizontal scroll affordance visible on macOS overlay scrollbars,
-   so the columns beyond the card's right edge are discoverable. */
+/* The four display columns fit the card; keep the scroll affordance as a
+   fallback for very narrow windows or unusually long labels. */
 .platform-detail-table-scroll::-webkit-scrollbar {
   height: 8px;
 }
@@ -1708,6 +1708,7 @@ html[data-platform='win32'] .app-header {
 
 .platform-detail-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-family: var(--font-body);
   font-size: 12px;
@@ -1732,16 +1733,21 @@ html[data-platform='win32'] .app-header {
   font-weight: 600;
 }
 
-.platform-detail-table .col-rank {
-  width: 48px;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-}
+/* Fixed widths for the narrow columns; the title takes the remaining space. */
+.platform-detail-table .col-title { width: auto; }
+.platform-detail-table .col-image { width: 76px; }
+.platform-detail-table .col-price { width: 130px; font-family: var(--font-mono); }
+.platform-detail-table .col-link { width: 110px; }
 
 .detail-link {
   color: var(--accent-primary);
   text-decoration: underline;
   cursor: pointer;
+}
+
+.detail-link:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .detail-cover-cell {
@@ -1773,11 +1779,32 @@ html[data-platform='win32'] .app-header {
   font-size: 11px;
 }
 
-.detail-more-hint {
-  margin: 8px 0 0;
-  color: var(--text-muted);
+.detail-rows-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.detail-rows-toggle {
+  padding: 4px 10px;
+  border: 1px solid var(--border-light);
+  border-radius: 4px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
   font-family: var(--font-body);
   font-size: 12px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.detail-rows-toggle:hover {
+  color: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.detail-rows-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 @media (prefers-reduced-motion: reduce) {

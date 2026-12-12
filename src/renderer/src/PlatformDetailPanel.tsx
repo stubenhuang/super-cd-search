@@ -1,19 +1,23 @@
 import { memo, useState } from 'react'
 import type { MouseEvent } from 'react'
-import type { Platform, QueryResult, RawItem, RawItemValue } from '../../shared/types'
+import type { Platform, QueryResult, RawItem } from '../../shared/types'
 import { platformLabel } from '../../shared/platforms'
-import { platformTableImageColumn } from '../../shared/feishu'
 import { errorMessage } from '../../shared/utils'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import {
-  MAX_DETAIL_ROWS,
+  DEFAULT_DETAIL_ROWS,
   capRows,
+  detailColumns,
+  detailImageUrl,
+  detailLink,
+  detailPrice,
+  firstRawValue,
   formatRawValue,
   getPlatformTabs,
-  isSafeLink,
-  visibleColumns
+  nextDetailRowLimit
 } from './platformDetail'
+import type { DetailColumn } from './platformDetail'
 
 interface PlatformDetailPanelProps {
   /** Id of the toggle button's `aria-controls` target. */
@@ -62,9 +66,12 @@ interface PlatformTableProps {
 
 function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
   const { t } = useI18n()
-  const columns = visibleColumns(platform)
-  const coverColumn = platformTableImageColumn(platform)
-  const { shown, hidden } = capRows(items)
+  const columns = detailColumns(platform)
+  // The table remounts on tab change (key={effectivePlatform}), so every
+  // channel starts collapsed at the default row count.
+  const [limit, setLimit] = useState(DEFAULT_DETAIL_ROWS)
+  const { shown, hidden } = capRows(items, limit)
+  const tableId = `${panelId}-table`
 
   const handleLinkClick = (e: MouseEvent<HTMLAnchorElement>, url: string) => {
     e.preventDefault()
@@ -75,18 +82,41 @@ function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
     })
   }
 
-  const renderValueCell = (col: string, value: RawItemValue | undefined) => {
-    const text = formatRawValue(value)
-    const link = isSafeLink(value) ? value : null
-    return (
-      <td key={col} title={text}>
-        {link ? (
-          <a className="detail-link" href={link} onClick={e => handleLinkClick(e, link)}>{text}</a>
-        ) : (
-          text
-        )}
-      </td>
-    )
+  const renderCell = (col: DetailColumn, item: RawItem) => {
+    const className = `col-${col.kind}`
+    switch (col.kind) {
+      case 'image':
+        return (
+          <td key={col.kind} className={className}>
+            <CoverCell url={detailImageUrl(item, col)} fallback={t('result.noImage')} />
+          </td>
+        )
+      case 'link': {
+        const url = detailLink(item, col)
+        return (
+          <td key={col.kind} className={className} title={url ?? undefined}>
+            {url ? (
+              <a
+                className="detail-link"
+                href={url}
+                rel="noopener noreferrer"
+                onClick={e => handleLinkClick(e, url)}
+              >
+                {t('platformDetail.openLink')}
+              </a>
+            ) : formatRawValue(null)}
+          </td>
+        )
+      }
+      case 'price': {
+        const text = detailPrice(item, col)
+        return <td key={col.kind} className={className} title={text}>{text}</td>
+      }
+      default: {
+        const text = formatRawValue(firstRawValue(item, col.keys))
+        return <td key={col.kind} className={className} title={text}>{text}</td>
+      }
+    }
   }
 
   return (
@@ -96,47 +126,54 @@ function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
       id={`${panelId}-panel`}
       aria-labelledby={`${panelId}-tab-${platform}`}
     >
-      <table className="platform-detail-table">
+      <table className="platform-detail-table" id={tableId}>
         <thead>
           <tr>
-            <th className="col-rank" scope="col">序号</th>
-            {columns.map(col => <th key={col} scope="col">{col}</th>)}
+            {columns.map(col => <th key={col.kind} className={`col-${col.kind}`} scope="col">{t(col.labelKey)}</th>)}
           </tr>
         </thead>
         <tbody>
-          {shown.map((item, index) => {
-            const rank = index + 1
-            return (
-              <tr key={`${platform}-${rank}`}>
-                <td className="col-rank">{rank}</td>
-                {columns.map(col => {
-                  const value = item[col]
-                  if (col === coverColumn) {
-                    const url = isSafeLink(value) ? value : null
-                    return (
-                      <td key={col}>
-                        <CoverCell url={url} fallback={t('result.noImage')} />
-                      </td>
-                    )
-                  }
-                  return renderValueCell(col, value)
-                })}
-              </tr>
-            )
-          })}
+          {shown.map((item, index) => (
+            <tr key={`${platform}-${index + 1}`}>
+              {columns.map(col => renderCell(col, item))}
+            </tr>
+          ))}
         </tbody>
       </table>
-      {hidden > 0 && (
-        <p className="detail-more-hint">{t('platformDetail.moreRows', { max: MAX_DETAIL_ROWS, count: hidden })}</p>
+      {(hidden > 0 || limit > DEFAULT_DETAIL_ROWS) && (
+        <div className="detail-rows-actions">
+          {hidden > 0 && (
+            <button
+              type="button"
+              className="detail-rows-toggle"
+              aria-expanded={limit > DEFAULT_DETAIL_ROWS}
+              aria-controls={tableId}
+              onClick={() => setLimit(nextDetailRowLimit(limit, items.length))}
+            >
+              {t('platformDetail.expandRows', { count: hidden })}
+            </button>
+          )}
+          {limit > DEFAULT_DETAIL_ROWS && (
+            <button
+              type="button"
+              className="detail-rows-toggle"
+              aria-expanded={limit > DEFAULT_DETAIL_ROWS}
+              aria-controls={tableId}
+              onClick={() => setLimit(DEFAULT_DETAIL_ROWS)}
+            >
+              {t('platformDetail.collapseRows')}
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
 }
 
 /**
- * Expandable per-platform detail view for one result row. Renders the same raw
- * rows that are written to that platform's Feishu detail table, entirely from
- * renderer-local `QueryResult.rawItems` (no IPC, offline).
+ * Per-platform detail view for one result row. Shows a fixed four-column
+ * projection of renderer-local `QueryResult.rawItems` (no IPC, offline);
+ * the full raw rows remain available to the archive form and resultsJson.
  */
 export function PlatformDetailPanel({ id, catalogNumber, results }: PlatformDetailPanelProps) {
   const { t } = useI18n()
