@@ -91,8 +91,8 @@ export function parseHealthOutput(stdout) {
  * 把体检 CLI 的退出码/输出归类为 ok / warn / blocked。
  * 关代理等正常配置 → unhealthy 但 decryptable=true，只 warn（第 10 条）。
  */
-export function classifyHealthResult({ status, stdout = '', stderr = '', keyOverrideInParent = false } = {}) {
-  if (keyOverrideInParent || status === 2) {
+export function classifyHealthResult({ status, stdout = '', stderr = '' } = {}) {
+  if (status === 2) {
     return { verdict: 'blocked', code: 'key-override' }
   }
   const report = parseHealthOutput(stdout)
@@ -122,7 +122,9 @@ export class SettingsHealthBlockedError extends Error {
 /** 以 `check-settings-health.mjs --json` 复用体检；blocked 一律抛错中止。 */
 export function runSettingsHealth({ baseEnv = process.env, userDataDir, timeout = 15000, runner } = {}) {
   const env = { ...baseEnv }
-  const keyOverrideInParent = Boolean(env.SETTINGS_ENCRYPTION_KEY)
+  // 体检子进程必须不带 override，否则体检脚本会以退出码 2 拒绝判断；
+  // 应用侧的 childEnv 同样由 buildChildEnv() 删掉它。父环境存在 override
+  // 本身不代表体检被拒绝（沿用 verify-ui.mjs 原有 settingsHealth 的语义）。
   delete env.SETTINGS_ENCRYPTION_KEY
   const args = [HEALTH_CHECK, '--json']
   if (userDataDir) args.push(`--user-data-dir=${userDataDir}`)
@@ -139,7 +141,7 @@ export function runSettingsHealth({ baseEnv = process.env, userDataDir, timeout 
     }
   })
   const outcome = invoke(args, { env, encoding: 'utf8', timeout })
-  const result = classifyHealthResult({ ...outcome, keyOverrideInParent })
+  const result = classifyHealthResult(outcome)
   if (result.verdict === 'blocked') {
     throw new SettingsHealthBlockedError(result.code, `真实配置体检被拒绝 (${result.code})；${manualInterventionHint()}`)
   }

@@ -30,14 +30,20 @@ cmd_fresh() {
   # 强制应用 DEBUG 日志：第一个 -- 是 npm 的参数分隔符，第二个 -- 让 electron-vite
   # 把后续参数透传给 Electron 主进程的 process.argv（cliLogLevel 读取）。
   # 守卫只做启动前后比对；dev 编排下隔离参数不生效，详见 docs/dev-launch-safety.md。
+  local dev_status=0
+  guard_after() {
+    trap - EXIT
+    if ! node scripts/check-dev-launch.mjs after; then
+      error "真实配置发生变化，已停止；按 AGENTS.md 恢复流程人工介入"
+    fi
+  }
+  # Ctrl+C 会给整个前台进程组 SIGINT；用 EXIT trap 保证 after 比对仍会执行。
+  trap guard_after EXIT
   set +e
   npm run dev -- -- --log-level=debug
   dev_status=$?
   set -e
-
-  if ! node scripts/check-dev-launch.mjs after; then
-    error "真实配置发生变化，已停止；按 AGENTS.md 恢复流程人工介入"
-  fi
+  guard_after
   return "$dev_status"
 }
 

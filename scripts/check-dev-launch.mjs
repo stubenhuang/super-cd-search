@@ -47,8 +47,16 @@ const DEV_ISOLATION_WARNING = [
 ].join('')
 
 function emit(payload) {
-  if (asJson) console.log(JSON.stringify(payload))
-  else console.log(`${TAG} ${payload.message}`)
+  if (asJson) {
+    console.log(JSON.stringify(payload))
+    return
+  }
+  // 文本模式也要看得见结构字段，否则无法核对参数顺序（第 7 条）。
+  const extras = []
+  for (const key of ['names', 'warnings', 'isolatedHome', 'args']) {
+    if (payload[key] !== undefined) extras.push(`${key}=${JSON.stringify(payload[key])}`)
+  }
+  console.log(`${TAG} ${payload.message}${extras.length > 0 ? ` — ${extras.join(' ')}` : ''}`)
 }
 
 function refuse(message) {
@@ -59,14 +67,18 @@ function refuse(message) {
 /** 第 3 条：只记变量名，不记值。 */
 function checkEnv() {
   const names = Object.keys(process.env).filter(name => /encrypt|settings|electron/i.test(name))
-  if (asJson) emit({ status: 'env', names })
-  else console.log(`${TAG} 相关环境变量名: ${names.join(', ') || '(none)'}`)
+  emit({ status: 'env', message: `相关环境变量名: ${names.join(', ') || '(none)'}`, names })
   if (names.includes('SETTINGS_ENCRYPTION_KEY')) {
     refuse('SETTINGS_ENCRYPTION_KEY 存在，拒绝启动；请在同一条命令内 unset 后重试')
   }
+  // dev 编排会直接透传 process.env（守卫不改变它），因此宿主注入的
+  // ELECTRON_RUN_AS_NODE 必须在这里拒绝，而不是假装 childEnv 已隔离。
+  if (names.includes('ELECTRON_RUN_AS_NODE')) {
+    refuse('ELECTRON_RUN_AS_NODE 存在，dev 会把 Electron 当普通 Node 启动；请从普通终端运行或 unset 后重试')
+  }
 }
 
-/** 第 2 条：有实例则要求用户 Cmd+Q 完全退出。 */
+/** 第 2 条：要求用户 Cmd+Q 完全退出；宿主 Electron 进程需要人工分辨。 */
 function checkRunningApps() {
   try {
     let output = ''
@@ -76,15 +88,20 @@ function checkRunningApps() {
     } else {
       try {
         output = String(execFileSync('pgrep', ['-fl', 'Super CD Search|Electron'], { encoding: 'utf8', timeout: 15000 }))
-      } catch {
-        // pgrep exits 1 when there is no match — that is the desired state.
+      } catch (error) {
+        // pgrep 只在 exit 1 时表示「无匹配」；ENOENT / 超时 / 退出码 2
+        // 等其它失败不能静默当作通过。
+        if (error?.status === 1) return
+        emit({ status: 'warn', message: `进程检查未可靠完成 (pgrep status=${error?.status ?? 'unknown'})，请人工确认无运行实例` })
         return
       }
     }
-    if (output.trim()) refuse('检测到已运行的 Electron 实例，请先 Cmd+Q 完全退出真实应用')
+    if (output.trim()) {
+      // 该模式也会命中 IDE / Agent 终端等 Electron 宿主；守卫不自动判定，
+      // 交由人工确认（AGENTS.md 第 2 条要求用户 Cmd+Q 完全退出）。
+      emit({ status: 'warn', message: '匹配到可能的 Electron 实例（也可能是 IDE/终端宿主）；请确认真实应用已 Cmd+Q 完全退出后再启动' })
+    }
   } catch (error) {
-    // 平台无 pgrep/tasklist 时不能静默当作通过。
-    if (error?.status === 2) throw error
     emit({ status: 'warn', message: `进程检查不可用，请人工确认无运行实例: ${error instanceof Error ? error.message : String(error)}` })
   }
 }
@@ -104,6 +121,7 @@ function printAlignment() {
 
 function baselineOf(report) {
   return {
+    createdAt: new Date().toISOString(),
     fileSha256: report.fileSha256,
     present: report.present,
     decryptable: report.decryptable,
@@ -135,7 +153,17 @@ function before() {
 
 function after() {
   if (!existsSync(BASELINE_FILE)) refuse('缺少启动前基线，无法比对；请先运行 before')
-  const baseline = JSON.parse(readFileSync(BASELINE_FILE, 'utf8'))
+  let baseline
+  try {
+    baseline = JSON.parse(readFileSync(BASELINE_FILE, 'utf8'))
+    if (!baseline || typeof baseline.fileSha256 !== 'string' || !Array.isArray(baseline.present)) {
+      throw new Error('基线缺少 fileSha256 / present 字段')
+    }
+  } catch (error) {
+    emit({ status: 'blocked', message: `启动前基线不可用（不是配置漂移）: ${error instanceof Error ? error.message : String(error)}；请重跑 before` })
+    process.exit(1)
+  }
+  emit({ status: 'info', message: `比对基线创建于 ${baseline.createdAt ?? '(unknown)'}` })
   let report
   try {
     ;({ report } = runSettingsHealth({ userDataDir }))

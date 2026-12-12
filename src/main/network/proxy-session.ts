@@ -25,7 +25,7 @@ interface AppliedProxy {
 const applied = new WeakMap<object, AppliedProxy>()
 let cachedSession: Session | null = null
 
-/** Lazy so pure-Node bench scripts never touch Electron's session API. */
+/** Lazy so Vitest mocks / stubbed modules never touch Electron's session API. */
 export function proxySession(): Session {
   if (!cachedSession) cachedSession = session.fromPartition(PROXY_PARTITION, { cache: false })
   return cachedSession

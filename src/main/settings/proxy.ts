@@ -22,8 +22,8 @@ export function clearSocksProxyOverride(): void {
 /**
  * Single source of truth for the app's SOCKS proxy: browserPool, proxyFetch
  * (throttledFetch + Apify) and electron-updater must use the same egress.
- * Deliberately free of Electron imports so the pure-Node bench script can stub
- * only `electron-store`.
+ * Deliberately free of Electron imports so Vitest / esbuild stubs only need to
+ * replace `electron-store`.
  */
 export function readSocksProxyAddress(): { host: string; port: number } | null {
   if (override !== undefined) {

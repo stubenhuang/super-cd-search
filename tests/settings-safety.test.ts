@@ -6,6 +6,7 @@ import {
   compareHealth,
   classifyHealthResult,
   parseHealthOutput,
+  runSettingsHealth,
   assertIsolatedUserData,
   assertArtifactPath,
   describeHealth,
@@ -130,10 +131,22 @@ describe('classifyHealthResult', () => {
     expect(result.code).toBe('no-settings-file')
   })
 
-  it('blocks when the parent environment overrides the encryption key', () => {
-    const result = classifyHealthResult({ status: 2, stdout: '', keyOverrideInParent: true })
+  it('blocks when the check itself refuses to judge under a key override', () => {
+    const result = classifyHealthResult({ status: 2, stdout: '' })
     expect(result.verdict).toBe('blocked')
     expect(result.code).toBe('key-override')
+  })
+
+  it('does not block when the parent env has an override that the child env strips', () => {
+    const baseEnv = { SETTINGS_ENCRYPTION_KEY: 'override-value', PATH: '/usr/bin' }
+    const result = runSettingsHealth({
+      baseEnv,
+      runner: (_args, options) => {
+        expect('SETTINGS_ENCRYPTION_KEY' in options.env).toBe(false)
+        return { status: 0, stdout: JSON.stringify(healthyReport) }
+      }
+    })
+    expect(result.report.fileSha256).toBe('abc123def456abcd')
   })
 })
 

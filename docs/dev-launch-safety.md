@@ -27,8 +27,10 @@ node scripts/check-dev-launch.mjs before [--user-data-dir=<path>] [--json]
 node scripts/check-dev-launch.mjs after  [--user-data-dir=<path>] [--json]
 ```
 
-- `before`：只列出 `/encrypt|settings|electron/i` 匹配的**环境变量名**（不记值），`SETTINGS_ENCRYPTION_KEY` 存在即拒绝；`pgrep -fl 'Super CD Search|Electron'`（Windows 用 `tasklist`）发现实例则要求 `Cmd+Q` 完全退出；以 `scripts/check-settings-health.mjs --json` 复用只读体检，记录 `fileSha256` / `present` / `status`；打印与 `verify-ui.mjs` 的对齐记录；把**仅含结构字段**的基线写入 `artifacts/dev-launch-baseline.json`（写入前用 `path.relative` 断言目标在 `<repo>/artifacts/` 内，`artifacts/` 已被 `.gitignore` 忽略）。最后固定输出 WARN 说明上述残余风险。
-- `after`：读基线 → 复跑体检 → 只比对 `fileSha256` / `present` / `decryptable`（不看 `status` 或 `missingCore`，因为 `missingCore` 含 `proxyEnabled`，关代理等正常配置也会 unhealthy）。漂移时打印人工介入提示并退出 1。
+- `before`：只列出 `/encrypt|settings|electron/i` 匹配的**环境变量名**（不记值），`SETTINGS_ENCRYPTION_KEY` 或 `ELECTRON_RUN_AS_NODE` 存在即拒绝启动（dev 编排会直接透传 `process.env`，不存在可用的 childEnv）；以 `pgrep -fl 'Super CD Search|Electron'`（Windows 用 `tasklist`）检查实例。`pgrep` 只有 exit 1 才算「无匹配」，其它失败一律 WARN；匹配到进程也只 WARN 要求人工确认，因为该模式会命中 IDE / Agent 终端等 Electron 宿主，守卫无法自动分辨真实应用。以 `scripts/check-settings-health.mjs --json` 复用只读体检，记录 `fileSha256` / `present` / `status`；打印与 `verify-ui.mjs` 的对齐记录（含 args 顺序）；把**仅含结构字段**的基线写入 `artifacts/dev-launch-baseline.json`（写入前用 `path.relative` 断言目标在 `<repo>/artifacts/` 内，`artifacts/` 已被 `.gitignore` 忽略）。最后固定输出 WARN 说明上述残余风险。
+- `after`：读基线（损坏或缺字段时报「基线不可用」而非误报配置漂移）→ 复跑体检 → 只比对 `fileSha256` / `present` / `decryptable`（不看 `status` 或 `missingCore`，因为 `missingCore` 含 `proxyEnabled`，关代理等正常配置也会 unhealthy）。漂移时打印人工介入提示并退出 1。
+- 非 macOS 必须显式传 `--user-data-dir`（`AGENTS.md` 第 4 条）；`super-cd.ps1` 传 `$env:APPDATA\super-cd-search`。
+- `super-cd.sh` 用 `EXIT` trap、`super-cd.ps1` 用 `try/finally` 包住 `npm run dev`，保证 Ctrl+C 中断 dev 时 `after` 比对仍会执行。
 
 退出码：`0` 通过、`1` 配置漂移需人工介入、`2` 前置条件不满足（拒绝启动）。
 
