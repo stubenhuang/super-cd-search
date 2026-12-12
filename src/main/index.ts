@@ -76,7 +76,6 @@ function createWindow() {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedRendererNavigation(url, VITE_DEV_SERVER_URL)) return { action: 'allow' }
     if (isOpenableExternalUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })

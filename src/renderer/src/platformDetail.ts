@@ -182,7 +182,8 @@ export function detailPrice(item: RawItem, col: DetailColumn): string {
  * Only absolute http(s) links are clickable, except for columns with a fixed
  * origin (Discogs `uri`): a relative path is resolved against that origin and
  * re-validated. An absolute value in an origin-pinned column must belong to
- * that same origin. `isSafeLink` itself stays strict for archive/summary callers.
+ * that same origin. The strict `isSafeLink` protocol helper is kept for the
+ * few callers that only need to know whether a value is an absolute URL.
  */
 export function resolveDetailLink(value: unknown, origin?: string): string | null {
   if (isSafeLink(value)) {
