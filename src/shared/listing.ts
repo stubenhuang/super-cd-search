@@ -512,9 +512,6 @@ export function sortArchivedByTime<T extends ArchivedListingSummary>(items: read
   })
 }
 
-/** @deprecated Legacy name kept for older callers; now sorts by effective time. */
-export const sortArchivedByCreatedAt = sortArchivedByTime
-
 /**
  * Parse a `datetime-local` value (local time, second precision) into an epoch
  * ms number. Invalid/empty input is unbounded rather than a broken filter.

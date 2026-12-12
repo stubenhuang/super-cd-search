@@ -1,7 +1,6 @@
 import { buildCDTitleText, formatCDDetailText } from './details'
 import type { ArchivedListing } from './listing'
-import { platformLabel } from './platforms'
-import type { DisplayCurrency, QueryResult } from './types'
+import type { DisplayCurrency } from './types'
 
 export interface ListingCopyContext {
   item: ArchivedListing
@@ -31,36 +30,6 @@ export function formatListingPrice(
   return `${single(validMin)} - ${single(validMax)}`
 }
 
-export interface ListingPriceLine {
-  platform: string
-  label: string
-  text: string
-  priceMin: number | null
-  priceMax: number | null
-}
-
-/**
- * Legacy per-platform price lines. The 上架 drawer now shows the two manual
- * reference prices instead, but this stays exported for other consumers/tests.
- */
-export function buildListingPriceLines(results: readonly QueryResult[], currency: DisplayCurrency, rate: number | null): ListingPriceLine[] {
-  const lines: ListingPriceLine[] = []
-  for (const result of results) {
-    if (result.status !== 'found') continue
-    const min = typeof result.priceMin === 'number' && Number.isFinite(result.priceMin) ? result.priceMin : null
-    const max = typeof result.priceMax === 'number' && Number.isFinite(result.priceMax) ? result.priceMax : null
-    if (min === null && max === null) continue
-    lines.push({
-      platform: result.platform,
-      label: platformLabel(result.platform),
-      text: formatListingPrice(min, max, currency, rate),
-      priceMin: min,
-      priceMax: max
-    })
-  }
-  return lines
-}
-
 /**
  * Marketplace title for the 上架页「复制标题」 button: `歌手名 专辑名 专辑`.
  * The suffix is deliberately local to this copy action — `formatCDDetailText`
@@ -70,17 +39,6 @@ export function buildListingPriceLines(results: readonly QueryResult[], currency
 export function buildListingTitleText(item: ArchivedListing): string {
   const title = buildCDTitleText(item.name, item.artist)
   return title ? `${title} 专辑` : ''
-}
-
-/** All distinct cover URLs available for this listing. */
-export function buildListingImageUrls(item: ArchivedListing): string[] {
-  const urls = new Set<string>()
-  for (const url of [item.coverUrl, ...item.results.map(result => result.coverUrl)]) {
-    if (typeof url !== 'string') continue
-    const trimmed = url.trim()
-    if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) urls.add(trimmed)
-  }
-  return [...urls]
 }
 
 /**
@@ -141,20 +99,6 @@ export function buildListingReferencePrices(
       text: formatReferencePrice(item.priceUSD, 'USD')
     }
   ]
-}
-
-/** Two-line copy text; `暂无价格` when both manual prices are missing. */
-export function buildListingReferencePriceText(
-  item: Pick<ArchivedListing, 'priceCNY' | 'priceUSD'>
-): string {
-  const prices = buildListingReferencePrices(item)
-  if (prices.every(price => price.value === null)) return '暂无价格'
-  return prices.map(price => `${price.label}: ${price.text}`).join('\n')
-}
-
-/** Price-only copy: 国内价格 / 国际价格, one per line. */
-export function buildListingPriceText(context: ListingCopyContext): string {
-  return buildListingReferencePriceText(context.item)
 }
 
 /** Rows in the 上架 drawer that copy their bare value when clicked. */

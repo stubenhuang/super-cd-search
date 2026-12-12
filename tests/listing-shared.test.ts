@@ -15,7 +15,6 @@ import {
   normalizeListingAccounts,
   normalizeTabState,
   sanitizeAccountId,
-  sortArchivedByCreatedAt,
   sortArchivedByTime,
   listingEffectiveTime
 } from '../src/shared/listing'
@@ -23,11 +22,7 @@ import { parseListedFlag } from '../src/shared/feishu'
 import {
   buildListingCopyValue,
   buildListingDetailText,
-  buildListingImageUrls,
-  buildListingPriceLines,
-  buildListingPriceText,
   buildListingReferencePrices,
-  buildListingReferencePriceText,
   buildListingTitleText,
   formatListingPrice,
   formatReferencePrice
@@ -193,7 +188,7 @@ describe('listing filters, catalog keys and time', () => {
     expect(names(filterArchivedListings(rows, { ...base, fromMs: 1500, toMs: 2500 }))).toEqual(['B-1'])
     expect(names(filterArchivedListings(rows, { ...base, toMs: 1500 }))).toEqual(['A-1'])
     expect(names(filterArchivedListings(rows, { ...base, fromMs: 500, query: 'VRST213' }))).toEqual([])
-    expect(names(sortArchivedByCreatedAt(rows))).toEqual(['A-1', 'B-1', 'C-1'])
+    expect(names(sortArchivedByTime(rows))).toEqual(['A-1', 'B-1', 'C-1'])
   })
 
   it('parses second-precision datetime-local inputs', () => {
@@ -225,23 +220,11 @@ describe('listing copy helpers', () => {
     expect(formatListingPrice(Number.NaN, Infinity, 'USD', null)).toBe('—')
   })
 
-  it('builds only usable price lines', () => {
-    const lines = buildListingPriceLines([
-      result('discogs'),
-      result('ebay', { priceMin: null, priceMax: null }),
-      result('kojima', { status: 'not_found' })
-    ], 'CNY', 7)
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatchObject({ platform: 'discogs', label: 'Discogs', text: '¥70.00 - ¥140.00' })
-  })
-
-  it('builds title, image list, detail and price copy', () => {
+  it('builds title, detail and reference price copy', () => {
     const target = item()
     expect(buildListingTitleText(target)).toBe('Pink Floyd Animals 专辑')
     expect(buildListingTitleText(item({ artist: null }))).toBe('Animals 专辑')
     expect(buildListingTitleText(item({ name: null, artist: null }))).toBe('')
-    expect(buildListingImageUrls(target)).toEqual(['https://img.example/cover.jpg'])
-    expect(buildListingImageUrls(item({ coverUrl: null, results: [] }))).toEqual([])
 
     const detail = buildListingDetailText({ item: target, currency: 'CNY', rate: 7 })
     expect(detail).toBe([
@@ -275,21 +258,10 @@ describe('listing copy helpers', () => {
     expect(detail).not.toContain('¥70.00')
 
     // 参考价格 now comes from the two manual Feishu columns, not platform rows.
-    const price = buildListingPriceText({ item: target, currency: 'USD', rate: null })
-    expect(price).toBe('国内价格: ¥88.00\n国际价格: $12.50')
-    expect(price).not.toContain('Discogs')
-    expect(buildListingPriceText({
-      item: item({ results: [], priceCNY: null, priceUSD: null }),
-      currency: 'USD',
-      rate: null
-    })).toBe('暂无价格')
-
     expect(buildListingReferencePrices(target).map(line => [line.key, line.text])).toEqual([
       ['domestic', '¥88.00'],
       ['international', '$12.50']
     ])
-    expect(buildListingReferencePriceText(item({ priceCNY: null, priceUSD: 9 })))
-      .toBe('国内价格: —\n国际价格: $9.00')
     expect(formatReferencePrice(null, 'CNY')).toBe('—')
     expect(formatReferencePrice(Number.NaN, 'USD')).toBe('—')
   })
@@ -310,7 +282,6 @@ describe('effective listing time', () => {
       item({ catalogNumber: 'C', createdAt: 500, lastUpdated: 1500 })
     ]
     expect(sortArchivedByTime(items).map(entry => entry.catalogNumber)).toEqual(['C', 'A', 'B'])
-    expect(sortArchivedByCreatedAt(items).map(entry => entry.catalogNumber)).toEqual(['C', 'A', 'B'])
     expect(filterArchivedListings(items, {
       query: '', onlyUnlisted: false, fromMs: 1500, toMs: 2500
     }).map(entry => entry.catalogNumber)).toEqual(['A', 'C'])

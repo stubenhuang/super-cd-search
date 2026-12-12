@@ -58,14 +58,9 @@ const zh = {
   'result.highest': '▲ 最高价',
   'result.noImage': '无图',
   'result.viewDetails': '查看详情 →',
-  'result.fixedPrice': '固定价格',
-  'result.priceRange': '价格范围',
   'result.titleClick': '点击查看详细信息',
   'result.statusChallenge': '待验证',
-  'result.statusChallengeHint': '请稍后重试',
-  'result.statusChallengeTitle': '需要验证',
   'result.statusError': '请求错误',
-  'result.statusErrorDefault': 'Error',
   'result.statusNotFound': '未找到',
 
   // Summary row (compact one-line-per-catalog view)
@@ -82,7 +77,6 @@ const zh = {
 
   // Settings — navigation & chrome
   'settings.title': '设置',
-  'settings.close': '关闭',
   'settings.badge': '配置',
   'settings.footerHint': '更改将在下次搜索时生效',
   'settings.cancel': '取消',
@@ -324,16 +318,11 @@ const zh = {
   'detail.catalogNumber': '目录号',
   'detail.album': '专辑',
   'detail.artist': '艺术家',
-  'detail.source': '来源: {platform}',
   'detail.label': '厂牌',
   'detail.format': '格式',
   'detail.country': '国家',
   'detail.released': '发行',
   'detail.genre': '类型',
-  'detail.copy': '复制信息',
-  'detail.copied': '已复制',
-  'detail.close': '关闭',
-  'detail.smartMissing': '缺失: {fields}',
 
   // Platform detail panel (per-platform Feishu detail table mirror)
   'platformDetail.toggle': '平台详情',
@@ -343,7 +332,6 @@ const zh = {
 
   // 上架页
   'tab.listing': '上架',
-  'listing.title': '上架',
   'listing.archiveTitle': '归档商品',
   'listing.searchPlaceholder': '搜索目录号 / 专辑 / 艺术家',
   'listing.refresh': '刷新',
@@ -379,8 +367,6 @@ const zh = {
   'listing.prev': '上一张',
   'listing.next': '下一张',
   'listing.backToList': '返回列表',
-  'listing.currency.usd': 'USD',
-  'listing.currency.cny': 'CNY',
 
   // 左侧商品详情
   'listing.detail.title': '商品信息',
@@ -398,11 +384,9 @@ const zh = {
   'listing.cover.progress.noCover': '未找到封面，请手动选择图片',
   'listing.detail.clickToCopy': '点击复制',
   'listing.detail.empty': '暂无数据',
-  'listing.detail.failed': '操作失败：{message}',
   'listing.detail.price': '参考价格',
   'listing.detail.priceCNY': '国内价格',
   'listing.detail.priceUSD': '国际价格',
-  'listing.detail.noPrice': '暂无价格',
   'listing.detail.fields': '专辑信息',
 
   // 右侧内嵌浏览器
