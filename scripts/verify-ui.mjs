@@ -550,8 +550,8 @@ try {
   await window.waitForTimeout(250)
   check('鼠标移开后浮层收起', (await window.locator('.fsi-popover').count()) === 0)
 
-  // 3b. The header actions must stay one aligned row: WiFi and 设置 share the
-  //     exact same size and baseline, in that order.
+  // 3b. The header actions now contain only 设置; the WiFi/LAN button is gone.
+  //     The remaining button must still sit in the aligned actions row.
   const headerButtons = await window.locator('.app-header-actions button').evaluateAll(buttons =>
     buttons.map(button => {
       const box = button.getBoundingClientRect()
@@ -564,13 +564,10 @@ try {
     })
   )
   check(
-    '头部两个按钮同一行、同尺寸（WiFi → 设置）',
-    headerButtons.length === 2 &&
-      headerButtons.every(item =>
-        item.top === headerButtons[0].top &&
-        item.height === headerButtons[0].height &&
-        item.width === headerButtons[0].width
-      ),
+    '头部只保留设置按钮（WiFi/LAN 入口已移除）',
+    headerButtons.length === 1 &&
+      headerButtons[0].cls === 'settings-button' &&
+      headerButtons[0].height > 0 && headerButtons[0].width > 0,
     JSON.stringify(headerButtons)
   )
 
