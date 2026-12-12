@@ -31,21 +31,16 @@ function isPrivateIpv4(host: string): boolean {
 /** Reject loopback/link-local/private literal hosts exposed through renderer IPC. */
 export function isPrivateNetworkUrl(value: string): boolean {
   try {
-    const hostname = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    // WHATWG URL keeps trailing dots on domain hosts (it strips them for IPv4).
+    const hostname = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '')
     if (hostname === 'localhost' || hostname.endsWith('.localhost')) return true
     if (hostname.includes(':')) {
       if (hostname === '::1' || hostname === '::' || hostname.startsWith('fe80:') ||
         hostname.startsWith('fc') || hostname.startsWith('fd')) return true
-      // WHATWG URL normalizes IPv4-mapped IPv6 literals to hex groups.
-      const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(hostname)
-      if (mapped) {
-        const high = parseInt(mapped[1], 16)
-        const low = parseInt(mapped[2], 16)
-        return isPrivateIpv4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`)
-      }
-      const mappedDotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(hostname)
-      if (mappedDotted) return isPrivateIpv4(mappedDotted[1])
-      return false
+      // Only global-unicast IPv6 (2000::/3) is public; every other literal
+      // (link-local, site-local, IPv4-mapped/translated, ...) fails closed.
+      const firstHextet = parseInt(hostname.split(':')[0], 16)
+      return !(firstHextet >= 0x2000 && firstHextet <= 0x3fff)
     }
     return isPrivateIpv4(hostname)
   } catch {

@@ -11,7 +11,7 @@ import {
   type FeishuManualFields,
   type FeishuRecordSnapshot
 } from '../../shared/feishu'
-import { isSafeLink } from './platformDetail'
+import { isOpenableExternalUrl } from '../../shared/url-safety'
 import { base64FromDataUrl, type LocalImageDraft } from './localImage'
 
 /** Same preference order the old read-only detail modal used. */
@@ -79,7 +79,7 @@ export function collectImageCandidates(results: readonly QueryResult[]): string[
   const out: string[] = []
   const seen = new Set<string>()
   const add = (value: unknown): void => {
-    if (!isSafeLink(value) || seen.has(value)) return
+    if (!isOpenableExternalUrl(value) || seen.has(value)) return
     seen.add(value)
     out.push(value)
   }

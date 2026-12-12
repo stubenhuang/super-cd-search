@@ -4,7 +4,7 @@ import { formatListingPrice } from '../../shared/listing-copy'
 import { aggregateDetails } from '../../shared/details'
 import { PLATFORMS, platformLabel } from '../../shared/platforms'
 import type { TranslationKey } from './i18n'
-import { isSafeLink } from './platformDetail'
+import { isOpenableExternalUrl } from '../../shared/url-safety'
 import { finiteOrNull, pickPrimaryResult } from '../../shared/listing'
 
 export { pickPrimaryResult }
@@ -116,7 +116,7 @@ export function buildPriceAllEntries(results: readonly QueryResult[], bounds: Pr
       label: platformLabel(platform),
       priceMin,
       priceMax,
-      link: isSafeLink(result.link) ? result.link : null,
+      link: isOpenableExternalUrl(result.link) ? result.link : null,
       isLowest: result.status === 'found' && effectiveMin !== null && effectiveMin === bounds.lowestPrice,
       isHighest: bounds.lowestPrice !== bounds.highestPrice &&
         result.status === 'found' && effectiveMax !== null && effectiveMax === bounds.highestPrice
@@ -127,7 +127,7 @@ export function buildPriceAllEntries(results: readonly QueryResult[], bounds: Pr
 
 /** Empty/relative cover URLs must not trigger a fetchImage IPC round-trip. */
 export function safeCoverUrl(url: string | null | undefined): string | null {
-  return isSafeLink(url) ? url : null
+  return isOpenableExternalUrl(url) ? url : null
 }
 
 export function buildResultsSummary(results: readonly QueryResult[]): { total: number; found: number } {
