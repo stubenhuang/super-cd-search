@@ -1,15 +1,9 @@
 import type { SmartSearchSite } from '../../shared/types'
 import { SMART_SEARCH_SITE_LABELS } from '../../shared/smart-search'
+import { comparableCatalogNumber, normalizedWithIndex } from '../../shared/catalog'
 import type { SearchPageContent } from '../parser/search-html'
 import { normalizeSearchExtraction, type LlmSearchExtraction } from './search-result'
-
-/**
- * NFKC + uppercase + alnum-only makes a page title and the requested catalog
- * number comparable without loosening the match into a fuzzy guess.
- */
-export function normalizeCatalogNumber(value: string): string {
-  return value.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '')
-}
+import { emptyExtraction } from './deterministic-result'
 
 export interface LegacyExtractionOptions {
   site: SmartSearchSite
@@ -17,22 +11,6 @@ export interface LegacyExtractionOptions {
   catalogNumber: string
   searchUrl: string
   productLinkPattern: RegExp
-}
-
-/** NFKC keeps full-width catalog numbers comparable with ASCII page text. */
-function normalizedWithIndex(text: string): { value: string; offsets: number[] } {
-  const value: string[] = []
-  const offsets: number[] = []
-  for (let index = 0; index < text.length; index++) {
-    const normalized = text[index].normalize('NFKC').toUpperCase()
-    for (const char of normalized) {
-      if (/[A-Z0-9]/.test(char)) {
-        value.push(char)
-        offsets.push(index)
-      }
-    }
-  }
-  return { value: value.join(''), offsets }
 }
 
 /** Strip markup/whitespace from a window of cleaned HTML for a card title. */
@@ -57,15 +35,6 @@ function nearbyPrice(text: string, index: number): number | null {
   return Number.isFinite(price) && price > 0 ? price : null
 }
 
-function noMatch(site: SmartSearchSite): LlmSearchExtraction {
-  return {
-    found: false, confidence: 0, name: null, artist: null,
-    priceMin: null, priceMax: null, priceCurrency: 'JPY', priceText: null,
-    coverUrl: null, link: null, releaseDate: null, format: null, released: null,
-    label: null, country: null, storeName: SMART_SEARCH_SITE_LABELS[site], details: undefined
-  }
-}
-
 /**
  * Deterministic catalog-number extraction for the two legacy HTML retailers.
  * A reasoning LLM on a 9–25k-character prompt takes 6–27s on hy4-flash; an
@@ -77,15 +46,15 @@ function noMatch(site: SmartSearchSite): LlmSearchExtraction {
  */
 export function legacySiteExtraction(options: LegacyExtractionOptions): LlmSearchExtraction | null {
   const { site, content, catalogNumber, searchUrl, productLinkPattern } = options
-  const needle = normalizeCatalogNumber(catalogNumber)
-  if (needle.length < 4) return noMatch(site)
+  const needle = comparableCatalogNumber(catalogNumber)
+  if (needle.length < 4) return emptyExtraction(site)
 
   // URL-list sections are appended after the cleaned body; exclude them from
   // the text window used for the name/price but keep them for matching URLs.
   const body = content.text.split('\n[IMAGE URLS]')[0]
   const { value, offsets } = normalizedWithIndex(body)
   const hit = value.indexOf(needle)
-  if (hit < 0) return noMatch(site)
+  if (hit < 0) return emptyExtraction(site)
   const index = offsets[hit] ?? 0
 
   const link = content.linkUrls.find(url => productLinkPattern.test(url)) ?? null

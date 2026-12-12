@@ -109,7 +109,6 @@ describe('queryTaobao happy path', () => {
     expect(mockRunTaobaoSearch).toHaveBeenCalledWith(
       expect.objectContaining({
         catalogNumber: 'CAT-1',
-        textResults,
         preferredCoverUrl: 'https://cdjapan.co.jp/cover.jpg',
         internationalPriceUsd: 25
       }),

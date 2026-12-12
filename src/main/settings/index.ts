@@ -244,34 +244,37 @@ const store = new Store({
 })
 
 export function getSettings(): Settings {
+  // `store.get` re-reads and decrypts the whole file on every call (conf's
+  // `get store()`); one snapshot keeps a settings refresh at one decryption.
+  const raw = store.store
   return {
-    discogsToken: store.get('discogsToken') as string || undefined,
-    ebayClientId: store.get('ebayClientId') as string || undefined,
-    ebayClientSecret: store.get('ebayClientSecret') as string || undefined,
-    proxyEnabled: store.get('proxyEnabled') as boolean || undefined,
-    proxyHost: store.get('proxyHost') as string || undefined,
-    proxyPort: store.get('proxyPort') as number || undefined,
-    llm: resolveSmartSearchSettings(store.get('llm')),
-    apify: resolveApifySettings(store.get('apify') as ApifySettings | undefined),
-    feishu: { ...DEFAULT_FEISHU_SETTINGS, ...(store.get('feishu') as FeishuSettings | undefined) },
+    discogsToken: raw.discogsToken as string || undefined,
+    ebayClientId: raw.ebayClientId as string || undefined,
+    ebayClientSecret: raw.ebayClientSecret as string || undefined,
+    proxyEnabled: raw.proxyEnabled as boolean || undefined,
+    proxyHost: raw.proxyHost as string || undefined,
+    proxyPort: raw.proxyPort as number || undefined,
+    llm: resolveSmartSearchSettings(raw.llm),
+    apify: resolveApifySettings(raw.apify as ApifySettings | undefined),
+    feishu: { ...DEFAULT_FEISHU_SETTINGS, ...(raw.feishu as FeishuSettings | undefined) },
     // Drop platform ids from older versions that no longer exist (e.g. the
     // removed marketplace channels) so a stale settings file never leaks an
     // unknown platform into a search run.
-    searchPlatforms: ((store.get('searchPlatforms') as Platform[]) || DEFAULT_SEARCH_PLATFORMS).filter(p => PLATFORMS.includes(p)),
-    displayCurrency: (store.get('displayCurrency') as DisplayCurrency) || 'USD',
-    lanEnabled: store.get('lanEnabled') as boolean || undefined,
-    lanHost: store.get('lanHost') as string || undefined,
-    lanPort: store.get('lanPort') as number || undefined,
+    searchPlatforms: ((raw.searchPlatforms as Platform[]) || DEFAULT_SEARCH_PLATFORMS).filter(p => PLATFORMS.includes(p)),
+    displayCurrency: (raw.displayCurrency as DisplayCurrency) || 'USD',
+    lanEnabled: raw.lanEnabled as boolean || undefined,
+    lanHost: raw.lanHost as string || undefined,
+    lanPort: raw.lanPort as number || undefined,
     // Old provider ids are dropped here so the settings UI never shows a
     // supplier that no longer exists; an all-stale list self-heals to defaults.
     barcodeProviders: (() => {
-      const stored = store.get('barcodeProviders') as BarcodeProvider[] | undefined
+      const stored = raw.barcodeProviders as BarcodeProvider[] | undefined
       const allowed = (stored ?? []).filter(p => BARCODE_PROVIDERS.includes(p))
       return allowed.length > 0 ? allowed : DEFAULT_BARCODE_PROVIDERS
     })(),
-    lastExportDirectory: store.get('lastExportDirectory') as string || undefined,
-    autoUpdateEnabled: store.get('autoUpdateEnabled') !== false,
-    listingAccounts: normalizeListingAccounts(store.get('listingAccounts'))
+    lastExportDirectory: raw.lastExportDirectory as string || undefined,
+    autoUpdateEnabled: raw.autoUpdateEnabled !== false,
+    listingAccounts: normalizeListingAccounts(raw.listingAccounts)
   }
 }
 

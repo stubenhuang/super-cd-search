@@ -5,6 +5,9 @@ import { aggregateDetails } from '../../shared/details'
 import { PLATFORMS, platformLabel } from '../../shared/platforms'
 import type { TranslationKey } from './i18n'
 import { isSafeLink } from './platformDetail'
+import { finiteOrNull, pickPrimaryResult } from '../../shared/listing'
+
+export { pickPrimaryResult }
 
 /** Canonical Feishu 汇总表 column set/order (kept for tests and label maps). */
 export const SUMMARY_COLUMNS: readonly FeishuFieldName[] = FEISHU_FIELDS
@@ -60,22 +63,13 @@ export function formatPrice(
   return text === '—' ? '-' : text
 }
 
-/** Mirror of buildFeishuFields' pickPrimaryResult (main/feishu/record.ts). */
-export function pickPrimaryResult(results: readonly QueryResult[]): QueryResult | undefined {
-  return results.find(result => result.status === 'found' && result.name) ||
-    results.find(result => result.status === 'found') ||
-    results[0]
-}
-
-function finiteOrNull(value: number | null): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
+export interface PriceBounds {
+  lowestPrice: number | null
+  highestPrice: number | null
 }
 
 /** Lowest/highest bounds across found results, for the inline price badges. */
-export function computePriceBounds(results: readonly QueryResult[]): {
-  lowestPrice: number | null
-  highestPrice: number | null
-} {
+export function computePriceBounds(results: readonly QueryResult[]): PriceBounds {
   const candidates: { min: number; max: number }[] = []
   for (const result of results) {
     if (result.status !== 'found') continue
@@ -105,8 +99,7 @@ export interface PriceEntry {
  * One entry per platform present in the batch (same key set as Feishu's
  * priceAll), but in canonical PLATFORMS order rather than completion order.
  */
-export function buildPriceAllEntries(results: readonly QueryResult[]): PriceEntry[] {
-  const bounds = computePriceBounds(results)
+export function buildPriceAllEntries(results: readonly QueryResult[], bounds: PriceBounds = computePriceBounds(results)): PriceEntry[] {
   const byPlatform = new Map<Platform, QueryResult>()
   for (const result of results) byPlatform.set(result.platform, result)
 
@@ -152,6 +145,7 @@ export interface SummaryCells {
   error: string | null
   details: CDDetails
   priceEntries: PriceEntry[]
+  lowestPrice: number | null
   resultsTotal: number
   resultsFound: number
 }
@@ -165,6 +159,7 @@ export function buildSummaryCells(results: readonly QueryResult[]): SummaryCells
   const primary = pickPrimaryResult(results)
   const details: CDDetails = { ...aggregateDetails(results).details }
   const summary = buildResultsSummary(results)
+  const bounds = computePriceBounds(results)
 
   return {
     name: primary?.name ?? null,
@@ -173,7 +168,8 @@ export function buildSummaryCells(results: readonly QueryResult[]): SummaryCells
     status: primary?.status ?? null,
     error: primary?.error ?? null,
     details,
-    priceEntries: buildPriceAllEntries(results),
+    priceEntries: buildPriceAllEntries(results, bounds),
+    lowestPrice: bounds.lowestPrice,
     resultsTotal: summary.total,
     resultsFound: summary.found
   }

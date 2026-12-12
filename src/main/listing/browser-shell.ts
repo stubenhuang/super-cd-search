@@ -206,12 +206,8 @@ function applyBounds(): void {
   // An overlay (账号管理) lives in the renderer DOM, which a WebContentsView
   // always paints above. While it is open the view shrinks to 1x1; `lastBounds`
   // is kept so closing the overlay restores the exact same slot.
-  const usable = !overlayOpen() && isUsableBounds(lastBounds)
-  // Narrow inline: `lastBounds` is mutable, so a boolean alias does not keep
-  // the type guard alive for TypeScript.
-  const bounds: ListingViewBounds = !overlayOpen() && isUsableBounds(lastBounds)
-    ? lastBounds
-    : hiddenBounds()
+  const usableBounds = !overlayOpen() && isUsableBounds(lastBounds) ? lastBounds : null
+  const bounds: ListingViewBounds = usableBounds ?? hiddenBounds()
   try {
     entry.view.setBounds({
       x: Math.max(0, Math.round(bounds.x)),
@@ -221,7 +217,7 @@ function applyBounds(): void {
     })
     // Fit the whole desktop-width page into the slot; skipping the 1x1 hidden
     // state avoids shrinking the page to the 50% floor before it is visible.
-    if (usable) applyResponsiveZoom(entry, bounds.width)
+    if (usableBounds) applyResponsiveZoom(entry, bounds.width)
   } catch (err) {
     logger.warn('listing.view', 'failed to apply view bounds', { error: errorMessage(err) })
   }

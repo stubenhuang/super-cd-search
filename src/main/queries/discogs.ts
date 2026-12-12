@@ -10,14 +10,14 @@ import { cacheQueryResult } from './cache'
 import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
 import { logger } from '../logger'
 
-export const DISCOGS_API_URL = 'https://api.discogs.com'
+const DISCOGS_API_URL = 'https://api.discogs.com'
 const DISCOGS_WEB_URL = 'https://www.discogs.com'
 /** Discogs requires a descriptive User-Agent; requests without one may be rejected. */
-export const DISCOGS_USER_AGENT = 'SuperCDSearch/1.0 (+https://github.com/stubenhuang/super-cd-search)'
+const DISCOGS_USER_AGENT = 'SuperCDSearch/1.0 (+https://github.com/stubenhuang/super-cd-search)'
 
 // Light throttle for token-authenticated API calls (the default 2-6s delay is
 // meant for anonymous web traffic).
-export const DISCOGS_API_THROTTLE = { minDelay: 300, maxDelay: 800 }
+const DISCOGS_API_THROTTLE = { minDelay: 300, maxDelay: 800 }
 
 /**
  * Build the fetch init for an authenticated Discogs API call.
@@ -28,7 +28,7 @@ export const DISCOGS_API_THROTTLE = { minDelay: 300, maxDelay: 800 }
  * token would only be protected by a single logger redaction rule. Keeping it
  * out of the URL removes the leak path entirely.
  */
-export function discogsRequestInit(token: string, signal?: AbortSignal): RequestInit {
+function discogsRequestInit(token: string, signal?: AbortSignal): RequestInit {
   const headers: Record<string, string> = {
     'User-Agent': DISCOGS_USER_AGENT,
     'Accept': 'application/json'
@@ -52,7 +52,7 @@ interface ReleaseCacheEntry {
 const releaseCache = new Map<number, ReleaseCacheEntry>()
 const RELEASE_CACHE_TTL = 24 * 60 * 60 * 1000 // 1 day
 
-export interface DiscogsSearchHit {
+interface DiscogsSearchHit {
   id: number
   title: string
   catno?: string
@@ -78,9 +78,9 @@ function discogsHitToRawItem(hit: DiscogsSearchHit): RawItem {
   }
 }
 
-export type DiscogsBarcodeLookupStatus = 'found' | 'not_found' | 'no_token' | 'error'
+type DiscogsBarcodeLookupStatus = 'found' | 'not_found' | 'no_token' | 'error'
 
-export interface DiscogsBarcodeLookup {
+interface DiscogsBarcodeLookup {
   status: DiscogsBarcodeLookupStatus
   barcode: string
   catalogNumber?: string
@@ -239,7 +239,7 @@ async function getReleaseDetails(releaseId: number, token: string, signal?: Abor
 }
 
 /** Compare catalog numbers ignoring the separators Discogs varies on. */
-export function compactCatalog(value: string): string {
+function compactCatalog(value: string): string {
   return value.replace(/[\s-]+/g, '').toUpperCase()
 }
 

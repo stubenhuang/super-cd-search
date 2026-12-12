@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ListingAccount, ListingPlatform } from './electron-api'
 import { DEFAULT_PUBLISH_URL, isAllowedListingUrl, sanitizeAccountId } from '../../shared/listing'
 import { useI18n } from './i18n'
 import { LISTING_PLATFORMS, LISTING_PLATFORM_LABEL_KEYS } from './listingPlatform'
+import { useEscapeKey } from './hooks/useEscapeKey'
 
 interface AccountManagerProps {
   accounts: ListingAccount[]
@@ -25,13 +26,7 @@ export function AccountManager({ accounts, onSave, onClose }: AccountManagerProp
 
   // This component is only mounted while the dialog is open. Escape is the
   // keyboard equivalent of the × / 关闭 buttons; overlay clicks are ignored.
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  useEscapeKey(true, onClose)
 
   const add = () => {
     const id = sanitizeAccountId(

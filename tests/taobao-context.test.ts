@@ -137,7 +137,6 @@ describe('buildTaobaoSearchContext', () => {
     const snapshot = JSON.parse(JSON.stringify(results)) as QueryResult[]
     expect(buildTaobaoSearchContext('TWSA-1137', results)).toEqual({
       catalogNumber: 'TWSA-1137',
-      textResults: results,
       preferredCoverUrl: CDJAPAN,
       internationalPriceUsd: 20,
       identityTokens: []
@@ -145,12 +144,12 @@ describe('buildTaobaoSearchContext', () => {
     expect(results).toEqual(snapshot)
   })
 
-  it('keeps the same textResults reference and yields nulls for empty input', () => {
+  it('yields nulls and empty tokens for empty input', () => {
     const results: QueryResult[] = []
     const context = buildTaobaoSearchContext('', results)
-    expect(context.textResults).toBe(results)
     expect(context.preferredCoverUrl).toBeNull()
     expect(context.internationalPriceUsd).toBeNull()
+    expect(context.identityTokens).toEqual([])
     expect(context.catalogNumber).toBe('')
   })
 })

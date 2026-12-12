@@ -4,7 +4,6 @@ import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
 
 export interface TaobaoSearchContext {
   catalogNumber: string
-  textResults: readonly QueryResult[]
   /** Best official cover for the 拍立淘 upload. */
   preferredCoverUrl: string | null
   /** Median international price (USD) used to anchor the CNY price band. */
@@ -86,7 +85,6 @@ export function buildTaobaoSearchContext(
 ): TaobaoSearchContext {
   return {
     catalogNumber,
-    textResults,
     preferredCoverUrl: resolveTaobaoCover(textResults),
     internationalPriceUsd: internationalPriceAnchor(textResults),
     identityTokens: buildIdentityTokens(textResults)

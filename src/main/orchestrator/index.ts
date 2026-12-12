@@ -45,7 +45,7 @@ export function isBatchQueryRunning(): boolean {
 }
 
 function emitProgress(event: string, data: BatchQueryProgress): void {
-  broadcastToWindows('query:progress', { event, ...data })
+  broadcastToWindows(QueryEvents.PROGRESS, { event, ...data })
 }
 
 /**

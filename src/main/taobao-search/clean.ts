@@ -180,8 +180,12 @@ export async function itemsToQueryResult(
   const priced = relevant.length > 0 ? relevant : kept
   const shown = priced.slice(0, TAOBAO_MAX_RESULT_ITEMS)
   const stats = priceStatsCNY(shown)
-  const priceMin = stats.min === null ? null : await convertToUSDWithFallback(stats.min, 'CNY')
-  const priceMax = stats.max === null ? null : await convertToUSDWithFallback(stats.max, 'CNY')
+  // Both conversions race the same cached rates promise; running them together
+  // keeps a slow rate API from costing two sequential 300ms waits.
+  const [priceMin, priceMax] = await Promise.all([
+    stats.min === null ? Promise.resolve(null) : convertToUSDWithFallback(stats.min, 'CNY'),
+    stats.max === null ? Promise.resolve(null) : convertToUSDWithFallback(stats.max, 'CNY')
+  ])
   const primary = shown[0]
   const annotated = shown.map(item => ({
     ...item,

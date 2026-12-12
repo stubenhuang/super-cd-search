@@ -14,6 +14,7 @@ import {
 } from '../../shared/feishu'
 import {
   isValidFeishuFileToken,
+  pickPrimaryResult,
   sortArchivedByTime,
   type ArchivedListing,
   type ArchivedListingSummary,
@@ -125,10 +126,7 @@ export function parseArchiveRecordCore(
         results = []
       }
     }
-    primary =
-      results.find(result => result.status === 'found' && result.name) ||
-      results.find(result => result.status === 'found') ||
-      results[0]
+    primary = pickPrimaryResult(results)
   }
 
   const details: CDDetails = options.includeResults ? aggregateDetails(results).details : emptyCDDetails()

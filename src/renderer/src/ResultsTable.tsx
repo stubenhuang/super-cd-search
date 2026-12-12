@@ -7,7 +7,6 @@ import { useI18n } from './i18n'
 import {
   STATUS_LABEL_KEYS,
   buildSummaryCells,
-  computePriceBounds,
   formatPrice
 } from './summaryRow'
 
@@ -76,7 +75,6 @@ export function ResultsHead() {
 export function SummaryRow({ catalogNumber, results, displayCurrency, usdToCnyRate, onTitleClick }: SummaryRowProps) {
   const { t } = useI18n()
   const cells = useMemo(() => buildSummaryCells(results), [results])
-  const lowestPrice = useMemo(() => computePriceBounds(results).lowestPrice, [results])
   const displayName = cells.name || catalogNumber
 
   const handleLinkClick = (e: MouseEvent<HTMLAnchorElement>, url: string) => {
@@ -130,7 +128,7 @@ export function SummaryRow({ catalogNumber, results, displayCurrency, usdToCnyRa
 
       <div className="summary-col summary-col-lowest">
         <span className="summary-lowest-price">
-          {lowestPrice === null ? '—' : formatPrice(lowestPrice, lowestPrice, displayCurrency, usdToCnyRate)}
+          {cells.lowestPrice === null ? '—' : formatPrice(cells.lowestPrice, cells.lowestPrice, displayCurrency, usdToCnyRate)}
         </span>
       </div>
 

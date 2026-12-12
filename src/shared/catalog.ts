@@ -7,7 +7,7 @@
  * text-boundary checks use the collapsed form.
  */
 
-/** NFKC + uppercase + alnum-only, matching `llm/legacy-result.ts`. */
+/** NFKC + uppercase + alnum-only, for equality and text-boundary checks. */
 export function comparableCatalogNumber(value: string): string {
   return value.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '')
 }
@@ -37,7 +37,7 @@ export function isDirectableCatalog(value: string): boolean {
 }
 
 /** Map every comparable character back to its original index (NFKC may expand). */
-function normalizedWithIndex(text: string): { value: string; offsets: number[] } {
+export function normalizedWithIndex(text: string): { value: string; offsets: number[] } {
   const value: string[] = []
   const offsets: number[] = []
   for (let index = 0; index < text.length; index++) {

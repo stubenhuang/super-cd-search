@@ -40,6 +40,31 @@ let activeNetworkRequests = 0
 let diskPruneRunning = false
 let diskWriteCount = 0
 
+/** Accept only absolute http(s) URLs, honouring the private-network SSRF guard. */
+function imageHost(url: string, allowPrivateNetwork: boolean): string | null {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+    if (!allowPrivateNetwork && isPrivateNetworkUrl(url)) return null
+    return parsed.hostname
+  } catch {
+    return null
+  }
+}
+
+/** Reuse one promise per key and drop the map entry once it settles. */
+function dedupeInflight<T>(map: Map<string, Promise<T>>, key: string, create: () => Promise<T>): Promise<T> {
+  const existing = map.get(key)
+  if (existing) return existing
+  const promise = create()
+  map.set(key, promise)
+  // `.then(onFulfilled, onRejected)` keeps the cleanup branch from ever
+  // producing an unhandled rejection, while the returned promise stays intact.
+  const cleanup = () => { map.delete(key) }
+  void promise.then(cleanup, cleanup)
+  return promise
+}
+
 /**
  * Taobao/Xianyu product images are served from alicdn.com subdomains. Some of
  * them (e.g. g.earch.alicdn.com) present a TLS chain Node rejects, so cover
@@ -120,10 +145,12 @@ function mimeTypeFromExt(ext: string): string {
  * file still exists and is within the 1-day TTL. Expired files are deleted.
  * `storageKey` is either a public image URL or a namespaced attachment key.
  */
+const DISK_CACHE_EXTS = ['jpg', 'png', 'gif', 'webp', 'bmp', 'bin']
+
 async function readDiskCache(storageKey: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
   const base = join(getImageCacheDir(), urlHash(storageKey))
 
-  for (const ext of ['jpg', 'png', 'gif', 'webp', 'bmp', 'bin']) {
+  for (const ext of DISK_CACHE_EXTS) {
     const file = `${base}.${ext}`
     try {
       const fileStat = await stat(file)
@@ -383,21 +410,11 @@ export function loadOriginalImage(
   url: string,
   allowPrivateNetwork = true
 ): Promise<{ buffer: Buffer; mimeType: string } | null> {
-  let host = ''
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return Promise.resolve(null)
-    if (!allowPrivateNetwork && isPrivateNetworkUrl(url)) return Promise.resolve(null)
-    host = parsed.hostname
-  } catch {
-    return Promise.resolve(null)
-  }
+  const host = imageHost(url, allowPrivateNetwork)
+  if (host === null) return Promise.resolve(null)
 
   const rawKey = `${allowPrivateNetwork ? 'internal' : 'restricted'}:${url}`
-  const existing = rawInflight.get(rawKey)
-  if (existing) return existing
-
-  const promise = (async () => {
+  return dedupeInflight(rawInflight, rawKey, async () => {
     const disk = await readDiskCache(url)
     if (disk) {
       logger.debug('image', 'original disk cache hit', { host })
@@ -408,14 +425,7 @@ export function loadOriginalImage(
     if (!fetched) return null
     await writeDiskCache(url, fetched.buffer, fetched.mimeType)
     return fetched
-  })()
-
-  rawInflight.set(rawKey, promise)
-  // `.then(onFulfilled, onRejected)` keeps the cleanup branch from ever
-  // producing an unhandled rejection, while the returned promise stays intact.
-  const cleanup = () => { rawInflight.delete(rawKey) }
-  void promise.then(cleanup, cleanup)
-  return promise
+  })
 }
 
 /**
@@ -427,13 +437,7 @@ export function loadOriginalImage(
  *      1-day TTL; concurrency-limited network fetch, then persisted to disk)
  */
 export function downloadImage(url: string, size: number = DEFAULT_SIZE, allowPrivateNetwork = true): Promise<DownloadImageResult | null> {
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return Promise.resolve(null)
-    if (!allowPrivateNetwork && isPrivateNetworkUrl(url)) return Promise.resolve(null)
-  } catch {
-    return Promise.resolve(null)
-  }
+  if (imageHost(url, allowPrivateNetwork) === null) return Promise.resolve(null)
   size = Math.min(1000, Math.max(32, Math.round(size)))
   const key = cacheKey(url, size)
   logger.debug('image', 'downloadImage start', { url, size, key })
@@ -492,27 +496,13 @@ export function fetchImageBuffer(
   url: string,
   allowPrivateNetwork = false
 ): Promise<{ buffer: Buffer; mimeType: string } | null> {
-  let host = ''
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return Promise.resolve(null)
-    if (!allowPrivateNetwork && isPrivateNetworkUrl(url)) return Promise.resolve(null)
-    host = parsed.hostname
-  } catch {
-    return Promise.resolve(null)
-  }
+  const host = imageHost(url, allowPrivateNetwork)
+  if (host === null) return Promise.resolve(null)
 
   // Host only: never log a full product image URL (they can carry signed tokens).
   logger.debug('image', 'fetchImageBuffer start', { host })
   const key = `${allowPrivateNetwork ? 'internal' : 'restricted'}:${url}`
-  const existing = imageBufferInflight.get(key)
-  if (existing) return existing
-
-  const promise = withNetworkSlot(() => fetchBuffer(url, 0, allowPrivateNetwork))
-  imageBufferInflight.set(key, promise)
-  // `.then(onFulfilled, onRejected)` keeps the cleanup branch from ever producing
-  // an unhandled rejection, while the returned promise stays intact for callers.
-  const cleanup = () => { imageBufferInflight.delete(key) }
-  void promise.then(cleanup, cleanup)
-  return promise
+  return dedupeInflight(imageBufferInflight, key, () =>
+    withNetworkSlot(() => fetchBuffer(url, 0, allowPrivateNetwork))
+  )
 }

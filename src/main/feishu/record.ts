@@ -20,13 +20,7 @@ import {
 } from '../../shared/feishu'
 import { mergeResults, serializeResults } from './archived'
 import { parsePrimaryFieldText, type StoredListingFields } from './client'
-
-/** Best available result for the aggregate row, preferring one with an album name. */
-function pickPrimaryResult(results: readonly QueryResult[]): QueryResult | undefined {
-  return results.find(result => result.status === 'found' && result.name) ||
-    results.find(result => result.status === 'found') ||
-    results[0]
-}
+import { finiteOrNull, pickPrimaryResult } from '../../shared/listing'
 
 /**
  * All platform prices for one catalog number, as a JSON string keyed by
@@ -42,10 +36,6 @@ export function buildPriceAll(results: readonly QueryResult[]): string {
     }
   }
   return JSON.stringify(prices)
-}
-
-function finiteOrNull(value: number | null): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 /**

@@ -1,5 +1,5 @@
 import { collectUrls, isBlockedText, MAX_LINK_URLS } from './search-html'
-import { containsCatalogToken, isDirectableCatalog } from '../../shared/catalog'
+import { comparableCatalogNumber, containsCatalogToken, isDirectableCatalog } from '../../shared/catalog'
 
 export {
   READER_ALLOWED_HOSTS, READER_DENY_HOSTS, READER_FIELD_KEYS,
@@ -65,7 +65,7 @@ function suggestedCatalog(text: string, catalogNumber: string): string | null {
     const token = match[1].toUpperCase().replace(/-+$/, '')
     if (/^\d+$/.test(token) || NON_CATALOG_TOKENS.has(token)) continue
     if (!isDirectableCatalog(token)) continue
-    if (token.replace(/-/g, '') === catalogNumber.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '')) continue
+    if (token.replace(/-/g, '') === comparableCatalogNumber(catalogNumber)) continue
     return token
   }
   return null

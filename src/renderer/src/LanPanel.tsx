@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import type { LanCandidate, LanServerStatus } from './electron-api'
 import { useI18n } from './i18n'
+import { useEscapeKey } from './hooks/useEscapeKey'
 import './Settings.css'
 
 interface LanPanelProps {
@@ -95,14 +96,7 @@ export function LanPanel({ isOpen, onClose }: LanPanelProps) {
 
   // Escape closes the panel even during the brief pre-`ready` first paint;
   // overlay clicks are intentionally ignored.
-  useEffect(() => {
-    if (!isOpen) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, onClose])
+  useEscapeKey(isOpen, onClose)
 
   const lanStatusText = () => {
     switch (lanStatus.state) {
@@ -126,9 +120,7 @@ export function LanPanel({ isOpen, onClose }: LanPanelProps) {
           : lanBindChoice === 'custom'
             ? lanCustomHost.trim()
             : lanBindChoice
-      await window.electronAPI.setSetting('lanEnabled', lanEnabled)
-      await window.electronAPI.setSetting('lanHost', lanHostToSave)
-      await window.electronAPI.setSetting('lanPort', lanPort)
+      await window.electronAPI.updateSettings({ lanEnabled, lanHost: lanHostToSave, lanPort })
       const lanStatusAfter = await window.electronAPI.applyLanServer()
       setLanStatus(lanStatusAfter)
       await generateLanQr(lanStatusAfter.state === 'running' ? lanStatusAfter.url : undefined)

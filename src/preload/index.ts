@@ -11,6 +11,7 @@ import type {
 } from '../shared/types'
 import type { UpdateState } from '../shared/updater'
 import type { FeishuRecordSnapshot, FeishuSyncAck, FeishuSyncPayload, FeishuTestResult } from '../shared/feishu'
+import { FEISHU_SYNC_PROGRESS_CHANNEL } from '../shared/feishu'
 import type { ClipboardImageResult } from '../shared/image'
 import type { ImageResolution } from '../shared/image-resolution'
 import type { FeishuSettings, ListingAccount } from '../shared/types'
@@ -23,18 +24,20 @@ import type {
   ListingNavigateAction,
   ListingActionResult
 } from '../shared/listing'
+import { LISTING_COVER_PROGRESS_CHANNEL, LISTING_ARCHIVE_INVALIDATED_CHANNEL } from '../shared/listing'
 import { TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
+import { QueryEvents } from '../shared/events'
 
 const validReceiveChannels = [
-  'query:progress',
+  QueryEvents.PROGRESS,
   'lan:catalog-added',
   'lan:input-changed',
   'lan:search-requested',
   'updater:state',
   'listing:tabs',
-  'listing:cover-progress',
-  'listing:archive-invalidated',
-  'feishu:progress',
+  LISTING_COVER_PROGRESS_CHANNEL,
+  LISTING_ARCHIVE_INVALIDATED_CHANNEL,
+  FEISHU_SYNC_PROGRESS_CHANNEL,
   TAOBAO_RISK_CHANNEL
 ] as const
 

@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { Settings, BarcodeProvider, SettingsTransferResult } from './electron-api'
 import type { ApifySettings, FeishuSettings, SmartSearchSite } from '../../shared/types'
-import { DEFAULT_APIFY_SETTINGS } from '../../shared/apify'
+import {
+  DEFAULT_APIFY_SETTINGS, XIANYU_MIN_ITEMS, XIANYU_MAX_ITEMS,
+  APIFY_MIN_TIMEOUT_MS, APIFY_MAX_TIMEOUT_MS
+} from '../../shared/apify'
 import {
   DEFAULT_SMART_SEARCH_SETTINGS, normalizeSmartSearchTimeoutMs,
   SMART_SEARCH_LLM_ENDPOINT, SMART_SEARCH_LLM_MODEL, SMART_SEARCH_SITE_LABELS,
@@ -12,6 +15,7 @@ import { DEFAULT_FEISHU_SETTINGS } from '../../shared/feishu'
 import { BARCODE_PROVIDERS, BARCODE_PROVIDER_LABELS, DEFAULT_BARCODE_PROVIDERS } from '../../shared/platforms'
 import { useI18n, type TranslationKey } from './i18n'
 import { useUpdateState } from './hooks/useUpdateState'
+import { useEscapeKey } from './hooks/useEscapeKey'
 import { GITHUB_REPO_URL } from '../../shared/updater'
 import './Settings.css'
 
@@ -71,14 +75,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
   // Overlay clicks never dismiss a dialog, so Escape is the keyboard equivalent
   // of the footer 取消 button. Register only while open (the panel stays
   // mounted when closed).
-  useEffect(() => {
-    if (!isOpen) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, onClose])
+  useEscapeKey(isOpen, onClose)
 
   const handleClearCache = async () => {
     try {
@@ -519,14 +516,14 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                 </label>
                 <input
                   type="number"
-                  min={1}
-                  max={1500}
+                  min={XIANYU_MIN_ITEMS}
+                  max={XIANYU_MAX_ITEMS}
                   className="st-input"
                   value={apify.maxItems}
                   onChange={e => {
                     const value = e.target.valueAsNumber
                     if (!Number.isNaN(value)) {
-                      setApify(prev => ({ ...prev, maxItems: Math.min(1500, Math.max(1, Math.round(value))) }))
+                      setApify(prev => ({ ...prev, maxItems: Math.min(XIANYU_MAX_ITEMS, Math.max(XIANYU_MIN_ITEMS, Math.round(value))) }))
                     }
                   }}
                 />
@@ -538,15 +535,15 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                 </label>
                 <input
                   type="number"
-                  min={10000}
-                  max={600000}
+                  min={APIFY_MIN_TIMEOUT_MS}
+                  max={APIFY_MAX_TIMEOUT_MS}
                   step={1000}
                   className="st-input"
                   value={apify.timeoutMs}
                   onChange={e => {
                     const value = e.target.valueAsNumber
                     if (!Number.isNaN(value)) {
-                      setApify(prev => ({ ...prev, timeoutMs: Math.min(600000, Math.max(10000, Math.round(value))) }))
+                      setApify(prev => ({ ...prev, timeoutMs: Math.min(APIFY_MAX_TIMEOUT_MS, Math.max(APIFY_MIN_TIMEOUT_MS, Math.round(value))) }))
                     }
                   }}
                 />

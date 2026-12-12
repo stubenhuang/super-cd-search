@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { legacySiteExtraction } from '../src/main/llm/legacy-result'
-import { normalizeCatalogNumber } from '../src/main/llm/legacy-result'
+import { comparableCatalogNumber } from '../src/shared/catalog'
 import { LLM_SEARCH_SOURCE_CONFIGS } from '../src/main/queries/llm-search-sources'
 import type { SearchPageContent } from '../src/main/parser/search-html'
 
@@ -48,7 +48,7 @@ describe('legacySiteExtraction', () => {
   })
 
   it('rejects short/invalid catalog inputs', () => {
-    expect(normalizeCatalogNumber('ＡＢ－１２')).toBe('AB12')
+    expect(comparableCatalogNumber('ＡＢ－１２')).toBe('AB12')
     expect(extraction('<h3>■SICP-6480■</h3>', [link], 'X')).toMatchObject({ found: false })
   })
 })

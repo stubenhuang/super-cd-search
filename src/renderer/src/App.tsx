@@ -379,7 +379,7 @@ function App() {
       }
     }
 
-    return window.electronAPI.receive('query:progress', handleProgress)
+    return window.electronAPI.receive(QueryEvents.PROGRESS, handleProgress)
   }, [])
 
   // Play completion sound when search finishes

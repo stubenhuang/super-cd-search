@@ -12,6 +12,7 @@ import {
 } from '../src/main/lan/server'
 import type { LanSearchState } from '../src/shared/types'
 import { MAX_LAN_JSON_BODY_BYTES, MAX_SEARCH_INPUT_CATALOGS } from '../src/shared/search'
+import { PLATFORM_LABELS } from '../src/shared/platforms'
 import { maxCatalogInput } from './helpers/lan'
 
 class MockResponse {
@@ -173,7 +174,8 @@ describe('createLanRequestHandler', () => {
     expect(app.body).toContain('/api/search/state')
     expect(app.body).not.toContain('/api/search/mode')
     expect(app.body).not.toContain('/api/search/flow/')
-    expect(app.body).toContain("smartSearch: '智能搜索'")
+    expect(app.body).toContain('"smartSearch"')
+    expect(app.body).toContain(PLATFORM_LABELS.smartSearch)
     expect(app.body).not.toContain('barcode-input')
     expect(page.body).toContain(`最多 ${MAX_SEARCH_INPUT_CATALOGS} 个`)
     expect(page.body).not.toContain('最多 10 个')

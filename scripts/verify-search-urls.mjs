@@ -51,14 +51,13 @@ async function egressRegion() {
   }
 }
 
-// Mirror of BLOCKED_PAGE_PATTERNS in src/main/parser/search-html.ts.
-const BLOCKED_PATTERNS = [
-  'local_rate_limited', '<title>403 Forbidden', '<title>429 Too Many Requests',
-  'ご覧になろうとしているページは現在表示できません', 'Just a moment...',
-  'しばらくお待ちください', 'セキュリティ検証の実行', 'challenges.cloudflare.com',
-  'cf-challenge-running', 'Attention Required! | Cloudflare', 'Access Denied',
-  '<title>500 Internal Server Error'
-]
+const blockedPageBundle = await build({
+  entryPoints: [resolve(REPO_ROOT, 'src/main/parser/blocked-page.ts')],
+  bundle: true, platform: 'node', format: 'esm', write: false
+})
+const { isBlockedPage, isBlockedText } = await import(
+  'data:text/javascript;base64,' + Buffer.from(blockedPageBundle.outputFiles[0].text).toString('base64')
+)
 
 const bundled = await build({
   entryPoints: [resolve(REPO_ROOT, 'src/main/queries/llm-search-sources.ts')],
@@ -163,7 +162,7 @@ async function probe(platform, config, catalog) {
         .filter(href => href && /\/product\/[^/?#]+|\/item\/[^/?#]+|\/products?\/[^/?#]+|\.html/.test(href))
         .length
     }), catalog)
-    const blocked = BLOCKED_PATTERNS.some(pattern => html.includes(pattern))
+    const blocked = isBlockedPage(html)
     return {
       platform, catalog, url, status,
       htmlChars: html.length,
@@ -203,8 +202,7 @@ if (withReader) {
     try {
       const response = await fetch(`https://r.jina.ai/${row.url}`, { signal: AbortSignal.timeout(45000) })
       const text = await response.text()
-      const blocked = BLOCKED_PATTERNS.some(pattern => text.includes(pattern)) ||
-        text.includes('Warning: Target URL returned error')
+      const blocked = isBlockedText(text)
       row.reader = {
         status: response.status,
         chars: text.length,

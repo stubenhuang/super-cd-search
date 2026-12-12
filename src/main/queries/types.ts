@@ -8,7 +8,7 @@ export function withRawItems(result: QueryResult, items: RawItem[]): QueryResult
   return items.length > 0 ? { ...result, rawItems: items } : result
 }
 
-export function notFound(platform: Platform): QueryResult {
+function emptyResult(platform: Platform): QueryResult {
   return {
     platform,
     name: null,
@@ -21,18 +21,12 @@ export function notFound(platform: Platform): QueryResult {
   }
 }
 
+export function notFound(platform: Platform): QueryResult {
+  return emptyResult(platform)
+}
+
 export function queryError(platform: Platform, message: string): QueryResult {
-  return {
-    platform,
-    name: null,
-    artist: null,
-    priceMin: null,
-    priceMax: null,
-    coverUrl: null,
-    link: null,
-    status: 'error',
-    error: message
-  }
+  return { ...emptyResult(platform), status: 'error', error: message }
 }
 
 /** Parse Japanese price text (e.g., "¥3,300" or "1,980円") and convert to USD */

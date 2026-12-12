@@ -1,5 +1,17 @@
 import type { CDDetails, ListingAccount, ListingPlatform, QueryResult, QueryStatus } from './types'
 
+/** Best available result for the aggregate row, preferring one with an album name. */
+export function pickPrimaryResult(results: readonly QueryResult[]): QueryResult | undefined {
+  return results.find(result => result.status === 'found' && result.name) ||
+    results.find(result => result.status === 'found') ||
+    results[0]
+}
+
+/** Number-column guard: missing/NaN/Infinity values become null. */
+export function finiteOrNull(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
 /** One archived catalog number, restored from the Feishu 汇总表. */
 export interface ArchivedListing {
   catalogNumber: string

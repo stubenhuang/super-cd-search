@@ -1,5 +1,6 @@
 import zxingWasmBundle from './zxing-wasm.browser.js?raw'
 import { MAX_SEARCH_INPUT_CATALOGS } from '../../shared/search'
+import { BARCODE_PROVIDER_LABELS, PLATFORM_LABELS } from '../../shared/platforms'
 
 export const MOBILE_ZXING_JS = zxingWasmBundle
 
@@ -212,10 +213,7 @@ export const MOBILE_APP_JS = `(function () {
   var searchProgressSummary = byId('search-progress-summary');
   var searchCatalogs = byId('search-catalogs');
 
-  var QUERY_PLATFORM_LABELS = {
-    discogs: 'Discogs', ebay: 'eBay', smartSearch: '智能搜索',
-    xianyu: 'Xianyu', taobao: 'Taobao'
-  };
+  var QUERY_PLATFORM_LABELS = ${JSON.stringify({ ...PLATFORM_LABELS, xianyu: 'Xianyu', taobao: 'Taobao' })};
   var STATUS_ICONS = { loading: '⏳', complete: '✓', not_found: '−', challenge: '⚠', error: '✗', pending: '○' };
 
   var searchInputTimer = null;
@@ -369,7 +367,7 @@ export const MOBILE_APP_JS = `(function () {
   }, 1000);
   pollSearchState();
 
-  /* ---------- toast & clipboard ---------- */
+  /* ---------- toast ---------- */
 
   var toastTimer = null;
   function toast(message) {
@@ -378,46 +376,6 @@ export const MOBILE_APP_JS = `(function () {
     el.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.remove('show'); }, 1600);
-  }
-
-  function fallbackCopy(text) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.left = '-9999px';
-    document.body.appendChild(ta);
-    ta.select();
-    var ok = false;
-    try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
-    document.body.removeChild(ta);
-    return ok;
-  }
-
-  function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-      return navigator.clipboard.writeText(text).then(function () { return true; }, function () {
-        return fallbackCopy(text);
-      });
-    }
-    return Promise.resolve(fallbackCopy(text));
-  }
-
-  function copyWithFeedback(text, button, copiedLabel) {
-    copyText(text).then(function (ok) {
-      if (!ok) { toast('复制失败，请长按手动复制'); return; }
-      toast('已复制');
-      if (!button) return;
-      var original = button.getAttribute('data-original-label') || button.innerHTML;
-      button.setAttribute('data-original-label', original);
-      button.innerHTML = copiedLabel || '已复制 ✓';
-      button.classList.add('copied');
-      setTimeout(function () {
-        button.innerHTML = original;
-        button.classList.remove('copied');
-        button.removeAttribute('data-original-label');
-      }, 1200);
-    });
   }
 
   document.addEventListener('visibilitychange', function () {
@@ -433,9 +391,7 @@ export const MOBILE_APP_JS = `(function () {
     return normalized;
   }
 
-  var SOURCE_LABELS = {
-    discogs: 'Discogs'
-  };
+  var SOURCE_LABELS = ${JSON.stringify(BARCODE_PROVIDER_LABELS)};
 
   function setBusy(next) {
     busy = next;
@@ -496,16 +452,13 @@ export const MOBILE_APP_JS = `(function () {
     show('error', escapeHtml(data.message || '条码查询失败，请稍后重试'));
   }
 
-  function selectCandidate(barcode, catalogNumber) {
-    if (!barcode || !catalogNumber || busy) return;
-    setBusy(true);
-    show('loading', '<span class="spinner"></span>正在添加所选编号…');
-
-    fetch('/api/barcode/select', {
+  /** Both barcode endpoints share the same 409 handling, errors and busy reset. */
+  function postBarcode(path, payload) {
+    return fetch(path, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ barcode: barcode, catalogNumber: catalogNumber })
+      body: JSON.stringify(payload)
     }).then(function (response) {
       return response.json().catch(function () { return null; }).then(function (data) {
         if (response.status === 409 && data) data.status = 'unavailable';
@@ -518,6 +471,13 @@ export const MOBILE_APP_JS = `(function () {
     });
   }
 
+  function selectCandidate(barcode, catalogNumber) {
+    if (!barcode || !catalogNumber || busy) return;
+    setBusy(true);
+    show('loading', '<span class="spinner"></span>正在添加所选编号…');
+    postBarcode('/api/barcode/select', { barcode: barcode, catalogNumber: catalogNumber });
+  }
+
   function submitBarcode(barcode) {
     var normalized = normalizeBarcode(barcode);
     if (!normalized) {
@@ -528,22 +488,7 @@ export const MOBILE_APP_JS = `(function () {
 
     setBusy(true);
     show('loading', '<span class="spinner"></span>正在查询条码…');
-
-    fetch('/api/barcode', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ barcode: normalized })
-    }).then(function (response) {
-      return response.json().catch(function () { return null; }).then(function (data) {
-        if (response.status === 409 && data) data.status = 'unavailable';
-        renderResponse(data);
-      });
-    }).catch(function () {
-      show('error', '无法连接电脑，请检查手机与电脑是否在同一局域网');
-    }).finally(function () {
-      setBusy(false);
-    });
+    postBarcode('/api/barcode', { barcode: normalized });
   }
 
   function decodeFile(file) {

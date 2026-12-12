@@ -1,6 +1,6 @@
 import { existsSync } from 'fs'
 import { join } from 'path'
-import { app, BrowserWindow } from 'electron'
+import { app } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { ProgressInfo, UpdateInfo } from 'electron-updater'
 import { logger } from './logger'
@@ -8,6 +8,7 @@ import { getSetting } from './settings'
 import { applyProxyToSession } from './network/proxy-session'
 import { GITHUB_REPO_URL, isNewerVersion, normalizeVersion, type UpdateState } from '../shared/updater'
 import { errorMessage } from '../shared/utils'
+import { broadcastToWindows } from './window-broadcast'
 
 /** IPC channel used to push state changes to every renderer window. */
 export const UPDATE_STATE_CHANNEL = 'updater:state'
@@ -43,10 +44,7 @@ function isSupportedBuild(): boolean {
 
 function setState(next: Partial<UpdateState>): void {
   state = { ...state, ...next }
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (window.isDestroyed() || window.webContents.isDestroyed()) continue
-    window.webContents.send(UPDATE_STATE_CHANNEL, state)
-  }
+  broadcastToWindows(UPDATE_STATE_CHANNEL, state)
 }
 
 export function getUpdateState(): UpdateState {

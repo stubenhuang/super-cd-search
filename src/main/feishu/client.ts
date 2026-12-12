@@ -320,6 +320,8 @@ export async function listRecords(
   const opts: ListRecordsOptions = options instanceof AbortSignal ? { signal: options } : options
   const pageSize = Math.min(500, Math.max(1, Math.round(opts.pageSize ?? 100)))
   const maxPages = opts.maxPages ?? 200
+  const fieldNamesJson = opts.fieldNames ? JSON.stringify([...opts.fieldNames]) : null
+  const path = tablePath(settings, 'records')
   const records: FeishuRecord[] = []
   let pageToken: string | undefined
   let pages = 0
@@ -328,9 +330,9 @@ export async function listRecords(
       page_size: String(pageSize),
       automatic_fields: String(opts.automaticFields ?? true)
     })
-    if (opts.fieldNames) params.set('field_names', JSON.stringify([...opts.fieldNames]))
+    if (fieldNamesJson) params.set('field_names', fieldNamesJson)
     if (pageToken) params.set('page_token', pageToken)
-    const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records')}?${params}`, { method: 'GET', signal: opts.signal })
+    const body = await callApi<RecordsResponse>(settings, `${path}?${params}`, { method: 'GET', signal: opts.signal })
     for (const item of body.data?.items ?? []) {
       if (!item.record_id) continue
       const fields = item.fields ?? {}
@@ -474,6 +476,50 @@ export function parsePrimaryFieldText(raw: unknown): string {
     .trim()
 }
 
+type RecordItem = NonNullable<NonNullable<RecordsResponse['data']>['items']>[number]
+
+interface SearchRecordsOptions {
+  fieldNames?: readonly string[]
+  timeoutMs?: number
+  signal?: AbortSignal
+}
+
+/**
+ * One `records/search` pager for the three batch lookups below: conditions,
+ * paging params and `has_more` live here; callers only map the rows they need.
+ */
+async function* searchRecordsByCatalogs(
+  settings: FeishuSettings,
+  catalogNumbers: string[],
+  options: SearchRecordsOptions = {}
+): AsyncGenerator<RecordItem[]> {
+  if (catalogNumbers.length === 0) return
+  const conditions = catalogNumbers.map(catalogNumber => ({
+    field_name: FEISHU_PRIMARY_FIELD,
+    operator: 'is',
+    value: [catalogNumber]
+  }))
+  const path = tablePath(settings, 'records/search')
+  let pageToken: string | undefined
+  do {
+    // records/search takes paging as query params, not body fields.
+    const params = new URLSearchParams({ page_size: '100' })
+    if (pageToken) params.set('page_token', pageToken)
+    const body = await callApi<RecordsResponse>(settings, `${path}?${params}`, {
+      method: 'POST',
+      body: {
+        filter: { conjunction: 'or', conditions },
+        automatic_fields: false,
+        ...(options.fieldNames ? { field_names: [...options.fieldNames] } : {})
+      },
+      signal: options.signal,
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {})
+    })
+    yield body.data?.items ?? []
+    pageToken = body.data?.has_more ? body.data?.page_token : undefined
+  } while (pageToken)
+}
+
 /** Find existing record ids for the batch's catalog numbers in one query. */
 export async function findRecordIds(
   settings: FeishuSettings,
@@ -481,30 +527,14 @@ export async function findRecordIds(
   signal?: AbortSignal
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>()
-  if (catalogNumbers.length === 0) return result
-
-  const conditions = catalogNumbers.map(catalogNumber => ({
-    field_name: FEISHU_PRIMARY_FIELD,
-    operator: 'is',
-    value: [catalogNumber]
-  }))
-  let pageToken: string | undefined
-  do {
-    // records/search takes paging as query params, not body fields.
-    const params = new URLSearchParams({ page_size: '100' })
-    if (pageToken) params.set('page_token', pageToken)
-    const payload: Record<string, unknown> = {
-      filter: { conjunction: 'or', conditions },
-      field_names: [FEISHU_PRIMARY_FIELD],
-      automatic_fields: false
-    }
-    const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records/search')}?${params}`, { method: 'POST', body: payload, signal })
-    for (const item of body.data?.items ?? []) {
+  for await (const items of searchRecordsByCatalogs(settings, catalogNumbers, {
+    fieldNames: [FEISHU_PRIMARY_FIELD], signal
+  })) {
+    for (const item of items) {
       const value = parsePrimaryFieldText(item.fields?.[FEISHU_PRIMARY_FIELD])
       if (item.record_id && value) result.set(value, item.record_id)
     }
-    pageToken = body.data?.has_more ? body.data?.page_token : undefined
-  } while (pageToken)
+  }
   return result
 }
 
@@ -526,31 +556,16 @@ export async function findArchivedResults(
   signal?: AbortSignal
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>()
-  if (catalogNumbers.length === 0) return result
-
-  const conditions = catalogNumbers.map(catalogNumber => ({
-    field_name: FEISHU_PRIMARY_FIELD,
-    operator: 'is',
-    value: [catalogNumber]
-  }))
-  let pageToken: string | undefined
-  do {
-    const params = new URLSearchParams({ page_size: '100' })
-    if (pageToken) params.set('page_token', pageToken)
-    const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records/search')}?${params}`, {
-      method: 'POST',
-      body: { filter: { conjunction: 'or', conditions }, automatic_fields: false },
-      signal,
-      timeoutMs: ARCHIVED_LOOKUP_TIMEOUT_MS
-    })
-    for (const item of body.data?.items ?? []) {
+  for await (const items of searchRecordsByCatalogs(settings, catalogNumbers, {
+    signal, timeoutMs: ARCHIVED_LOOKUP_TIMEOUT_MS
+  })) {
+    for (const item of items) {
       const catalogNumber = parsePrimaryFieldText(item.fields?.[FEISHU_PRIMARY_FIELD])
       if (!catalogNumber) continue
       const text = parsePrimaryFieldText(item.fields?.[FEISHU_RESULTS_FIELD])
       if (text) result.set(catalogNumber.toUpperCase(), text)
     }
-    pageToken = body.data?.has_more ? body.data?.page_token : undefined
-  } while (pageToken)
+  }
   return result
 }
 
@@ -572,24 +587,10 @@ export async function findStoredListingFields(
   signal?: AbortSignal
 ): Promise<Map<string, StoredListingFields>> {
   const result = new Map<string, StoredListingFields>()
-  if (catalogNumbers.length === 0) return result
-
-  const conditions = catalogNumbers.map(catalogNumber => ({
-    field_name: FEISHU_PRIMARY_FIELD,
-    operator: 'is',
-    value: [catalogNumber]
-  }))
-  let pageToken: string | undefined
-  do {
-    const params = new URLSearchParams({ page_size: '100' })
-    if (pageToken) params.set('page_token', pageToken)
-    const body = await callApi<RecordsResponse>(settings, `${tablePath(settings, 'records/search')}?${params}`, {
-      method: 'POST',
-      body: { filter: { conjunction: 'or', conditions }, automatic_fields: false },
-      signal,
-      timeoutMs: ARCHIVED_LOOKUP_TIMEOUT_MS
-    })
-    for (const item of body.data?.items ?? []) {
+  for await (const items of searchRecordsByCatalogs(settings, catalogNumbers, {
+    signal, timeoutMs: ARCHIVED_LOOKUP_TIMEOUT_MS
+  })) {
+    for (const item of items) {
       const catalogNumber = parsePrimaryFieldText(item.fields?.[FEISHU_PRIMARY_FIELD])
       if (!catalogNumber) continue
       result.set(catalogNumber.toUpperCase(), {
@@ -597,8 +598,7 @@ export async function findStoredListingFields(
         stockLocation: parsePrimaryFieldText(item.fields?.[FEISHU_STOCK_LOCATION_FIELD]) || null
       })
     }
-    pageToken = body.data?.has_more ? body.data?.page_token : undefined
-  } while (pageToken)
+  }
   return result
 }
 

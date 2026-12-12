@@ -9,11 +9,12 @@ import { BrowserWindow } from 'electron'
  */
 export function broadcastToWindows(channel: string, payload?: unknown): void {
   for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) {
-      // Keep the payload-less form a single-argument send: some channels carry
-      // no data at all, and listeners/test spies see the arity.
-      if (payload === undefined) window.webContents.send(channel)
-      else window.webContents.send(channel, payload)
-    }
+    if (window.isDestroyed()) continue
+    const isDestroyed = window.webContents.isDestroyed
+    if (typeof isDestroyed === 'function' && isDestroyed.call(window.webContents)) continue
+    // Keep the payload-less form a single-argument send: some channels carry
+    // no data at all, and listeners/test spies see the arity.
+    if (payload === undefined) window.webContents.send(channel)
+    else window.webContents.send(channel, payload)
   }
 }

@@ -45,7 +45,6 @@ function item(id: string, title: string, priceCNY: number | null, extra: Partial
 
 const ctx = (internationalPriceUsd: number | null, catalogNumber = 'TWSA-1137'): TaobaoSearchContext => ({
   catalogNumber,
-  textResults: [],
   preferredCoverUrl: null,
   internationalPriceUsd,
   identityTokens: []
