@@ -105,8 +105,9 @@ const DETAIL_CACHE_MAX = 1000
  * Bump this whenever a query's extracted shape changes in a way that makes
  * previously cached results incomplete. Old entries are ignored and get
  * dropped on the next disk write.
+ * v11: taobao results carry the captured 拍立淘 listUrl.
  */
-export const QUERY_CACHE_VERSION = 10
+export const QUERY_CACHE_VERSION = 11
 const QUERY_CACHE_KEY_PREFIX = `v${QUERY_CACHE_VERSION}:`
 
 const queryResultCache = createTtlCache<string, QueryResult>(CACHE_TTL, QUERY_CACHE_MAX)

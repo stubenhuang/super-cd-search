@@ -329,6 +329,8 @@ function seedQueryCache() {
             coverUrl: 'https://img.alicdn.com/smoke/SICP-6480-taobao-1.jpg',
             link: '',
             status: 'found',
+            // Mock-only captured 拍立淘 result page: no tokens, no real userData.
+            listUrl: 'https://s.taobao.com/search?q=smoke-pailitao',
             rawItems: taobaoRows
           },
           fetchedAt: Date.now()
@@ -1172,6 +1174,23 @@ try {
   const tabTexts = await window.locator('.platform-detail-tab').allInnerTexts()
   check('出现 Discogs 与「智能搜索」平台标签',
     tabTexts.includes('Discogs') && tabTexts.includes('智能搜索'), JSON.stringify(tabTexts))
+  const discogsListLinks = await window.locator('.platform-detail-list-links a').evaluateAll(
+    els => els.map(el => ({ href: el.getAttribute('href'), text: el.textContent || '' })))
+  check('Discogs 列表页跳转链接只带目录号关键词',
+    discogsListLinks.length === 1 &&
+      discogsListLinks[0].href === 'https://www.discogs.com/search/?q=SICP-6480' &&
+      discogsListLinks[0].text === '打开列表页' &&
+      !(discogsListLinks[0].href || '').includes('type=release'),
+    JSON.stringify(discogsListLinks.map(link => (link.href || '').split('?')[0])))
+  const listLinkOrder = await window.evaluate(() => {
+    const tabs = document.querySelector('.platform-detail-tabs')
+    const links = document.querySelector('.platform-detail-list-links')
+    const table = document.querySelector('.platform-detail-table-scroll')
+    return Boolean(tabs && links && table &&
+      (tabs.compareDocumentPosition(links) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      (links.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING))
+  })
+  check('列表页区域位于渠道标签与明细表格之间', listLinkOrder)
   const detailColumnsExpected = ['标题', '图片', '价格', '跳转链接']
   const discogsColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
   const tableText = await window.locator('.platform-detail-table').innerText()
@@ -1206,6 +1225,17 @@ try {
   // 智能搜索 is one QueryResult whose rawItems keep the full shared column set;
   // the display layer projects them onto the same four columns.
   await window.locator('.platform-detail-tab', { hasText: '智能搜索' }).click()
+  const smartListLinks = await window.locator('.platform-detail-list-links a').evaluateAll(
+    els => els.map(el => el.getAttribute('href')))
+  const smartListLabels = await window.locator('.platform-detail-list-link-label').allInnerTexts()
+  check('智能搜索只列当前勾选站点的列表页',
+    JSON.stringify(smartListLinks) === JSON.stringify([
+      'https://kojimarokuon.com/search/?q=SICP-6480',
+      'https://www.cdjapan.co.jp/searchuni?q=SICP-6480'
+    ]) &&
+      smartListLabels.includes('Kojima Rokuon') && smartListLabels.includes('CDJapan') &&
+      !smartListLinks.some(href => /neowing|r\.jina\.ai|ndlsearch/.test(href || '')),
+    JSON.stringify(smartListLinks.map(href => (href || '').split('?')[0])))
   const smartColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
   const smartTableText = await window.locator('.platform-detail-table').innerText()
   check('智能搜索按四列展示两个网页的价格文案，不展示并集列',
@@ -1843,6 +1873,13 @@ try {
   const taobaoTab = window.locator('.platform-detail-tab', { hasText: '淘宝' })
   check('出现淘宝详情标签', (await taobaoTab.count()) === 1)
   await taobaoTab.click()
+  const taobaoListLinks = await window.locator('.platform-detail-list-links a').evaluateAll(
+    els => els.map(el => ({ href: el.getAttribute('href'), text: el.textContent || '' })))
+  check('淘宝列表页使用本次图搜结果页 URL',
+    taobaoListLinks.length === 1 &&
+      taobaoListLinks[0].href === 'https://s.taobao.com/search?q=smoke-pailitao' &&
+      taobaoListLinks[0].text === '打开列表页',
+    JSON.stringify(taobaoListLinks.map(link => (link.href || '').split('?')[0])))
   const taobaoColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
   const taobaoTableText = await window.locator('.platform-detail-table').innerText()
   check('淘宝明细恰好 5 行且只显示四列',

@@ -333,6 +333,8 @@ export const zh = {
   'platformDetail.column.price': '价格',
   'platformDetail.column.link': '跳转链接',
   'platformDetail.openLink': '打开链接',
+  'platformDetail.listLinks': '列表页跳转',
+  'platformDetail.openListPage': '打开列表页',
   'platformDetail.expandRows': '再显示 {count} 条',
   'platformDetail.collapseRows': '收起',
   'platformDetail.maxRows': '最多显示 {max} 条，还有 {count} 条未显示',

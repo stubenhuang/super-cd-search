@@ -1,6 +1,7 @@
 import type { ThrottleOptions } from '../throttle'
 import { READER_ALLOWED_HOSTS, READER_LINK_PATTERN } from '../parser/reader-hosts'
 import type { SmartSearchSite } from '../../shared/types'
+import { ndlSearchUrl, yahooJinaSearchUrl } from '../../shared/search-page-urls'
 
 export type DirectSmartSearchSite = 'cdjapan' | 'neowing'
 export type DeterministicSmartSearchSite = 'neowing' | 'yahooJina' | 'ndl'
@@ -106,8 +107,6 @@ export const DIRECT_PRODUCT_CONFIGS: Record<DirectSmartSearchSite, DirectProduct
   }
 }
 
-const enc = (value: string) => encodeURIComponent(value)
-
 export const SMART_SEARCH_SOURCE_CONFIGS: Record<DeterministicSmartSearchSite, SmartSearchSourceConfig> = {
   neowing: DIRECT_PRODUCT_CONFIGS.neowing,
   yahooJina: {
@@ -117,7 +116,7 @@ export const SMART_SEARCH_SOURCE_CONFIGS: Record<DeterministicSmartSearchSite, S
     baseUrl: 'https://r.jina.ai',
     // The quote characters must be encoded; the Reader fetches Yahoo with its
     // own egress, so never point the app directly at search.yahoo.co.jp.
-    searchUrl: catalog => `https://r.jina.ai/https://search.yahoo.co.jp/search?p=%22${enc(catalog)}%22`,
+    searchUrl: yahooJinaSearchUrl,
     productLinkPattern: READER_LINK_PATTERN,
     allowedHosts: READER_ALLOWED_HOSTS,
     throttle: READER_THROTTLE
@@ -127,7 +126,7 @@ export const SMART_SEARCH_SOURCE_CONFIGS: Record<DeterministicSmartSearchSite, S
     site: 'ndl',
     tag: 'queries.ndl',
     baseUrl: 'https://ndlsearch.ndl.go.jp',
-    searchUrl: catalog => `https://ndlsearch.ndl.go.jp/api/opensearch?any=${enc(catalog)}&cnt=10`,
+    searchUrl: ndlSearchUrl,
     productLinkPattern: /^https:\/\/ndlsearch\.ndl\.go\.jp\/books\//,
     throttle: NDL_THROTTLE
   }

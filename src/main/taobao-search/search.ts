@@ -54,7 +54,16 @@ export async function runTaobaoSearch(
     if (rows === null) {
       return { ...notFound('taobao'), error: '无可用封面图，无法执行拍立淘图搜' }
     }
-    return await itemsToQueryResult(rows, ctx)
+    // Snapshot the successful attempt's result page before the async price
+    // conversion: the hidden view is shared, and a did-navigate/new-tab
+    // redirect or an abandoned risk-retry attempt can replace its URL later.
+    let listUrl: string | null = null
+    try {
+      listUrl = session.getUrl()
+    } catch {
+      listUrl = null
+    }
+    return await itemsToQueryResult(rows, ctx, listUrl)
   }
   throw new TaobaoChallengeError()
 }

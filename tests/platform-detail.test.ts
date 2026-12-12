@@ -1,8 +1,10 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { Platform, QueryResult, RawItem } from '../src/shared/types'
+import type { Platform, QueryResult, RawItem, SmartSearchSite } from '../src/shared/types'
 import { DISCOGS_WEB_ORIGIN, PLATFORMS } from '../src/shared/platforms'
+import { TAOBAO_IMAGE_SEARCH_URL } from '../src/shared/taobao-search'
+import { isOpenableExternalUrl } from '../src/shared/url-safety'
 import { PLATFORM_TABLE_FIELDS, PLATFORM_TABLE_IMAGE_FIELDS, platformTableImageColumn } from '../src/shared/feishu'
 import { zh } from '../src/renderer/src/i18n'
 import { I18nProvider } from '../src/renderer/src/i18n'
@@ -24,6 +26,7 @@ import {
   isBlankRawValue,
   isSafeLink,
   nextDetailRowLimit,
+  platformListLinks,
   resolveDetailLink
 } from '../src/renderer/src/platformDetail'
 import type { DetailColumn, DetailColumnKind } from '../src/renderer/src/platformDetail'
@@ -398,5 +401,88 @@ describe('PlatformDetailPanel collapsed rows', () => {
     const html = render(rows(1500))
     expect(rowCount(html)).toBe(DEFAULT_DETAIL_ROWS)
     expect(html).toContain(`再显示 ${DETAIL_ROWS_CHUNK} 条`)
+  })
+})
+
+describe('platformListLinks', () => {
+  const rows: RawItem[] = [{ title: 'A' }]
+
+  it('derives a single keyword-only link for Discogs and eBay', () => {
+    expect(platformListLinks('discogs', 'SICP-6480', [result('discogs', rows)])).toEqual([
+      { id: 'discogs', label: 'Discogs', url: 'https://www.discogs.com/search/?q=SICP-6480' }
+    ])
+    expect(platformListLinks('ebay', 'SICP-6480', [result('ebay', rows)])).toEqual([
+      { id: 'ebay', label: 'eBay', url: 'https://www.ebay.com/sch/i.html?_nkw=SICP-6480' }
+    ])
+  })
+
+  it('filters smart-search sites to checked templates in canonical order', () => {
+    const links = platformListLinks('smartSearch', 'SICP-6480', [result('smartSearch', rows)],
+      ['ndl', 'kojima', 'kojima', 'neowing', 'yahooJina', 'unknown' as SmartSearchSite])
+    expect(links.map(link => link.id)).toEqual(['kojima', 'yahooJina', 'ndl'])
+    expect(links[0].url).toBe('https://kojimarokuon.com/search/?q=SICP-6480')
+    expect(links[1].url).toBe('https://r.jina.ai/https://search.yahoo.co.jp/search?p=%22SICP-6480%22')
+    expect(links[2].url).toBe('https://ndlsearch.ndl.go.jp/api/opensearch?any=SICP-6480&cnt=10')
+    expect(platformListLinks('smartSearch', 'SICP-6480', [])).toEqual([])
+  })
+
+  it('prefers the captured Taobao result page and falls back to the image-search entry', () => {
+    const captured: QueryResult = { ...result('taobao', rows), listUrl: 'https://s.taobao.com/search?q=cover' }
+    expect(platformListLinks('taobao', 'C', [captured]).map(link => link.url))
+      .toEqual(['https://s.taobao.com/search?q=cover'])
+    for (const listUrl of [undefined, null, 'https://login.taobao.com/x', 'http://127.0.0.1/x']) {
+      expect(platformListLinks('taobao', 'C', [{ ...result('taobao', rows), listUrl }]).map(link => link.url))
+        .toEqual([TAOBAO_IMAGE_SEARCH_URL])
+    }
+  })
+
+  it('has no Xianyu link and only produces openable, encoded URLs', () => {
+    expect(platformListLinks('xianyu', 'C', [result('xianyu', rows)])).toEqual([])
+    const sites: SmartSearchSite[] = ['kojima', 'cdjapan', 'yahooJina', 'ndl']
+    for (const platform of PLATFORMS) {
+      for (const link of platformListLinks(platform, '限定版 A/B & C', [], sites)) {
+        expect(isOpenableExternalUrl(link.url)).toBe(true)
+        expect(link.url).not.toContain('限定版')
+        expect(link.url).not.toContain(' ')
+      }
+    }
+  })
+})
+
+describe('PlatformDetailPanel list links', () => {
+  const render = (results: QueryResult[], smartSearchSites: SmartSearchSite[] = []): string => renderToStaticMarkup(
+    createElement(I18nProvider, null,
+      createElement(PlatformDetailPanel, {
+        id: 'panel', catalogNumber: 'SICP-6480', results, smartSearchSites
+      })
+    )
+  )
+
+  it('renders the Discogs list link between the tabs and the table', () => {
+    const html = render([result('discogs', [{ title: 'A' }])])
+    expect(html).toContain('列表页跳转')
+    expect(html).toContain('href="https://www.discogs.com/search/?q=SICP-6480"')
+    expect(html).toContain('打开列表页')
+    const tabs = html.indexOf('platform-detail-tabs')
+    const links = html.indexOf('platform-detail-list-links')
+    const table = html.indexOf('platform-detail-table-scroll')
+    expect(tabs).toBeGreaterThanOrEqual(0)
+    expect(links).toBeGreaterThan(tabs)
+    expect(table).toBeGreaterThan(links)
+  })
+
+  it('renders one link per checked smart-search site', () => {
+    const html = render([result('smartSearch', [{ title: 'A' }])], ['kojima', 'cdjapan'])
+    expect((html.match(/class="platform-detail-list-link"/g) ?? []).length).toBe(2)
+    expect(html).toContain('href="https://kojimarokuon.com/search/?q=SICP-6480"')
+    expect(html).toContain('href="https://www.cdjapan.co.jp/searchuni?q=SICP-6480"')
+    expect(html).toContain('Kojima Rokuon')
+    expect(html).toContain('CDJapan')
+    expect(render([result('smartSearch', [{ title: 'A' }])])).not.toContain('platform-detail-list-links')
+  })
+
+  it('has no list-link area for Xianyu and falls back for Taobao', () => {
+    expect(render([result('xianyu', [{ title: 'A' }])])).not.toContain('platform-detail-list-links')
+    expect(render([result('taobao', [{ title: 'A' }])])).toContain('href="https://s.taobao.com/"')
   })
 })
