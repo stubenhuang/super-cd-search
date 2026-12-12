@@ -180,7 +180,9 @@ describe('form validation and payload', () => {
 
   it('only allows an empty 数量 or a positive integer', () => {
     for (const text of ['', '  ', '1', '12']) expect(isValidQuantityInput(text)).toBe(true)
-    for (const text of ['0', '1.5', '-1', 'abc', 'Infinity']) expect(isValidQuantityInput(text)).toBe(false)
+    for (const text of ['0', '1.5', '-1', 'abc', 'Infinity', '9007199254740993']) {
+      expect(isValidQuantityInput(text)).toBe(false)
+    }
     expect(validateArchiveForm({ ...base, quantity: '2' })).toBe(true)
     expect(validateArchiveForm({ ...base, quantity: '1.5' })).toBe(false)
     expect(validateArchiveForm({ ...base, quantity: '0' })).toBe(false)

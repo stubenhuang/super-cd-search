@@ -154,28 +154,31 @@ export function aggregateFieldTypes(): Record<string, number> {
 export type FeishuFieldValue = string | number | boolean | Array<{ file_token: string }>
 
 /**
- * Flatten one number/text cell into scalar candidates. A legacy text column or
- * a `text_field_as_array` response can hold `{ text }` segments, strings or
- * numbers; the first usable candidate wins everywhere in the app so the 入库
- * dialog and the 上架 drawer always agree on the same cell.
+ * Parse one Bitable number/text cell. A legacy text column or a
+ * `text_field_as_array` response holds segments that together form ONE string
+ * (see parsePrimaryFieldText), so they are joined before numeric parsing. Both
+ * the 入库 dialog and the 上架 drawer use this helper, so they always agree.
  */
 export function parseNumericCell(raw: unknown): number | null {
-  const candidates: unknown[] = Array.isArray(raw) ? raw : [raw]
-  for (const segment of candidates) {
-    const value = segment && typeof segment === 'object' && !Array.isArray(segment)
-      ? (segment as Record<string, unknown>).text
-      : segment
-    let parsed: number
-    if (typeof value === 'number') parsed = value
-    else if (typeof value === 'string') {
-      const text = value.trim()
-      if (!text) continue
-      parsed = Number(text)
-    } else continue
-    // A negative price, count or ms epoch is never an app-written value.
-    if (Number.isFinite(parsed) && parsed >= 0) return parsed
+  let text: string
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? raw : null
   }
-  return null
+  if (typeof raw === 'string') text = raw.trim()
+  else if (Array.isArray(raw)) {
+    text = raw.map(segment => {
+      if (typeof segment === 'string' || typeof segment === 'number') return String(segment)
+      if (segment && typeof segment === 'object') {
+        const value = (segment as Record<string, unknown>).text
+        return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+      }
+      return ''
+    }).join('').trim()
+  } else return null
+  if (!text) return null
+  const parsed = Number(text)
+  // A negative price, count or ms epoch is never an app-written value.
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
 }
 
 /**

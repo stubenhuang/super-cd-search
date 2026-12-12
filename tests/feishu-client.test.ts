@@ -206,6 +206,17 @@ describe('ensureFields', () => {
     expect(onCreated).not.toHaveBeenCalled()
   })
 
+  it('reports columns created before a later createField fails', async () => {
+    setupRoutes({
+      'POST /auth/v3/tenant_access_token/internal': okToken,
+      'GET /fields?': okFields([{ field_name: '编号', is_primary: true }]),
+      'POST /fields': [okApi, () => json({ code: 12345, msg: 'boom' })]
+    })
+    const onCreated = vi.fn()
+    await expect(ensureFields(CONFIG, ['数量', '品相'], { onCreated })).rejects.toThrow()
+    expect(onCreated).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects with actionable guidance when the primary field is not 编号', async () => {
     setupRoutes({
       'POST /auth/v3/tenant_access_token/internal': okToken,

@@ -184,7 +184,7 @@ export function isValidQuantityInput(text: string): boolean {
   const trimmed = typeof text === 'string' ? text.trim() : ''
   if (trimmed.length === 0) return true
   const parsed = Number(trimmed)
-  return Number.isInteger(parsed) && parsed >= 1
+  return Number.isSafeInteger(parsed) && parsed >= 1
 }
 
 export function validateArchiveForm(form: ArchiveFormValues): boolean {

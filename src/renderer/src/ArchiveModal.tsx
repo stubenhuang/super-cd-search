@@ -175,6 +175,8 @@ export function ArchiveModal({
   /** Distinguishes user edits from the async Feishu read-back. */
   const editedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
+  /** Chromium reports bad number-input text as an empty value, not as invalid. */
+  const [quantityBadInput, setQuantityBadInput] = useState(false)
   const [copied, setCopied] = useState(false)
   const [conditionHistory, setConditionHistory] = useState<ConditionHistoryEntry[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
@@ -400,9 +402,9 @@ export function ArchiveModal({
 
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current) return
-    if (!validateArchiveForm(form)) {
+    if (quantityBadInput || !validateArchiveForm(form)) {
       setError(t(
-        isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD)
+        quantityBadInput || (isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD))
           ? 'archive.invalidQuantity'
           : 'archive.invalidPrice'
       ))
@@ -577,7 +579,10 @@ export function ArchiveModal({
                 min="1"
                 step="1"
                 value={form.quantity}
-                onChange={e => setField('quantity', e.target.value)}
+                onChange={e => {
+                  setQuantityBadInput(e.target.validity.badInput)
+                  setField('quantity', e.target.value)
+                }}
                 placeholder={t('archive.quantityHint')}
               />
             </label>

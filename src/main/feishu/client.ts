@@ -445,16 +445,20 @@ export async function ensureFields(
   assertPrimaryField(fields)
   const types = new Map(fields.map(field => [field.field_name, field.type]))
   let created = 0
-  for (const name of fieldNames) {
-    if (!types.has(name)) {
-      const type = options.fieldTypes?.[name] ?? FEISHU_FIELD_TYPE_TEXT
-      await createField(settings, name, { type, signal: options.signal })
-      types.set(name, type)
-      created++
+  try {
+    for (const name of fieldNames) {
+      if (!types.has(name)) {
+        const type = options.fieldTypes?.[name] ?? FEISHU_FIELD_TYPE_TEXT
+        await createField(settings, name, { type, signal: options.signal })
+        types.set(name, type)
+        created++
+      }
     }
+  } finally {
+    // A partial failure still created columns; read caches must not miss them.
+    if (created > 0) options.onCreated?.()
   }
   logger.debug('feishu', 'fields ensured', { created })
-  if (created > 0) options.onCreated?.()
   return types
 }
 

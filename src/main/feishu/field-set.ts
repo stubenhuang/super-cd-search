@@ -48,3 +48,16 @@ export async function getArchiveFieldSet(
 export function resetArchiveFieldSet(): void {
   snapshot = null
 }
+
+/**
+ * Drop the snapshot when the real column set changed outside this process
+ * (e.g. a column added in the Feishu UI). `names` comes from a fresh listFields.
+ */
+export function resetArchiveFieldSetIfStale(names: ReadonlySet<string>): boolean {
+  if (!snapshot) return false
+  if (snapshot.names.size === names.size && [...names].every(name => snapshot?.names.has(name))) {
+    return false
+  }
+  resetArchiveFieldSet()
+  return true
+}

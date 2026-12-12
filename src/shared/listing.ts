@@ -18,7 +18,7 @@ export function finiteOrNull(value: number | null | undefined): number | null {
  * than shown alongside an empty input; missing or malformed shapes are safe.
  */
 export function formatListingQuantity(value: unknown): string | null {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
     ? String(value)
     : null
 }

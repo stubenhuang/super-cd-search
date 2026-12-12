@@ -7,6 +7,7 @@ import {
   FEISHU_FIELD_TYPE_NUMBER,
   FEISHU_FIELD_TYPE_TEXT,
   FEISHU_IMAGE_FIELD,
+  FEISHU_LAST_UPDATED_FIELD,
   FEISHU_LISTED_FIELD,
   FEISHU_PRIMARY_FIELD,
   FEISHU_PRICE_CNY_FIELD,
@@ -44,7 +45,7 @@ import {
 import { getLocalImage } from './local-image'
 import { parseArchivedResults } from './archived'
 import { buildFeishuFields } from './record'
-import { resetArchiveFieldSet } from './field-set'
+import { resetArchiveFieldSet, resetArchiveFieldSetIfStale } from './field-set'
 import { beginArchiveWrite, finishArchiveWrite } from './archive-cache'
 
 /**
@@ -172,6 +173,9 @@ export async function doSync(
       // cached 汇总表 field set, so detail reads would omit it for the whole TTL.
       onCreated: resetArchiveFieldSet
     })
+    // Covers columns created by the user in the Feishu UI (ensureFields had
+    // nothing to add) as well as the callback's partial-failure case.
+    resetArchiveFieldSetIfStale(new Set(types.keys()))
     report('lookup', 45)
     const catalogNumbers = list.map(row => row.catalogNumber)
     const ids = await findRecordIds(settings, catalogNumbers)
@@ -246,16 +250,24 @@ export async function doSync(
       }
       const fields = applyImageDecision(base, FEISHU_IMAGE_FIELD, decision)
       // A hand-created number column may still be text; Feishu rejects a number
-      // there, so write a string instead. Any other column type (formula, select,
-      // …) cannot accept this optional value at all: drop just that cell rather
-      // than letting one hand-made column fail the whole batch 入库.
-      for (const name of [FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, FEISHU_QUANTITY_FIELD]) {
+      // there, so write a string instead (the long-standing price behaviour).
+      // A formula/select column cannot accept an optional 数量 / 更新时间 at
+      // all: drop just that cell and warn, so one hand-made column cannot fail
+      // the batch while the user is told nothing was written.
+      const optionalNumberFields = [FEISHU_QUANTITY_FIELD, FEISHU_LAST_UPDATED_FIELD]
+      for (const name of [
+        FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, ...optionalNumberFields
+      ]) {
         const value = fields[name]
         if (typeof value !== 'number') continue
         const type = types.get(name)
         if (type === FEISHU_FIELD_TYPE_NUMBER) continue
-        if (type === FEISHU_FIELD_TYPE_TEXT) fields[name] = String(value)
-        else delete fields[name]
+        if (type !== FEISHU_FIELD_TYPE_TEXT && optionalNumberFields.includes(name)) {
+          delete fields[name]
+          logger.warn('feishu', 'skipped non-writable column', { field: name, type })
+        } else {
+          fields[name] = String(value)
+        }
       }
       const recordId = ids.get(row.catalogNumber)
       // A failed archive read means we cannot safely merge. Never overwrite an

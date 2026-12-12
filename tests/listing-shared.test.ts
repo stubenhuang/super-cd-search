@@ -280,22 +280,24 @@ describe('formatListingQuantity', () => {
   })
 
   it('hides values outside the dialog\'s positive-integer domain', () => {
-    for (const value of [0, -1, 1.5, null, undefined, NaN, Infinity, '3', { text: '3' }]) {
+    for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 2,
+      null, undefined, NaN, Infinity, '3', { text: '3' }]) {
       expect(formatListingQuantity(value)).toBeNull()
     }
   })
 })
 
 describe('parseNumericCell', () => {
-  it('takes the first usable scalar from a text or number cell', () => {
+  it('joins text-cell segments, which together form one string', () => {
     expect(parseNumericCell(3)).toBe(3)
     expect(parseNumericCell(' 3.5 ')).toBe(3.5)
-    expect(parseNumericCell([{ text: '1' }, { text: '2' }])).toBe(1)
-    expect(parseNumericCell(['bad', { text: '4' }])).toBe(4)
+    expect(parseNumericCell([{ text: '1' }, { text: '2' }])).toBe(12)
+    expect(parseNumericCell([{ text: '88' }, { text: '.5' }])).toBe(88.5)
   })
 
   it('degrades empty, malformed and negative cells to null', () => {
-    for (const value of [null, undefined, '', 'bad', -1, NaN, Infinity, [{ text: '-2' }]]) {
+    for (const value of [null, undefined, '', 'bad', -1, NaN, Infinity,
+      [{ text: '-2' }], ['bad', { text: '4' }]]) {
       expect(parseNumericCell(value)).toBeNull()
     }
   })
