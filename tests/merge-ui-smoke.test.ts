@@ -8,6 +8,7 @@ import { parseMergeCommand, parseWorktreePorcelain } from '../scripts/check-merg
 import {
   assertInside,
   buildStamp,
+  dirtyLines,
   invalidateStamp,
   validateStamp,
   writeStamp,
@@ -202,21 +203,29 @@ describe('ui-verify-stamp helpers', () => {
     }).ok).toBe(true)
   })
 
-  it('--invalidate CLI removes a stamp before the build step', () => {
+  it('--invalidate CLI works in a fresh worktree with no artifacts/ directory', () => {
     const cwd = join(tempRoot, 'cli-root')
     const artifacts = join(cwd, 'artifacts')
     mkdirSync(artifacts, { recursive: true })
     writeStamp(artifacts, goodStamp())
-    expect(existsSync(join(artifacts, STAMP_FILENAME))).toBe(true)
-    const result = spawnSync(process.execPath, [
+    const cli = () => spawnSync(process.execPath, [
       resolve(process.cwd(), 'scripts/lib/ui-verify-stamp.mjs'), '--invalidate'
     ], { cwd, encoding: 'utf8', timeout: 10000 })
-    expect(result.status).toBe(0)
+    expect(cli().status).toBe(0)
     expect(existsSync(join(artifacts, STAMP_FILENAME))).toBe(false)
     // The marker lets verify-ui.mjs detect an amend during `npm run build`.
     const marker = JSON.parse(readFileSync(join(artifacts, 'ui-verify-run.json'), 'utf8'))
     expect(marker.headSha).toBe(git(['rev-parse', 'HEAD'], cwd))
     expect(marker.branch).toBe('main')
+    // A new worktree has no artifacts/ at all; the CLI must create it.
+    rmSync(artifacts, { recursive: true, force: true })
+    expect(cli().status).toBe(0)
+    expect(existsSync(join(artifacts, 'ui-verify-run.json'))).toBe(true)
+  })
+
+  it('dirtyLines ignores only <repo>/artifacts/, not source paths containing artifacts/', () => {
+    expect(dirtyLines('?? artifacts/\n?? artifacts/ui/x.png\n M tests/artifacts/fixture.ts\n'))
+      .toEqual([' M tests/artifacts/fixture.ts'])
   })
 
   it('npm run verify:ui invalidates the stamp before building', () => {
@@ -337,8 +346,16 @@ describe('PreToolUse gate (synthetic stdin, no Electron, no real config)', () =>
     expect(verdict(hook(command))).toBeNull()
   })
 
-  it('allows a merge issued from a cd outside the main repository', () => {
+  it('allows a merge in a different checkout whose HEAD is not main', () => {
     invalidateStamp(stampDir)
+    expect(verdict(hook(`cd ${featureWorktree} && git merge ${FEATURE}`))).toBeNull()
+  })
+
+  it('still guards a merge issued from a subdirectory of the main repository', () => {
+    invalidateStamp(stampDir)
+    expect(verdict(hook(`cd ${join(tempRoot, 'worktrees')} && git merge ${FEATURE}`))
+      ?.hookSpecificOutput?.permissionDecision).toBe('deny')
+    putStamp()
     expect(verdict(hook(`cd ${join(tempRoot, 'worktrees')} && git merge ${FEATURE}`))).toBeNull()
   })
 
@@ -377,13 +394,13 @@ describe('PreToolUse gate (synthetic stdin, no Electron, no real config)', () =>
       hook_event_name: 'PreToolUse',
       tool_name: 'Bash',
       tool_input: { command: `git merge ${FEATURE}` },
-      cwd: tempRoot
+      cwd: join(tempRoot, 'not-a-repo')
     })
     const result = spawnSync(process.execPath, [SCRIPT], {
       input,
       encoding: 'utf8',
       timeout: 10000,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: join(tempRoot, 'not-a-repo') }
+      env: { ...process.env, CLAUDE_PROJECT_DIR: tempRoot }
     })
     const output = JSON.parse(result.stdout)
     expect(output.hookSpecificOutput.permissionDecision).toBe('deny')

@@ -55,7 +55,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { RUN_FILENAME, STAMP_FILENAME, buildStamp, invalidateStamp, writeStamp } from './lib/ui-verify-stamp.mjs'
+import { RUN_FILENAME, STAMP_FILENAME, buildStamp, dirtyLines, invalidateStamp, writeStamp } from './lib/ui-verify-stamp.mjs'
 import {
   REPO_ROOT,
   PROFILE,
@@ -1914,9 +1914,7 @@ try {
         throw new Error('冒烟期间 HEAD 已变化，本次凭证作废')
       }
       // 工作树不干净时，合并进 main 的提交并不等于刚冒烟过的代码。
-      const dirty = execFileSync('git', ['-C', REPO_ROOT, 'status', '--porcelain'], gitArgs)
-        .split('\n').filter(line => line.trim() && !/artifacts\//.test(line))
-      if (dirty.length > 0) {
+      if (dirtyLines(execFileSync('git', ['-C', REPO_ROOT, 'status', '--porcelain'], gitArgs)).length > 0) {
         throw new Error('worktree 有未提交改动，本次凭证作废')
       }
       writeStamp(ARTIFACTS_ROOT, buildStamp({

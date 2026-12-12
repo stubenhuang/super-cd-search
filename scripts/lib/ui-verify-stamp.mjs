@@ -7,7 +7,7 @@
  * AGENTS.md 配置安全第 11 条：写入与删除前断言目标在 artifacts/ 内。
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -74,6 +74,16 @@ export function readStamp(artifactsRoot) {
   return JSON.parse(readFileSync(file, 'utf8'))
 }
 
+/** 只忽略 <repo>/artifacts/ 下的产物，不误放含 artifacts/ 的源码路径。 */
+export function dirtyLines(porcelain) {
+  return String(porcelain ?? '').split('\n').filter(line => {
+    if (!line.trim()) return false
+    const path = line.slice(3).trim()
+    const target = path.includes(' -> ') ? path.split(' -> ')[1] : path
+    return !(target === 'artifacts' || target.startsWith('artifacts/'))
+  })
+}
+
 /** { ok, reason }; never touches the real settings.json. */
 export function validateStamp(stamp, { headSha, branch, repoRoot }) {
   if (!stamp || typeof stamp !== 'object' || Array.isArray(stamp)) {
@@ -111,6 +121,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (process.argv.includes('--invalidate')) {
     const artifactsRoot = resolve(process.cwd(), 'artifacts')
     const file = invalidateStamp(artifactsRoot)
+    // A fresh worktree has no artifacts/ yet; create it before the marker.
+    mkdirSync(assertInside(artifactsRoot, resolve(process.cwd())), { recursive: true })
     // Record the HEAD that `npm run build` is about to compile. verify-ui.mjs
     // reads this marker so an amend/commit during the build cannot be stamped.
     const gitArgs = { encoding: 'utf8', timeout: 5000 }

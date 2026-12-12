@@ -15,10 +15,10 @@
  * stdout: empty on allow (exit 0); one-line PreToolUse deny JSON on block.
  */
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { assertInside, readStamp, validateStamp } from './lib/ui-verify-stamp.mjs'
+import { assertInside, dirtyLines, readStamp, validateStamp } from './lib/ui-verify-stamp.mjs'
 
 const GIT_TIMEOUT = 3000
 /** Deliberately narrow: no rev syntax (^, ~, @{}), no shell metacharacters. */
@@ -185,11 +185,6 @@ function git(root, args) {
   }).trim()
 }
 
-/** artifacts/ holds the receipt and screenshots, never source changes. */
-export function dirtyLines(porcelain) {
-  return String(porcelain ?? '').split('\n').filter(line => line.trim() && !/artifacts\//.test(line))
-}
-
 function instruction({
   ref = '<feature>',
   feature,
@@ -211,17 +206,19 @@ export function evaluate(input, env = process.env) {
   if (parsed.kind === 'not-merge') return { mergeSeen: false, decision: 'allow' }
   const ref = parsed.ref ?? '<feature>'
   const context = { ref }
-  const baseRoot = resolve(env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd())
+  // input.cwd is the command's real working directory (Claude Code persists
+  // cwd across Bash calls); CLAUDE_PROJECT_DIR is only a fallback.
+  const baseRoot = resolve(input.cwd || env.CLAUDE_PROJECT_DIR || process.cwd())
   const cwdFromCd = (parsed.cdChain || []).reduce((acc, dir) => resolve(acc, dir), baseRoot)
-  const root = resolve(cwdFromCd, parsed.gitRepo || '.')
+  const candidateRoot = resolve(cwdFromCd, parsed.gitRepo || '.')
 
-  // Scope check first: only the main repository's main branch is guarded.
-  // A git failure here fails closed (a missing/hung git must not disable the gate).
+  // Scope check first: use git's own toplevel so `cd <subdir> && git merge`
+  // cannot slip out of the gate. Only a genuinely different checkout whose
+  // HEAD is not main is out of scope. A git failure fails closed.
+  let root
   let branchOnHead = ''
   try {
-    if (git(root, ['rev-parse', '--show-toplevel']) !== resolve(root)) {
-      return { mergeSeen: true, decision: 'allow' }
-    }
+    root = resolve(git(candidateRoot, ['rev-parse', '--show-toplevel']))
     branchOnHead = git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
   } catch {
     return {
@@ -257,11 +254,15 @@ export function evaluate(input, env = process.env) {
     feature = ''
   }
 
-  let entries = []
+  let entries
   try {
     entries = parseWorktreePorcelain(git(root, ['worktree', 'list', '--porcelain']))
   } catch {
-    entries = []
+    return {
+      mergeSeen: true,
+      decision: 'deny',
+      message: instruction({ ...context, reason: '无法读取 worktree 列表' })
+    }
   }
   let entry = feature
     ? entries.find(item => item.branch === `refs/heads/${feature}`)
@@ -399,20 +400,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (parseFailed) {
       // `if: Bash(git *)` limits this hook to git commands; unparsable input
       // must not silently disable the gate.
-      process.stdout.write(`${JSON.stringify(denyJson(
+      writeSync(1, `${JSON.stringify(denyJson(
         instruction({ reason: 'hook 输入无法解析，按硬拦截处理' })
       ))}\n`)
     } else {
       const verdict = evaluate(input)
       if (verdict.decision === 'deny') {
-        process.stdout.write(`${JSON.stringify(denyJson(verdict.message))}\n`)
+        writeSync(1, `${JSON.stringify(denyJson(verdict.message))}\n`)
       }
     }
   } catch {
     // Fail closed on recognised merges / unparsable input; stay silent for
     // other commands so an internal error cannot lock the whole Bash tool.
     if (mergeSeen || parseFailed) {
-      process.stdout.write(`${JSON.stringify(denyJson(
+      writeSync(1, `${JSON.stringify(denyJson(
         instruction({ ref: quick.ref ?? '<feature>', reason: '门禁脚本内部错误，按硬拦截处理' })
       ))}\n`)
     }
