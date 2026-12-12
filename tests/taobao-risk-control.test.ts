@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const {
   mockBroadcast, mockSetOverlay, mockPause, mockResume, mockBlock,
-  mockIsBlocked, mockCurrentCatalog, mockLogger
+  mockIsBlocked, mockCurrentCatalog, mockBatchId, mockLogger
 } = vi.hoisted(() => ({
   mockBroadcast: vi.fn(),
   mockSetOverlay: vi.fn(() => false),
@@ -17,6 +17,7 @@ const {
   mockBlock: vi.fn(),
   mockIsBlocked: vi.fn(() => false),
   mockCurrentCatalog: vi.fn(() => null),
+  mockBatchId: vi.fn(() => 0),
   mockLogger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
 
@@ -27,7 +28,8 @@ vi.mock('../src/main/taobao-search/queue', () => ({
   resumeTaobaoQueue: mockResume,
   blockTaobaoQueue: mockBlock,
   isTaobaoQueueBlocked: mockIsBlocked,
-  currentTaobaoCatalog: mockCurrentCatalog
+  currentTaobaoCatalog: mockCurrentCatalog,
+  taobaoBatchId: mockBatchId
 }))
 vi.mock('../src/main/logger', () => ({ logger: mockLogger }))
 
@@ -58,6 +60,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockIsBlocked.mockReturnValue(false)
   mockCurrentCatalog.mockReturnValue(null)
+  mockBatchId.mockReturnValue(0)
   vi.useFakeTimers()
 })
 
@@ -301,7 +304,7 @@ describe('recovery and terminal states', () => {
     r.registerRiskViewAdapter(view)
     r.reportTaobaoRisk('login')
     await vi.advanceTimersByTimeAsync(1500)
-    expect(view.isLoggedIn).toHaveBeenCalled()
+    expect(view.isLoggedIn).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS)
     expect(r.getTaobaoRiskState()).toMatchObject({ phase: 'done', reason: 'recovered' })
     expect(mockSetOverlay).toHaveBeenLastCalledWith('taobao-risk', false)
@@ -400,7 +403,7 @@ describe('recovery and terminal states', () => {
     expect(mockBlock).toHaveBeenCalledWith('timeout', '等待淘宝验证超时，本次搜索跳过')
   })
 
-  it('does not recover when the dialog is cancelled during the cookie check', async () => {
+  it('does not recover when the dialog is cancelled before the cookie poll resolves', async () => {
     const r = await freshRisk()
     let resolveCookie: (value: boolean) => void = () => {}
     const cookie = new Promise<boolean>(resolve => { resolveCookie = resolve })
@@ -417,6 +420,76 @@ describe('recovery and terminal states', () => {
 
     expect(r.getTaobaoRiskState().phase).toBe('cancelled')
     expect(mockBlock).toHaveBeenCalledTimes(1)
+  })
+
+  it('requires the cookie after a slider dialog is promoted to login', async () => {
+    const r = await freshRisk()
+    const view = adapter(false, false)
+    r.registerRiskViewAdapter(view)
+    r.reportTaobaoRisk('slider')
+    r.reportNormalTaobaoResponse()
+    r.reportTaobaoRisk('login')
+
+    await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS * 2)
+    expect(r.getTaobaoRiskState().phase).toBe('login')
+    expect(view.isLoggedIn).toHaveBeenCalled()
+
+    view.isLoggedIn.mockResolvedValue(true)
+    await vi.advanceTimersByTimeAsync(1500 + TAOBAO_RECOVERY_QUIET_MS)
+    expect(r.getTaobaoRiskState()).toMatchObject({ phase: 'done', reason: 'recovered' })
+  })
+
+  it('postpones recovery when a slider signal arrives during QR login', async () => {
+    const r = await freshRisk()
+    const view = adapter(true, true)
+    r.registerRiskViewAdapter(view)
+    r.reportTaobaoRisk('login')
+    await vi.advanceTimersByTimeAsync(1400)
+    r.reportTaobaoRisk('x5secdata')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(r.getTaobaoRiskState().phase).toBe('login')
+
+    await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS)
+    expect(r.getTaobaoRiskState().phase).toBe('done')
+  })
+
+  it('re-arms recovery after a risk signal lands inside the quiet window', async () => {
+    const r = await freshRisk()
+    r.reportTaobaoRisk('slider')
+    r.reportNormalTaobaoResponse()
+    await vi.advanceTimersByTimeAsync(1400)
+    r.reportTaobaoRisk('x5secdata')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(r.getTaobaoRiskState().phase).toBe('challenge')
+
+    await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS)
+    expect(r.getTaobaoRiskState().phase).toBe('done')
+  })
+
+  it('does not flip a verifying login dialog back to login', async () => {
+    const r = await freshRisk()
+    r.registerRiskViewAdapter(adapter(true))
+    r.setTaobaoRiskBounds(BOUNDS)
+    r.reportTaobaoRisk('login')
+    expect(r.setTaobaoRiskBounds(BOUNDS)).toBe(true)
+    expect(r.getTaobaoRiskState().phase).toBe('verifying')
+
+    const frames = mockBroadcast.mock.calls.length
+    r.reportTaobaoRisk('login')
+    expect(r.getTaobaoRiskState().phase).toBe('verifying')
+    expect(mockBroadcast).toHaveBeenCalledTimes(frames)
+  })
+
+  it('does not skip a newer batch when a stale dialog is cancelled', async () => {
+    const r = await freshRisk()
+    mockBatchId.mockReturnValue(3)
+    r.reportTaobaoRisk('login')
+    mockBatchId.mockReturnValue(4)
+
+    r.cancelTaobaoRisk('cancel')
+    expect(r.getTaobaoRiskState().phase).toBe('cancelled')
+    expect(mockBlock).not.toHaveBeenCalled()
+    expect(mockResume).toHaveBeenCalled()
   })
 
   it('returns a copy from getTaobaoRiskState', async () => {

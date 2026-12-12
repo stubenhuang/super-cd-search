@@ -17,7 +17,8 @@ import {
   currentTaobaoCatalog,
   isTaobaoQueueBlocked,
   pauseTaobaoQueue,
-  resumeTaobaoQueue
+  resumeTaobaoQueue,
+  taobaoBatchId
 } from './queue'
 import { TaobaoChallengeError } from './challenge'
 import { logger } from '../logger'
@@ -36,6 +37,8 @@ let adapter: RiskViewAdapter | null = null
 let state: TaobaoRiskEvent = { phase: 'idle', reason: null, catalogNumber: null }
 let bounds: TaobaoViewBounds | null = null
 let generation = 0
+/** Batch that opened the current dialog; a stale dialog must not skip a new one. */
+let dialogBatch = 0
 let lastRiskAt = 0
 let timeoutTimer: ReturnType<typeof setTimeout> | undefined
 let recoveryTimer: ReturnType<typeof setTimeout> | undefined
@@ -88,7 +91,7 @@ function startLoginPoll(): void {
       // Stop polling: repeated reports would keep postponing the quiet window.
       if (loginPollTimer) clearInterval(loginPollTimer)
       loginPollTimer = undefined
-      reportNormalTaobaoResponse()
+      reportNormalTaobaoResponse({}, true)
     }).catch(() => {})
   }, 1500)
 }
@@ -103,9 +106,11 @@ function finalize(phase: TaobaoRiskPhase, reason: TaobaoRiskEvent['reason'], mes
   logger.info('taobao.risk', 'risk state finalized', { phase, reason })
   emit()
   wakeRecoveryWaiters(phase === 'done' ? null : new TaobaoChallengeError(message ?? '淘宝验证未完成'))
-  // Skipping/expiring a verification ends Taobao for this batch: the remaining
-  // catalogs must be rejected by the queue instead of reopening this dialog.
-  if (phase === 'cancelled' || phase === 'timeout') blockTaobaoQueue(phase, message)
+  // Skipping/expiring a verification ends Taobao for the batch that opened
+  // this dialog; a stale dialog from an older batch must not skip a newer one.
+  if ((phase === 'cancelled' || phase === 'timeout') && dialogBatch === taobaoBatchId()) {
+    blockTaobaoQueue(phase, message)
+  }
   resumeTaobaoQueue()
 }
 
@@ -180,12 +185,13 @@ export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogN
   // allow a later batch to raise a fresh login/challenge dialog.
   if (state.phase !== 'idle' && !TERMINAL_PHASES.includes(state.phase)) {
     // A repeated signal while the dialog is open restarts the quiet window.
-    // Login-page responses are expected during a QR scan; letting them refresh
-    // the quiet window would postpone the authoritative cookie recovery.
-    if (state.reason !== 'login') lastRiskAt = Date.now()
+    // Login-page responses are expected during a QR scan; only a different
+    // risk kind (slider / x5sec) should postpone recovery.
+    if (kind !== 'login') lastRiskAt = Date.now()
     // Login is more specific than a slider: switch the dialog text so the user
-    // knows to scan the QR code instead of looking for a captcha.
-    if (kind === 'login' && state.phase !== 'login') {
+    // knows to scan the QR code instead of looking for a captcha. Gate on the
+    // reason, not the phase, so a verifying dialog does not flip back to login.
+    if (kind === 'login' && state.reason !== 'login') {
       state = { ...state, phase: 'login', reason: 'login', message: '请扫码登录淘宝账号' }
       emit()
       // QR-code login finishes via XHR with no navigation, so a promoted
@@ -195,6 +201,7 @@ export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogN
     return
   }
   generation++
+  dialogBatch = taobaoBatchId()
   clearTimers()
   lastRiskAt = Date.now()
   const phase: TaobaoRiskPhase = kind === 'login' ? 'login' : 'challenge'
@@ -228,30 +235,35 @@ export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogN
  * A login dialog recovers only when the authoritative lgc cookie is present:
  * leaving the login domain is not proof that the QR scan succeeded.
  */
-export function reportNormalTaobaoResponse(_meta?: Partial<ResponseMeta>): void {
+export function reportNormalTaobaoResponse(_meta?: Partial<ResponseMeta>, loggedIn = false): void {
   if (state.phase === 'idle' || TERMINAL_PHASES.includes(state.phase)) return
-  const needsCookie = state.reason === 'login'
-  if (!needsCookie && adapter?.isLoginUrl()) return
-  const atGeneration = generation
-  if (recoveryTimer) clearTimeout(recoveryTimer)
-  recoveryTimer = setTimeout(() => {
-    void confirmRecovery(atGeneration, needsCookie).catch(() => {})
-  }, TAOBAO_RECOVERY_QUIET_MS)
+  scheduleRecovery(generation, loggedIn)
 }
 
-async function confirmRecovery(atGeneration: number, needsCookie: boolean): Promise<void> {
-  if (generation !== atGeneration) return
-  if (Date.now() - lastRiskAt < TAOBAO_RECOVERY_QUIET_MS) return
-  if (TERMINAL_PHASES.includes(state.phase)) return
-  if (needsCookie) {
-    if (!adapter) return
-    let loggedIn = false
-    try { loggedIn = await adapter.isLoggedIn() } catch { return }
-    // A fresh risk signal or the 5-minute timeout may win while the cookie
-    // lookup is in flight; never overwrite those states with "recovered".
-    if (generation !== atGeneration || TERMINAL_PHASES.includes(state.phase)) return
+function scheduleRecovery(atGeneration: number, loggedIn: boolean, delayMs = TAOBAO_RECOVERY_QUIET_MS): void {
+  if (recoveryTimer) clearTimeout(recoveryTimer)
+  recoveryTimer = setTimeout(() => {
+    confirmRecovery(atGeneration, loggedIn)
+  }, delayMs)
+}
+
+function confirmRecovery(atGeneration: number, loggedIn: boolean): void {
+  if (generation !== atGeneration || TERMINAL_PHASES.includes(state.phase)) return
+  const quietFor = TAOBAO_RECOVERY_QUIET_MS - (Date.now() - lastRiskAt)
+  // A risk signal inside the quiet window must not abandon recovery silently;
+  // re-arm for the remaining time and keep the confirmed cookie flag.
+  if (quietFor > 0) {
+    scheduleRecovery(atGeneration, loggedIn, quietFor)
+    return
+  }
+  // Read the current reason: a slider dialog can be promoted to login while
+  // this timer is pending, in which case only the cookie poll can recover it.
+  if (state.reason === 'login') {
     if (!loggedIn) return
-  } else if (adapter?.isLoginUrl()) return
+  } else if (adapter?.isLoginUrl()) {
+    scheduleRecovery(atGeneration, loggedIn)
+    return
+  }
   finalize('done', 'recovered', '验证完成，继续淘宝搜索')
 }
 

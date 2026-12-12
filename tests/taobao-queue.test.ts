@@ -379,4 +379,36 @@ describe('batch circuit', () => {
     expect(seen).toBe('CAT-2')
     expect(q.currentTaobaoCatalog()).toBeNull()
   })
+
+  it('releases a phase-one prologue job promptly when the circuit trips', async () => {
+    const q = await freshQueue()
+    q.beginPhaseOne()
+    const run = vi.fn(async () => 'never')
+    const job = q.enqueueTaobaoJob(run)
+    await flush()
+    expect(q.taobaoQueueState()).toMatchObject({ active: true, phaseOne: 1 })
+
+    q.blockTaobaoQueue('cancelled', '已跳过淘宝验证')
+    q.resumeTaobaoQueue()
+    await expect(job).rejects.toMatchObject({ name: 'TaobaoChallengeError' })
+    expect(run).not.toHaveBeenCalled()
+    q.endPhaseOne()
+  })
+
+  it('advances the batch generation and keeps the active catalog', async () => {
+    const q = await freshQueue()
+    const before = q.taobaoBatchId()
+    let release: () => void = () => {}
+    const job = q.enqueueTaobaoJob(
+      () => new Promise<string>(resolve => { release = () => resolve('first') }),
+      undefined, 'CAT-1'
+    )
+    await flush()
+
+    q.beginTaobaoBatch()
+    expect(q.taobaoBatchId()).toBe(before + 1)
+    expect(q.currentTaobaoCatalog()).toBe('CAT-1')
+    release()
+    expect(await job).toBe('first')
+  })
 })

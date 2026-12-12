@@ -311,8 +311,6 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
   }
   abortController = new AbortController()
   const signal = abortController.signal
-  // Only a fresh batch may retry Taobao after a skipped verification.
-  beginTaobaoBatch()
 
   batchQueryRunning = true
   try {
@@ -345,6 +343,9 @@ export async function executeBatchQuery(catalogNumbers: string[], platforms: Pla
     if (eligible.length === 0) {
       throw new Error('No platforms selected')
     }
+    // Only a fresh, Taobao-enabled batch may retry after a skipped verification.
+    // A search without Taobao keeps the circuit so late signals stay ignored.
+    if (eligible.includes('taobao')) beginTaobaoBatch()
 
     // One batch-level Feishu read before any network query starts. Only `found`
     // channels come back; a disabled/failed/offline Feishu returns an empty map

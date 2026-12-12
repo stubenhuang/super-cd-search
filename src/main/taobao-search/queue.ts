@@ -29,6 +29,7 @@ let paused = false
 let blocked = false
 let blockedMessage = '淘宝搜索需要登录或滑动验证'
 let activeCatalog: string | null = null
+let batchId = 0
 let resumeWaiters: Array<() => void> = []
 let phaseOneCount = 0
 let lastImageSearchAt = 0
@@ -52,10 +53,10 @@ export async function waitForPhaseOneIdle(signal?: AbortSignal): Promise<void> {
   // unbounded wait could starve the serial queue forever. Wait for a quiet
   // moment, but fall through after a bounded grace period.
   const deadline = Date.now() + PHASE_ONE_MAX_WAIT_MS
-  while (phaseOneCount > 0 && Date.now() < deadline) {
+  while (phaseOneCount > 0 && !blocked && Date.now() < deadline) {
     await abortableDelay(100, signal)
   }
-  if (phaseOneCount > 0) {
+  if (phaseOneCount > 0 && !blocked) {
     logger.debug('taobao.queue', 'phase-one grace period elapsed', { phaseOne: phaseOneCount })
   }
 }
@@ -69,10 +70,12 @@ function pump(): void {
     try {
       throwIfAborted(job.signal)
       await waitForPause(job.signal)
+      // The pause can be released by the same verification that tripped the
+      // circuit: reject immediately instead of waiting out the phase-one grace.
+      if (blocked) throw new TaobaoChallengeError(blockedMessage)
       await waitForPhaseOneIdle(job.signal)
       throwIfAborted(job.signal)
-      // The pause above can be released by the same verification that tripped
-      // the circuit; never let that waiting job reach the Taobao view again.
+      // A verification may also trip while this job waits for the text sources.
       if (blocked) throw new TaobaoChallengeError(blockedMessage)
       job.resolve(await job.run(job.signal))
     } catch (err) {
@@ -168,11 +171,17 @@ export function currentTaobaoCatalog(): string | null {
   return activeCatalog
 }
 
-/** Only a fresh batch may retry Taobao; batch end/cancel must not clear this. */
+/** Generation of the last Taobao-enabled batch, used to ignore stale dialogs. */
+export function taobaoBatchId(): number {
+  return batchId
+}
+
+/** Only a fresh, Taobao-enabled batch may retry after a skipped verification. */
 export function beginTaobaoBatch(): void {
+  batchId++
   blocked = false
   blockedMessage = '淘宝搜索需要登录或滑动验证'
-  activeCatalog = null
+  // Leave activeCatalog alone while a job still owns the view; pump() clears it.
 }
 
 export function taobaoQueueState(): { pending: number; active: boolean; paused: boolean; phaseOne: number } {

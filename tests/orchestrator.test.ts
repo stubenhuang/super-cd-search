@@ -127,7 +127,7 @@ describe('executeBatchQuery', () => {
     expect(mockQuerySmartSearch).not.toHaveBeenCalled()
   })
 
-  it('resets a Taobao batch circuit only when a fresh batch starts', async () => {
+  it('resets a Taobao batch circuit only for a fresh Taobao-enabled batch', async () => {
     blockTaobaoQueue('cancelled', '已跳过淘宝验证')
     expect(isTaobaoQueueBlocked()).toBe(true)
 
@@ -135,8 +135,13 @@ describe('executeBatchQuery', () => {
     expect(isTaobaoQueueBlocked()).toBe(true)
 
     await executeBatchQuery(['X-1'], ['discogs'])
+    expect(isTaobaoQueueBlocked()).toBe(true)
+    expect(mockQueryTaobao).not.toHaveBeenCalled()
+
+    await executeBatchQuery(['X-1'], ['discogs', 'taobao'])
     expect(isTaobaoQueueBlocked()).toBe(false)
-    expect(mockQueryDiscogs).toHaveBeenCalledTimes(1)
+    expect(mockQueryDiscogs).toHaveBeenCalledTimes(2)
+    expect(mockQueryTaobao).toHaveBeenCalledTimes(1)
     beginTaobaoBatch()
   })
 

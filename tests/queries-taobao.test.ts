@@ -164,6 +164,7 @@ describe('queryTaobao error mapping and cache policy', () => {
     expect(result).toMatchObject({ platform: 'taobao', status: 'challenge', error: '已跳过淘宝验证' })
     expect(getCachedQueryResult('taobao', 'CAT-9', SHARED_CACHE_CONTEXT)).toBeNull()
     expect(mockRunTaobaoSearch).not.toHaveBeenCalled()
+    expect(mockLogger.debug).not.toHaveBeenCalledWith('queries.taobao', 'pailitao chain start', expect.anything())
   })
 
   it('maps a TimeoutError to a Chinese retryable error', async () => {
