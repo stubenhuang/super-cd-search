@@ -76,7 +76,16 @@ function goodStamp(overrides: Record<string, unknown> = {}) {
 }
 
 function putStamp(overrides: Record<string, unknown> = {}) {
-  writeStamp(stampDir, goodStamp(overrides))
+  const stamp = goodStamp(overrides)
+  writeStamp(stampDir, stamp)
+  const uiDir = join(stampDir, 'ui')
+  mkdirSync(uiDir, { recursive: true })
+  const total = (stamp.checks as { total: number }).total ?? 10
+  writeFileSync(
+    join(uiDir, 'console.log'),
+    `${Array.from({ length: total }, (_, i) => `PASS check-${i}`).join('\n')}\n`,
+    'utf8'
+  )
 }
 
 beforeAll(() => {
@@ -119,6 +128,8 @@ describe('parseMergeCommand', () => {
     ['sudo git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['command git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['git merge gate-feature && git worktree remove /tmp/wt', { kind: 'merge', ref: FEATURE }],
+    ['git merge gate-feature; cd /tmp', { kind: 'merge', ref: FEATURE }],
+    ['cd /tmp && git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['git merge --abort && git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['git status', { kind: 'not-merge' }],
     ['git worktree list --porcelain', { kind: 'not-merge' }],
@@ -129,6 +140,9 @@ describe('parseMergeCommand', () => {
     ['git merge gate-feature other', { kind: 'unresolvable' }],
     ['git merge stamped && git merge unstamped', { kind: 'unresolvable' }],
     ['bash -c "git merge gate-feature"', { kind: 'unresolvable' }],
+    ['bash -c "gi""t merge gate-feature"', { kind: 'unresolvable' }],
+    ['bash -c "git $CMD gate-feature"', { kind: 'unresolvable' }],
+    ['git -c alias.m=merge m gate-feature', { kind: 'unresolvable' }],
     ['echo $(git merge gate-feature)', { kind: 'unresolvable' }]
   ])('parses %s', (command, expected) => {
     expect(parseMergeCommand(command as string)).toMatchObject(expected as object)
@@ -199,6 +213,10 @@ describe('ui-verify-stamp helpers', () => {
     ], { cwd, encoding: 'utf8', timeout: 10000 })
     expect(result.status).toBe(0)
     expect(existsSync(join(artifacts, STAMP_FILENAME))).toBe(false)
+    // The marker lets verify-ui.mjs detect an amend during `npm run build`.
+    const marker = JSON.parse(readFileSync(join(artifacts, 'ui-verify-run.json'), 'utf8'))
+    expect(marker.headSha).toBe(git(['rev-parse', 'HEAD'], cwd))
+    expect(marker.branch).toBe('main')
   })
 
   it('npm run verify:ui invalidates the stamp before building', () => {
@@ -230,13 +248,17 @@ describe('PreToolUse gate (synthetic stdin, no Electron, no real config)', () =>
   )
 
   it.each([
-    'not json',
     JSON.stringify({ tool_name: 'Read' }),
     JSON.stringify({ tool_name: 'Bash' })
-  ])('allows malformed / unrelated hook input', raw => {
+  ])('allows unrelated hook input', raw => {
     const result = hookRaw(raw)
     expect(result.status).toBe(0)
     expect(result.stdout.trim()).toBe('')
+  })
+
+  it('fails closed on unparsable hook input', () => {
+    const output = JSON.parse(hookRaw('not json').stdout)
+    expect(output.hookSpecificOutput.permissionDecision).toBe('deny')
   })
 
   it('denies a merge without a stamp and gives actionable instructions', () => {
@@ -318,6 +340,36 @@ describe('PreToolUse gate (synthetic stdin, no Electron, no real config)', () =>
   it('allows a merge issued from a cd outside the main repository', () => {
     invalidateStamp(stampDir)
     expect(verdict(hook(`cd ${join(tempRoot, 'worktrees')} && git merge ${FEATURE}`))).toBeNull()
+  })
+
+  it('does not let a cd after the merge change the gate scope', () => {
+    invalidateStamp(stampDir)
+    expect(verdict(hook(`git merge ${FEATURE}; cd /tmp`))?.hookSpecificOutput?.permissionDecision).toBe('deny')
+    putStamp()
+    expect(verdict(hook(`git merge ${FEATURE}; cd /tmp`))).toBeNull()
+  })
+
+  it('uses git -C to scope the repository actually being merged into', () => {
+    putStamp()
+    expect(verdict(hook(`git -C ${tempRoot} merge ${FEATURE}`))).toBeNull()
+    expect(verdict(hook(`git -C ${featureWorktree} merge ${FEATURE}`))).toBeNull()
+  })
+
+  it('denies when the worktree has uncommitted source changes', () => {
+    putStamp()
+    const dirty = join(featureWorktree, 'dirty-file.txt')
+    writeFileSync(dirty, 'uncommitted', 'utf8')
+    try {
+      expect(verdict(hook(`git merge ${FEATURE}`))?.systemMessage).toContain('未提交改动')
+    } finally {
+      rmSync(dirty, { force: true })
+    }
+  })
+
+  it('denies when the smoke log disagrees with the stamp', () => {
+    putStamp()
+    writeFileSync(join(stampDir, 'ui', 'console.log'), 'PASS only-one\n', 'utf8')
+    expect(verdict(hook(`git merge ${FEATURE}`))?.systemMessage).toContain('冒烟日志与凭证不一致')
   })
 
   it('fails closed when git metadata cannot be read', () => {

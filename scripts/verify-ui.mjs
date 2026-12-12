@@ -55,7 +55,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { STAMP_FILENAME, buildStamp, invalidateStamp, writeStamp } from './lib/ui-verify-stamp.mjs'
+import { RUN_FILENAME, STAMP_FILENAME, buildStamp, invalidateStamp, writeStamp } from './lib/ui-verify-stamp.mjs'
 import {
   REPO_ROOT,
   PROFILE,
@@ -108,9 +108,19 @@ try {
 let smokeStart
 try {
   const gitArgs = { encoding: 'utf8', timeout: 5000 }
-  smokeStart = {
-    headSha: execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD'], gitArgs).trim(),
-    branch: execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', '--abbrev-ref', 'HEAD'], gitArgs).trim()
+  const headSha = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD'], gitArgs).trim()
+  const branch = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', '--abbrev-ref', 'HEAD'], gitArgs).trim()
+  // `npm run verify:ui` 在 build 前记录 HEAD；直接 `node scripts/verify-ui.mjs`
+  // 没有该标记时回退到当前 HEAD，保持原有用法可用。
+  const markerPath = join(ARTIFACTS_ROOT, RUN_FILENAME)
+  if (existsSync(markerPath)) {
+    const marker = JSON.parse(readFileSync(markerPath, 'utf8'))
+    if (marker.headSha !== headSha) {
+      throw new Error(`build 前 HEAD=${String(marker.headSha).slice(0, 7)} 与当前 HEAD=${headSha.slice(0, 7)} 不一致，请重跑 npm run verify:ui`)
+    }
+    smokeStart = { headSha: marker.headSha, branch: marker.branch || branch }
+  } else {
+    smokeStart = { headSha, branch }
   }
 } catch (error) {
   console.error(`${TAG} 无法读取本次冒烟对应的提交，已中止: ${error instanceof Error ? error.message : String(error)}`)
@@ -197,6 +207,8 @@ function seedQueryCache() {
     priceMedianCNY: 170,
     priceAvgCNY: 170
   }))
+  // mockDataOnly 的实质依据：种子缓存只能写入隔离 profile 内。
+  assertArtifactPath(CACHE_FILE)
   writeFileSync(
     CACHE_FILE,
     JSON.stringify({
@@ -1877,6 +1889,7 @@ try {
       await app.close()
     } catch {
       logLines.push('[verify-ui] app.close() failed')
+      check('冒烟应用正常关闭', false, 'app.close() 抛错，残留 Electron 进程可能影响下次冒烟')
     }
   }
 
@@ -1899,6 +1912,12 @@ try {
       const currentHead = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD'], gitArgs).trim()
       if (currentHead !== smokeStart.headSha) {
         throw new Error('冒烟期间 HEAD 已变化，本次凭证作废')
+      }
+      // 工作树不干净时，合并进 main 的提交并不等于刚冒烟过的代码。
+      const dirty = execFileSync('git', ['-C', REPO_ROOT, 'status', '--porcelain'], gitArgs)
+        .split('\n').filter(line => line.trim() && !/artifacts\//.test(line))
+      if (dirty.length > 0) {
+        throw new Error('worktree 有未提交改动，本次凭证作废')
       }
       writeStamp(ARTIFACTS_ROOT, buildStamp({
         headSha: smokeStart.headSha,

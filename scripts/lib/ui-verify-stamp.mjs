@@ -6,11 +6,13 @@
  * settings.json, and never stores config hashes / present keys / credentials.
  * AGENTS.md 配置安全第 11 条：写入与删除前断言目标在 artifacts/ 内。
  */
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const STAMP_FILENAME = 'ui-verify-stamp.json'
+export const RUN_FILENAME = 'ui-verify-run.json'
 export const STAMP_SCHEMA = 'ui-smoke-stamp/v1'
 
 const SHA_RE = /^[0-9a-f]{40}$/
@@ -107,7 +109,18 @@ export function validateStamp(stamp, { headSha, branch, repoRoot }) {
  */
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.includes('--invalidate')) {
-    const file = invalidateStamp(resolve(process.cwd(), 'artifacts'))
+    const artifactsRoot = resolve(process.cwd(), 'artifacts')
+    const file = invalidateStamp(artifactsRoot)
+    // Record the HEAD that `npm run build` is about to compile. verify-ui.mjs
+    // reads this marker so an amend/commit during the build cannot be stamped.
+    const gitArgs = { encoding: 'utf8', timeout: 5000 }
+    const base = resolve(process.cwd())
+    const marker = assertInside(join(artifactsRoot, RUN_FILENAME), artifactsRoot)
+    writeFileSync(marker, `${JSON.stringify({
+      headSha: execFileSync('git', ['-C', base, 'rev-parse', 'HEAD'], gitArgs).trim(),
+      branch: execFileSync('git', ['-C', base, 'rev-parse', '--abbrev-ref', 'HEAD'], gitArgs).trim(),
+      startedAt: new Date().toISOString()
+    }, null, 2)}\n`, 'utf8')
     console.log(`[ui-verify-stamp] invalidated ${file}`)
   } else {
     console.error('[ui-verify-stamp] usage: --invalidate')
