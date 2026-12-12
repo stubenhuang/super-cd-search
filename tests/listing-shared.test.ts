@@ -305,6 +305,8 @@ describe('parseNumericCell', () => {
   it('falls back to the first numeric segment of a mixed rich-text cell', () => {
     expect(parseNumericCell([{ text: '88' }, { text: '元' }])).toBe(88)
     expect(parseNumericCell(['bad', { text: '4' }])).toBe(4)
+    // Timestamps must not be invented from a date-like mixed cell.
+    expect(parseNumericCell([{ text: '2023' }, { text: '-01' }], false)).toBeNull()
   })
 })
 

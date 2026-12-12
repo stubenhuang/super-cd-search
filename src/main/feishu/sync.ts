@@ -222,7 +222,6 @@ export async function doSync(
 
     const creates: FeishuRecordFields[] = []
     const updates: Array<{ record_id: string; fields: FeishuRecordFields }> = []
-    const skippedFields = new Set<string>()
     report('cover', 65)
     let covered = 0
     for (const row of list) {
@@ -252,8 +251,9 @@ export async function doSync(
       const fields = applyImageDecision(base, FEISHU_IMAGE_FIELD, decision)
       // A hand-created number column may still be text; Feishu rejects a number
       // there, so write a string instead. Any other column type (formula, select,
-      // …) cannot accept these values at all: drop just those cells and report
-      // their names back to the renderer instead of failing the whole batch.
+      // …) cannot accept user-entered values: fail with an actionable message
+      // rather than reporting success while silently discarding them. The
+      // app-maintained timestamp is optional, so it is simply not written.
       for (const name of [
         FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD,
         FEISHU_QUANTITY_FIELD, FEISHU_LAST_UPDATED_FIELD
@@ -265,9 +265,13 @@ export async function doSync(
         if (type === undefined || type === FEISHU_FIELD_TYPE_NUMBER) continue
         if (type === FEISHU_FIELD_TYPE_TEXT) {
           fields[name] = String(value)
-        } else {
-          delete fields[name]
-          skippedFields.add(name)
+          continue
+        }
+        delete fields[name]
+        if (name !== FEISHU_LAST_UPDATED_FIELD) {
+          const label = name === FEISHU_PRICE_CNY_FIELD ? '国内价格'
+            : name === FEISHU_PRICE_USD_FIELD ? '国际价格' : FEISHU_QUANTITY_FIELD
+          throw new Error(`飞书「${label}」列不是数字或文本列，无法写入；请把该列改成数字列后重试`)
         }
       }
       const recordId = ids.get(row.catalogNumber)
@@ -297,11 +301,6 @@ export async function doSync(
     const failed = Math.max(0, list.length - created - updated)
     logger.debug('feishu', 'sync completed', { total: list.length, created, updated, failed })
     report('done', 100)
-    if (skippedFields.size > 0) {
-      const message = `以下列类型不支持，已跳过写入：${[...skippedFields].join('、')}`
-      logger.warn('feishu', 'skipped non-writable columns', { fields: [...skippedFields] })
-      return { status: 'ok', created, updated, failed, message }
-    }
     return { status: 'ok', created, updated, failed }
   } catch (err) {
     const message = errorMessage(err)

@@ -175,8 +175,8 @@ export function ArchiveModal({
   /** Distinguishes user edits from the async Feishu read-back. */
   const editedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
-  /** Chromium reports bad number-input text as an empty value, not as invalid. */
-  const quantityBadInputRef = useRef<HTMLInputElement | null>(null)
+  /** Read validity.badInput at submit time for all three number inputs. */
+  const numberFieldsRef = useRef<HTMLDivElement | null>(null)
   const [copied, setCopied] = useState(false)
   const [conditionHistory, setConditionHistory] = useState<ConditionHistoryEntry[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
@@ -268,6 +268,7 @@ export function ArchiveModal({
   }, [isOpen, onClose, preview, closePreview])
 
   const setField = useCallback((key: 'name' | 'artist' | 'condition' | 'priceCNY' | 'priceUSD' | 'quantity' | 'stockLocation', value: string) => {
+    setError(null)
     applyForm(prev => ({
       ...prev,
       [key]: value,
@@ -402,11 +403,15 @@ export function ArchiveModal({
 
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current) return
-    const priceValid = isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD)
-    // Read validity at submit time: onChange is suppressed when Chromium maps
-    // bad number text to the same empty value as an untouched input.
-    const badQuantity = quantityBadInputRef.current?.validity.badInput === true
-    const quantityValid = !badQuantity && isValidQuantityInput(form.quantity)
+    const badNumberInputs = [...(numberFieldsRef.current?.querySelectorAll<HTMLInputElement>(
+      'input[type="number"]'
+    ) ?? [])].filter(input => input.validity.badInput)
+    const priceValid = !badNumberInputs.some(input => input.dataset.archiveNumberField === 'price') &&
+      isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD)
+    // Chromium maps bad number text to the same empty value as an untouched
+    // input, so onChange alone cannot detect it; read validity at submit time.
+    const quantityValid = !badNumberInputs.some(input => input.dataset.archiveNumberField === 'quantity') &&
+      isValidQuantityInput(form.quantity)
     if (!validateArchiveForm(form) || !priceValid || !quantityValid) {
       setError(t(priceValid ? 'archive.invalidQuantity' : 'archive.invalidPrice'))
       return
@@ -550,11 +555,12 @@ export function ArchiveModal({
           {imageError && <div className="archive-image-error">{imageError}</div>}
 
           <div className="archive-section-title">{t('archive.section.price')}</div>
-          <div className="archive-grid">
+          <div className="archive-grid" ref={numberFieldsRef}>
             <label className="archive-field">
               <span>{t('archive.priceCNY')}</span>
               <input
                 type="number"
+                data-archive-number-field="price"
                 min="0"
                 step="0.01"
                 value={form.priceCNY}
@@ -566,6 +572,7 @@ export function ArchiveModal({
               <span>{t('archive.priceUSD')}</span>
               <input
                 type="number"
+                data-archive-number-field="price"
                 min="0"
                 step="0.01"
                 value={form.priceUSD}
@@ -579,7 +586,7 @@ export function ArchiveModal({
                 type="number"
                 min="1"
                 step="1"
-                ref={quantityBadInputRef}
+                data-archive-number-field="quantity"
                 value={form.quantity}
                 onChange={e => setField('quantity', e.target.value)}
                 placeholder={t('archive.quantityHint')}

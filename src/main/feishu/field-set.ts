@@ -35,6 +35,14 @@ export async function getArchiveFieldSet(
   settings: FeishuSettings,
   signal?: AbortSignal
 ): Promise<{ names: ReadonlySet<string>; key: string }> {
+  return loadFieldSet(settings, signal, true)
+}
+
+async function loadFieldSet(
+  settings: FeishuSettings,
+  signal: AbortSignal | undefined,
+  allowRetry: boolean
+): Promise<{ names: ReadonlySet<string>; key: string }> {
   const configKey = JSON.stringify(normalizeFeishuSettings(settings))
   if (snapshot && snapshot.configKey === configKey && Date.now() - snapshot.fetchedAt < FIELD_SET_TTL_MS) {
     return { names: snapshot.names, key: snapshot.key }
@@ -43,11 +51,13 @@ export async function getArchiveFieldSet(
   const fields = await listFields(settings, signal)
   const names = new Set(fields.map(field => field.field_name))
   const key = fieldSetKey(intersectFields(LISTING_DETAIL_FIELDS, names))
-  // A reset happened while listFields was in flight: the resulting names may
-  // predate a just-created column, so let the next read fetch them again.
-  if (startedGeneration === generation) {
-    snapshot = { names, key, configKey, fetchedAt: Date.now() }
+  // A reset happened while listFields was in flight: these names may predate a
+  // just-created column, so fetch again instead of serving stale names or
+  // installing a stale snapshot.
+  if (startedGeneration !== generation) {
+    return allowRetry ? loadFieldSet(settings, signal, false) : { names, key }
   }
+  snapshot = { names, key, configKey, fetchedAt: Date.now() }
   return { names, key }
 }
 

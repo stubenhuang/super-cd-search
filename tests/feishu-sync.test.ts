@@ -438,15 +438,24 @@ describe('manual 入库 number columns', () => {
     expect(created[0]['数量']).toBe('3')
   })
 
-  it('drops 数量 when the existing column is not a writable text/number column', async () => {
+  it('fails with an actionable message when a user-entered column is not writable', async () => {
     setSetting('feishu', CONFIG)
     mockEnsureFields.mockResolvedValue(new Map([['priceCNY', 2], ['priceUSD', 2], ['数量', 19]]))
     const result = await syncToFeishu({ rows: [{ ...oneRow('A'), manual }] })
+    expect(result.status).toBe('error')
+    expect(result.message).toContain('「数量」列')
+    expect(mockBatchCreate).not.toHaveBeenCalled()
+  })
+
+  it('silently skips an automatic 最后更新时间 column', async () => {
+    setSetting('feishu', CONFIG)
+    mockEnsureFields.mockResolvedValue(new Map([['数量', 2], ['最后更新时间', 1001]]))
+    const result = await syncToFeishu({ rows: [{ ...oneRow('A'), manual }] })
     expect(result.status).toBe('ok')
+    expect(result.message).toBeUndefined()
     const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, unknown>>
-    expect(created[0]).not.toHaveProperty('数量')
-    expect(created[0].priceCNY).toBe(88.5)
-    expect(result.message).toContain('数量')
+    expect(created[0]).not.toHaveProperty('最后更新时间')
+    expect(created[0]['数量']).toBe(3)
   })
 
   it('stringifies numbers into text columns instead of dropping them', async () => {

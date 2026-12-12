@@ -159,7 +159,7 @@ export type FeishuFieldValue = string | number | boolean | Array<{ file_token: s
  * (see parsePrimaryFieldText), so they are joined before numeric parsing. Both
  * the 入库 dialog and the 上架 drawer use this helper, so they always agree.
  */
-export function parseNumericCell(raw: unknown): number | null {
+export function parseNumericCell(raw: unknown, allowMixedFallback = true): number | null {
   let text: string
   if (typeof raw === 'number') {
     return Number.isFinite(raw) && raw >= 0 ? raw : null
@@ -181,7 +181,7 @@ export function parseNumericCell(raw: unknown): number | null {
   if (Number.isFinite(joined) && joined >= 0) return joined
   // Rich-text cells sometimes mix a number with a unit/label segment; fall back
   // to the first usable scalar segment (the old archive-list behaviour).
-  if (Array.isArray(raw)) {
+  if (allowMixedFallback && Array.isArray(raw)) {
     for (const segment of raw) {
       const value = segment && typeof segment === 'object'
         ? (segment as Record<string, unknown>).text
