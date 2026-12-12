@@ -1,5 +1,4 @@
 import { errorMessage } from '../../shared/utils'
-import { ipcMain } from 'electron'
 import { proxyFetch } from '../network/proxy-session'
 import { logger } from '../logger'
 import type { ThrottleStatus } from '../../shared/types'
@@ -97,7 +96,7 @@ function processQueue(key: string): void {
   const state = domainStates.get(key)
   if (!state || state.active || state.timer || state.pending.length === 0) return
 
-  // An expired cooldown is no longer a backoff; keep the status panel honest.
+  // An expired cooldown is no longer a backoff; drop it before reading status.
   const backoff = backoffStates.get(state.domain)
   if (backoff && backoff.cooldownUntil <= Date.now()) backoffStates.delete(state.domain)
 
@@ -273,10 +272,4 @@ export function getThrottleStatus(): ThrottleStatus {
   }
 
   return { domains }
-}
-
-export function registerThrottleIpc(): void {
-  ipcMain.handle('getThrottleStatus', () => {
-    return getThrottleStatus()
-  })
 }

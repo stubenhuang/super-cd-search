@@ -23,14 +23,6 @@ describe('preload API', () => {
     expect(api).toBeDefined()
   })
 
-  it('only sends on whitelisted channels', async () => {
-    api = await loadPreload()
-    api.send('renderer:log', { x: 1 })
-    api.send('evil-channel', { x: 1 })
-    expect(ipcRenderer.send).toHaveBeenCalledTimes(1)
-    expect(ipcRenderer.send).toHaveBeenCalledWith('renderer:log', { x: 1 })
-  })
-
   it('forwards renderer logs with a safe level', async () => {
     api = await loadPreload()
     api.log('debug', 'app.search', 'search started', { catalogNumber: 'X-1' })
@@ -98,9 +90,6 @@ describe('preload API', () => {
     await api.setSetting('discogsToken', 'abc')
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('setSetting', 'discogsToken', 'abc')
 
-    await api.deleteSetting('discogsToken')
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('deleteSetting', 'discogsToken')
-
     await api.exportSettingsBackup('password-123')
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('settings:export-backup', 'password-123')
 
@@ -111,9 +100,6 @@ describe('preload API', () => {
   it('forwards query, image and external calls', async () => {
     api = await loadPreload()
     vi.mocked(ipcRenderer.invoke).mockResolvedValue([])
-
-    await api.getThrottleStatus()
-    expect(ipcRenderer.invoke).toHaveBeenCalledWith('getThrottleStatus')
 
     await api.getUsdToDisplayRate('CNY')
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('getUsdToDisplayRate', 'CNY')

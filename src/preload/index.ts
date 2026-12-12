@@ -2,7 +2,6 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   Settings,
   BatchQueryResult,
-  ThrottleStatus,
   Platform,
   DisplayCurrency,
   LanCandidate,
@@ -26,7 +25,6 @@ import type {
 } from '../shared/listing'
 import { TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
 
-const validSendChannels = ['renderer:log'] as const
 const validReceiveChannels = [
   'query:progress',
   'lan:catalog-added',
@@ -46,11 +44,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
   setTitleBarOverlay: (overlay: { color?: string; symbolColor?: string; height?: number }): Promise<boolean> =>
     ipcRenderer.invoke('window:setTitleBarOverlay', overlay),
-  send: (channel: string, data: unknown) => {
-    if (validSendChannels.includes(channel as typeof validSendChannels[number])) {
-      ipcRenderer.send(channel, data)
-    }
-  },
   receive: (channel: string, func: (...args: unknown[]) => void) => {
     if (validReceiveChannels.includes(channel as typeof validReceiveChannels[number])) {
       const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => func(...args)
@@ -74,14 +67,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('setSetting', key, value),
   updateSettings: (values: Partial<Settings>): Promise<void> =>
     ipcRenderer.invoke('updateSettings', values),
-  deleteSetting: <K extends keyof Settings>(key: K): Promise<void> =>
-    ipcRenderer.invoke('deleteSetting', key),
   clearSearchCache: (): Promise<void> => ipcRenderer.invoke('clearSearchCache'),
   exportSettingsBackup: (password: string): Promise<SettingsTransferResult> =>
     ipcRenderer.invoke('settings:export-backup', password),
   importSettingsBackup: (password: string): Promise<SettingsTransferResult> =>
     ipcRenderer.invoke('settings:import-backup', password),
-  getThrottleStatus: (): Promise<ThrottleStatus> => ipcRenderer.invoke('getThrottleStatus'),
   getUsdToDisplayRate: (target: DisplayCurrency): Promise<number> =>
     ipcRenderer.invoke('getUsdToDisplayRate', target),
   executeBatchQuery: (catalogNumbers: string[], platforms?: Platform[]): Promise<BatchQueryResult[]> =>

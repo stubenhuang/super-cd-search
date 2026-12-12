@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { ipcMain, session } from 'electron'
+import { session } from 'electron'
 import {
   throttledFetch,
-  getThrottleStatus,
-  registerThrottleIpc
+  getThrottleStatus
 } from '../src/main/throttle'
 
 const { mockGetSetting } = vi.hoisted(() => ({
@@ -316,17 +315,6 @@ describe('getThrottleStatus', () => {
       backoffAttempt: null,
       nextBackoffDelay: null
     })
-  })
-})
-
-describe('registerThrottleIpc', () => {
-  it('registers a getThrottleStatus handler', async () => {
-    vi.resetModules()
-    const mod = await import('../src/main/throttle')
-    mod.registerThrottleIpc()
-    const call = vi.mocked(ipcMain.handle).mock.calls.find(([channel]) => channel === 'getThrottleStatus')
-    expect(call).toBeDefined()
-    expect(call![1]()).toEqual({ domains: {} })
   })
 })
 

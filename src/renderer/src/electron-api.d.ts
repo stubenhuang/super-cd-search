@@ -3,7 +3,6 @@ import type {
   Platform,
   CDDetails,
   Settings,
-  ThrottleStatus,
   BatchQueryProgress,
   BatchQueryResult,
   DisplayCurrency,
@@ -50,7 +49,6 @@ export type {
   Platform,
   CDDetails,
   Settings,
-  ThrottleStatus,
   BatchQueryResult,
   DisplayCurrency,
   LanCandidate,
@@ -95,7 +93,6 @@ export interface IElectronAPI {
   platform: string
   /** Update the native window-controls overlay colors (Windows only). */
   setTitleBarOverlay: (overlay: { color?: string; symbolColor?: string; height?: number }) => Promise<boolean>
-  send: (channel: string, data: unknown) => void
   /** Subscribe to a main-process channel; returns the unsubscribe function. */
   receive: (channel: string, func: (...args: unknown[]) => void) => () => void
   log: (level: string, tag: string, message: string, meta?: Record<string, unknown>) => void
@@ -107,11 +104,9 @@ export interface IElectronAPI {
   getSetting: <K extends keyof Settings>(key: K) => Promise<Settings[K] | undefined>
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => Promise<void>
   updateSettings: (values: Partial<Settings>) => Promise<void>
-  deleteSetting: <K extends keyof Settings>(key: K) => Promise<void>
   clearSearchCache: () => Promise<void>
   exportSettingsBackup: (password: string) => Promise<SettingsTransferResult>
   importSettingsBackup: (password: string) => Promise<SettingsTransferResult>
-  getThrottleStatus: () => Promise<ThrottleStatus>
   getUsdToDisplayRate: (target: DisplayCurrency) => Promise<number>
   executeBatchQuery: (catalogNumbers: string[], platforms?: Platform[]) => Promise<BatchQueryResult[]>
   cancelBatchQuery: () => Promise<void>

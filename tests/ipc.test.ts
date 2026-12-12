@@ -2,12 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { registeredHandler } from './helpers/ipc'
 import { ipcMain } from 'electron'
 
-const { mockGetSettings, mockGetSetting, mockSetSetting, mockUpdateSettings, mockDeleteSetting } = vi.hoisted(() => ({
+const { mockGetSettings, mockGetSetting, mockSetSetting, mockUpdateSettings } = vi.hoisted(() => ({
   mockGetSettings: vi.fn(),
   mockGetSetting: vi.fn(),
   mockSetSetting: vi.fn(),
-  mockUpdateSettings: vi.fn(),
-  mockDeleteSetting: vi.fn()
+  mockUpdateSettings: vi.fn()
 }))
 
 const { mockExecuteBatchQuery, mockCancelBatchQuery } = vi.hoisted(() => ({
@@ -64,8 +63,7 @@ vi.mock('../src/main/settings', async () => {
     getSettings: mockGetSettings,
     getSetting: mockGetSetting,
     setSetting: mockSetSetting,
-    updateSettings: mockUpdateSettings,
-    deleteSetting: mockDeleteSetting
+    updateSettings: mockUpdateSettings
   }
 })
 
@@ -153,9 +151,6 @@ describe('registerSettingsIpc', () => {
 
     await handler('updateSettings')(null, { discogsToken: 'new', displayCurrency: 'CNY' })
     expect(mockUpdateSettings).toHaveBeenCalledWith({ discogsToken: 'new', displayCurrency: 'CNY' })
-
-    await handler('deleteSetting')(null, 'discogsToken')
-    expect(mockDeleteSetting).toHaveBeenCalledWith('discogsToken')
 
     expect(() => handler('getSetting')(null, 'lanToken')).toThrow('Invalid settings key')
     expect(() => handler('updateSettings')(null, { lanToken: 'secret' })).toThrow('Invalid settings key')

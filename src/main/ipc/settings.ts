@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron'
-import { getSettings, getSetting, setSetting, updateSettings, deleteSetting, PUBLIC_SETTING_KEYS, type Settings } from '../settings'
+import { getSettings, getSetting, setSetting, updateSettings, PUBLIC_SETTING_KEYS, type Settings } from '../settings'
 import { clearSearchCache } from '../queries/cache'
 import { clearReleaseCache, clearDiscogsBarcodeCache } from '../queries/discogs'
 import { clearItemDetailsCache } from '../queries/ebay'
@@ -31,11 +31,6 @@ export function registerSettingsIpc(): void {
     if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('Invalid settings payload')
     for (const key of Object.keys(values)) assertPublicSettingKey(key)
     updateSettings(values)
-  })
-
-  ipcMain.handle('deleteSetting', (_event, key: string) => {
-    assertPublicSettingKey(key)
-    deleteSetting(key)
   })
 
   /**
