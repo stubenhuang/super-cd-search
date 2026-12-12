@@ -1587,6 +1587,11 @@ try {
     (await window.locator('.listing-detail-catalog').innerText()) === 'EMPTY-1' &&
     atEnd[0] === false && atEnd[1] === true,
     JSON.stringify(atEnd))
+  // The detail IPC resolves after the catalog label changes; wait for the placeholder.
+  await window.waitForFunction(
+    () => document.querySelector('.listing-quantity-row .missing') !== null,
+    undefined, { timeout: 10000 }
+  )
   const emptyQuantity = await window.locator('.listing-workspace-left .listing-quantity-row')
     .evaluateAll(nodes => nodes.map(node => ({
       text: (node.textContent ?? '').trim(),
