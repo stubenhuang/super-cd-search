@@ -1,6 +1,6 @@
 import { memo, useState } from 'react'
 import type { MouseEvent } from 'react'
-import type { Platform, QueryResult, RawItem } from '../../shared/types'
+import type { Platform, QueryResult, RawItem, SmartSearchSite } from '../../shared/types'
 import { platformLabel } from '../../shared/platforms'
 import { errorMessage } from '../../shared/utils'
 import { useCoverImage } from './hooks/useCoverImage'
@@ -16,15 +16,53 @@ import {
   firstRawValue,
   formatRawValue,
   getPlatformTabs,
-  nextDetailRowLimit
+  nextDetailRowLimit,
+  platformListLinks
 } from './platformDetail'
-import type { DetailColumn } from './platformDetail'
+import type { DetailColumn, PlatformListLink } from './platformDetail'
 
 interface PlatformDetailPanelProps {
   /** Id of the toggle button's `aria-controls` target. */
   id: string
   catalogNumber: string
   results: QueryResult[]
+  /** Currently checked 智能搜索 web sources; only these get list-page links. */
+  smartSearchSites?: readonly SmartSearchSite[]
+}
+
+/** Shared by detail-table links and the list-page links above the table. */
+function handleExternalLinkClick(e: MouseEvent<HTMLAnchorElement>, url: string): void {
+  e.preventDefault()
+  window.electronAPI.openExternal(url).catch(err => {
+    window.electronAPI.log('warn', 'platformDetail.externalLink', 'failed to open external link', {
+      error: errorMessage(err)
+    })
+  })
+}
+
+function PlatformListLinks({ links }: { links: readonly PlatformListLink[] }) {
+  const { t } = useI18n()
+  if (links.length === 0) return null
+  return (
+    <div className="platform-detail-list-links">
+      <span className="platform-detail-list-links-title">{t('platformDetail.listLinks')}</span>
+      {links.map(link => (
+        <span className="platform-detail-list-link-item" key={link.id}>
+          <span className="platform-detail-list-link-label">{link.label}</span>
+          <a
+            className="platform-detail-list-link"
+            href={link.url}
+            title={link.label}
+            aria-label={`${link.label} ${t('platformDetail.openListPage')}`}
+            rel="noopener noreferrer"
+            onClick={e => handleExternalLinkClick(e, link.url)}
+          >
+            {t('platformDetail.openListPage')}
+          </a>
+        </span>
+      ))}
+    </div>
+  )
 }
 
 /** One cover cell: a hook-owning sub-component so hooks are never called in a loop. */
@@ -78,15 +116,6 @@ function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
   const addedRows = Math.max(0, nextDetailRowLimit(effectiveLimit, items.length) - effectiveLimit)
   const tableId = `${panelId}-table`
 
-  const handleLinkClick = (e: MouseEvent<HTMLAnchorElement>, url: string) => {
-    e.preventDefault()
-    window.electronAPI.openExternal(url).catch(err => {
-      window.electronAPI.log('warn', 'platformDetail.externalLink', 'failed to open external link', {
-        error: errorMessage(err)
-      })
-    })
-  }
-
   const renderCell = (col: DetailColumn, item: RawItem) => {
     const className = `col-${col.kind}`
     switch (col.kind) {
@@ -105,7 +134,7 @@ function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
                 className="detail-link"
                 href={url}
                 rel="noopener noreferrer"
-                onClick={e => handleLinkClick(e, url)}
+                onClick={e => handleExternalLinkClick(e, url)}
               >
                 {t('platformDetail.openLink')}
               </a>
@@ -185,7 +214,7 @@ function PlatformTable({ platform, items, panelId }: PlatformTableProps) {
  * projection of renderer-local `QueryResult.rawItems` (no IPC, offline);
  * the full raw rows remain available to the archive form and resultsJson.
  */
-export function PlatformDetailPanel({ id, catalogNumber, results }: PlatformDetailPanelProps) {
+export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSites = [] }: PlatformDetailPanelProps) {
   const { t } = useI18n()
   const tabs = getPlatformTabs(results)
   const [activePlatform, setActivePlatform] = useState<Platform | null>(null)
@@ -223,6 +252,9 @@ export function PlatformDetailPanel({ id, catalogNumber, results }: PlatformDeta
               )
             })}
           </div>
+          <PlatformListLinks
+            links={platformListLinks(effectivePlatform, catalogNumber, results, smartSearchSites)}
+          />
           <PlatformTable
             key={`${effectivePlatform}:${activeItems.length}:${String(activeItems[0]?.title ?? activeItems[0]?.name ?? '')}`}
             platform={effectivePlatform}

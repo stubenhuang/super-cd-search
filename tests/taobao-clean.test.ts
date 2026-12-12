@@ -278,6 +278,18 @@ describe('itemsToQueryResult', () => {
     expect(rows).toEqual(snapshot)
   })
 
+  it('carries a normalized 拍立淘 result page URL only on the success path', async () => {
+    const result = await itemsToQueryResult(rows, ctx(20), 'https://s.taobao.com/search?q=cover')
+    expect(result.listUrl).toBe('https://s.taobao.com/search?q=cover')
+    expect(result.rawItems).toHaveLength(3)
+    for (const listUrl of [null, '', 'https://login.taobao.com/x', 'http://127.0.0.1/x']) {
+      expect((await itemsToQueryResult(rows, ctx(20), listUrl)).listUrl).toBeUndefined()
+    }
+    const empty = await itemsToQueryResult([], ctx(20), 'https://s.taobao.com/search?q=cover')
+    expect(empty.status).toBe('not_found')
+    expect(empty.listUrl).toBeUndefined()
+  })
+
   it('uses the IQR fallback when no international anchor exists', async () => {
     const result = await itemsToQueryResult([
       item('111111', '引流价', 5),

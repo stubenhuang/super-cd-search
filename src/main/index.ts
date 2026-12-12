@@ -35,6 +35,26 @@ function titleBarOverlay() {
   return { ...TITLE_BAR_OVERLAY_COLORS, height: TITLE_BAR_OVERLAY_HEIGHT }
 }
 
+/** Structure only: external result URLs can carry one-time tokens (x5secdata/spm/_u). */
+function externalLinkMeta(raw: unknown): {
+  host: string; pathDepth: number; pathLength: number; protocol: string; hasQuery: boolean
+} {
+  const invalid = { host: 'invalid', pathDepth: 0, pathLength: 0, protocol: 'unknown', hasQuery: false }
+  if (typeof raw !== 'string') return invalid
+  try {
+    const parsed = new URL(raw)
+    return {
+      host: parsed.hostname,
+      pathDepth: parsed.pathname.split('/').filter(Boolean).length,
+      pathLength: parsed.pathname.length,
+      protocol: parsed.protocol,
+      hasQuery: parsed.search.length > 0
+    }
+  } catch {
+    return invalid
+  }
+}
+
 function createWindow() {
   logger.debug('main', 'creating main window')
   const mainWindow = new BrowserWindow({
@@ -133,10 +153,10 @@ app.whenReady().then(async () => {
   // Register shell.openExternal handler
   ipcMain.handle('openExternal', async (_event, url: string) => {
     if (!isOpenableExternalUrl(url)) {
-      logger.warn('main', 'blocked unsafe external URL', { url: String(url).slice(0, 200) })
+      logger.warn('main', 'blocked unsafe external URL', externalLinkMeta(url))
       throw new Error('Only public HTTP and HTTPS links can be opened')
     }
-    logger.debug('main', 'openExternal called', { url })
+    logger.debug('main', 'openExternal called', externalLinkMeta(url))
     await shell.openExternal(url)
   })
 

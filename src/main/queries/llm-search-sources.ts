@@ -2,6 +2,7 @@ import type { Page } from 'puppeteer'
 import { JA_ACCEPT_LANGUAGE } from '../browser/headers'
 import { abortableDelay, raceWithSignal } from '../browser/abort'
 import type { LegacySmartSearchSite } from '../../shared/types'
+import { cdjapanSearchUrl, kojimaSearchUrl } from '../../shared/search-page-urls'
 
 /**
  * Legacy Chrome-rendered HTML retailers only. Deterministic HTTP sources have
@@ -43,15 +44,13 @@ const cdjapanWait: LlmSearchSourceConfig['wait'] = async (page, signal) => {
   await abortableDelay(30, signal)
 }
 
-const enc = (value: string) => encodeURIComponent(value)
-
 export const LLM_SEARCH_SOURCE_CONFIGS: Record<LegacySmartSearchSite, LlmSearchSourceConfig> = {
   kojima: {
     kind: 'html',
     site: 'kojima',
     tag: 'queries.kojima',
     baseUrl: 'https://kojimarokuon.com',
-    searchUrl: catalog => `https://kojimarokuon.com/search/?q=${enc(catalog)}`,
+    searchUrl: kojimaSearchUrl,
     headers: { ...JA_ACCEPT_LANGUAGE },
     productLinkPattern: /^https:\/\/kojimarokuon\.com\/products\/[^/?#]+/,
     wait: settle
@@ -61,7 +60,7 @@ export const LLM_SEARCH_SOURCE_CONFIGS: Record<LegacySmartSearchSite, LlmSearchS
     site: 'cdjapan',
     tag: 'queries.cdjapan',
     baseUrl: 'https://www.cdjapan.co.jp',
-    searchUrl: (catalog, page) => `https://www.cdjapan.co.jp/searchuni?q=${enc(catalog)}${page && page > 1 ? `&page=${page}` : ''}`,
+    searchUrl: cdjapanSearchUrl,
     headers: NO_HEADERS,
     productLinkPattern: /^https:\/\/www\.cdjapan\.co\.jp\/product\/[A-Za-z0-9_-]+$/,
     wait: cdjapanWait

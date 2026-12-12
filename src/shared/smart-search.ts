@@ -16,6 +16,12 @@ export const SMART_SEARCH_SITE_LABELS: Record<SmartSearchSite, string> = {
   ndl: 'NDL Search'
 }
 
+/** Labels for list-page links: Yahoo's fetch source is Jina, the link is a web search. */
+export const SMART_SEARCH_SITE_LIST_LABELS: Record<SmartSearchSite, string> = {
+  ...SMART_SEARCH_SITE_LABELS,
+  yahooJina: 'Yahoo! JAPAN 検索'
+}
+
 /**
  * How one web source is fetched. `html` uses the Puppeteer + LLM chain;
  * `hybrid` tries an HTTP product page before falling back to it; the remaining

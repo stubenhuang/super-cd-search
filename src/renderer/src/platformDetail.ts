@@ -1,5 +1,13 @@
-import type { Platform, QueryResult, RawItem, RawItemValue } from '../../shared/types'
-import { DISCOGS_WEB_ORIGIN, PLATFORMS } from '../../shared/platforms'
+import type { Platform, QueryResult, RawItem, RawItemValue, SmartSearchSite } from '../../shared/types'
+import { DISCOGS_WEB_ORIGIN, PLATFORMS, PLATFORM_LABELS } from '../../shared/platforms'
+import { SMART_SEARCH_SITES, SMART_SEARCH_SITE_LIST_LABELS } from '../../shared/smart-search'
+import { TAOBAO_IMAGE_SEARCH_URL } from '../../shared/taobao-search'
+import {
+  SMART_SEARCH_SITE_SEARCH_URLS,
+  discogsSearchUrl,
+  ebaySearchUrl,
+  normalizeTaobaoListPageUrl
+} from '../../shared/search-page-urls'
 import { platformTableImageColumn } from '../../shared/feishu'
 import { isOpenableExternalUrl, isSafeExternalUrl } from '../../shared/url-safety'
 import type { TranslationKey } from './i18n'
@@ -29,6 +37,59 @@ export function getPlatformTabs(results: readonly QueryResult[]): Platform[] {
     }
   }
   return PLATFORMS.filter(platform => withItems.has(platform))
+}
+
+export interface PlatformListLink {
+  readonly id: string
+  readonly label: string
+  readonly url: string
+}
+
+/**
+ * List/search-page jump links for the active platform tab. Derived from the
+ * catalog number and settings, except Taobao: it prefers the captured 拍立淘
+ * result page and falls back to the image-search entry page. Xianyu has no
+ * web list page (Apify image search), so it has no links at all.
+ */
+export function platformListLinks(
+  platform: Platform,
+  catalogNumber: string,
+  results: readonly QueryResult[],
+  sites: readonly SmartSearchSite[] = []
+): readonly PlatformListLink[] {
+  const links: PlatformListLink[] = []
+  switch (platform) {
+    case 'discogs':
+      links.push({ id: 'discogs', label: PLATFORM_LABELS.discogs, url: discogsSearchUrl(catalogNumber) })
+      break
+    case 'ebay':
+      links.push({ id: 'ebay', label: PLATFORM_LABELS.ebay, url: ebaySearchUrl(catalogNumber) })
+      break
+    case 'smartSearch':
+      for (const site of SMART_SEARCH_SITES) {
+        const searchUrl = SMART_SEARCH_SITE_SEARCH_URLS[site]
+        if (!sites.includes(site) || !searchUrl) continue
+        links.push({ id: site, label: SMART_SEARCH_SITE_LIST_LABELS[site], url: searchUrl(catalogNumber) })
+      }
+      break
+    case 'taobao': {
+      let url = TAOBAO_IMAGE_SEARCH_URL
+      // Merged results can hold an archived row before the live one.
+      for (const row of results) {
+        if (row.platform !== 'taobao') continue
+        const captured = normalizeTaobaoListPageUrl(row.listUrl)
+        if (captured) {
+          url = captured
+          break
+        }
+      }
+      links.push({ id: 'taobao', label: PLATFORM_LABELS.taobao, url })
+      break
+    }
+    case 'xianyu':
+      break
+  }
+  return links.filter(link => isOpenableExternalUrl(link.url))
 }
 
 /** The four detail-table columns, in the order required by the UI. */

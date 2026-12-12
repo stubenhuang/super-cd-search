@@ -61,6 +61,12 @@ export interface QueryResult {
   link: string | null
   status: QueryStatus
   error?: string
+  /**
+   * List/search-page jump URL. Currently only the local 拍立淘 result page;
+   * openExternal uses the system browser, without the persist:taobao-search
+   * session login state.
+   */
+  listUrl?: string | null
   details?: CDDetails
   /** Raw scraper items for the detail panel / resultsJson; absent on not_found/error. */
   rawItems?: RawItem[]

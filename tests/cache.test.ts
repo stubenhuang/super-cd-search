@@ -266,6 +266,32 @@ describe('disk persistence', () => {
     expect(getCachedQueryResult('discogs', 'X-1')).toBeNull()
   })
 
+  it('normalizes the untrusted listUrl loaded from disk', () => {
+    const file = join(dir, 'search-cache.json')
+    writeFileSync(file, JSON.stringify({
+      queryResults: {
+        [`v${QUERY_CACHE_VERSION}:taobao:default:X-1`]: {
+          value: { ...found('taobao'), listUrl: 'https://s.taobao.com/search?q=cover&x5secdata=abc' },
+          fetchedAt: Date.now()
+        },
+        [`v${QUERY_CACHE_VERSION}:taobao:default:X-2`]: {
+          value: { ...found('taobao'), listUrl: 'javascript:alert(1)' },
+          fetchedAt: Date.now()
+        },
+        [`v${QUERY_CACHE_VERSION}:discogs:api:X-3`]: {
+          value: { ...found('discogs'), listUrl: 'https://s.taobao.com/search?q=cover' },
+          fetchedAt: Date.now()
+        }
+      },
+      productDetails: {}
+    }))
+
+    initCachePersistence(dir)
+    expect(getCachedQueryResult('taobao', 'X-1')?.listUrl).toBe('https://s.taobao.com/search?q=cover')
+    expect(getCachedQueryResult('taobao', 'X-2')?.listUrl).toBeUndefined()
+    expect(getCachedQueryResult('discogs', 'X-3', 'api')?.listUrl).toBeUndefined()
+  })
+
   it('ignores query results written by an older cache version', () => {
     expect(QUERY_CACHE_VERSION).toBe(10)
     const file = join(dir, 'search-cache.json')

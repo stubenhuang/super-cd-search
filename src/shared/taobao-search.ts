@@ -9,8 +9,8 @@
 
 export const TAOBAO_SEARCH_PARTITION = 'persist:taobao-search'
 export const TAOBAO_RISK_CHANNEL = 'taobao:risk'
-/** Busts retired cache shapes, incl. unfiltered 视觉相似 results. */
-export const TAOBAO_CACHE_CONTEXT = 'taobao-pailitao-v3'
+/** Busts retired cache shapes, incl. results without the captured listUrl. */
+export const TAOBAO_CACHE_CONTEXT = 'taobao-pailitao-v4'
 /** Only the first 拍立淘 result rows, in page order, ever reach the app. */
 export const TAOBAO_MAX_RESULT_ITEMS = 5
 /**

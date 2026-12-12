@@ -1,4 +1,5 @@
 import { errorMessage } from '../../shared/utils'
+import { normalizeTaobaoListPageUrl } from '../../shared/search-page-urls'
 import { readFileSync, writeFileSync, mkdirSync, unlinkSync, renameSync } from 'fs'
 import { join } from 'path'
 import type { QueryResult, Platform, SmartSearchSite } from '../../shared/types'
@@ -104,7 +105,8 @@ const DETAIL_CACHE_MAX = 1000
 /**
  * Bump this whenever a query's extracted shape changes in a way that makes
  * previously cached results incomplete. Old entries are ignored and get
- * dropped on the next disk write.
+ * dropped on the next disk write. Platform-specific shape changes should bump
+ * that platform's cache context instead (e.g. TAOBAO_CACHE_CONTEXT).
  */
 export const QUERY_CACHE_VERSION = 10
 const QUERY_CACHE_KEY_PREFIX = `v${QUERY_CACHE_VERSION}:`
@@ -259,7 +261,13 @@ function loadCacheFromDisk(): void {
         continue
       }
       if (Date.now() - entry.fetchedAt <= CACHE_TTL) {
-        queryResultCache.seed(key, entry.value, entry.fetchedAt)
+        // The disk file is user-editable: normalize the captured list URL
+        // before it can reach the renderer or the Feishu resultsJson cell.
+        const value = { ...entry.value }
+        const listUrl = value.platform === 'taobao' ? normalizeTaobaoListPageUrl(value.listUrl) : null
+        if (listUrl) value.listUrl = listUrl
+        else delete value.listUrl
+        queryResultCache.seed(key, value, entry.fetchedAt)
         queryResultsLoaded++
       } else {
         staleSkipped++

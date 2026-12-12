@@ -17,6 +17,7 @@ import { platformLabel, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
 import { filterAllowedPlatforms, type GateSettings } from '../../shared/search-sources'
 import { makeProgressKey, buildProgressByCatalog } from '../../shared/progress'
 import { QueryEvents } from '../../shared/events'
+import type { SmartSearchSite } from '../../shared/types'
 import { MAX_SEARCH_INPUT_CATALOGS } from '../../shared/search'
 import {
   FEISHU_SYNC_PROGRESS_CHANNEL,
@@ -58,9 +59,13 @@ interface ResultCardProps {
   archived: boolean
   displayCurrency: DisplayCurrency
   usdToCnyRate: number | null
+  smartSearchSites: readonly SmartSearchSite[]
 }
 
-const ResultCard = React.memo(function ResultCard({ catalogNumber, results, onOpenArchive, archived, displayCurrency, usdToCnyRate }: ResultCardProps) {
+/** Stable prop for React.memo(ResultCard) when no 智能搜索 sites are checked. */
+const EMPTY_SITES: readonly SmartSearchSite[] = []
+
+const ResultCard = React.memo(function ResultCard({ catalogNumber, results, onOpenArchive, archived, displayCurrency, usdToCnyRate, smartSearchSites }: ResultCardProps) {
   const { t } = useI18n()
   const detailId = useId()
 
@@ -86,7 +91,7 @@ const ResultCard = React.memo(function ResultCard({ catalogNumber, results, onOp
           {archived && <span className="archive-flag">{t('archive.archived')}</span>}
         </div>
       </div>
-      <PlatformDetailPanel id={detailId} catalogNumber={catalogNumber} results={results} />
+      <PlatformDetailPanel id={detailId} catalogNumber={catalogNumber} results={results} smartSearchSites={smartSearchSites} />
     </div>
   )
 })
@@ -763,6 +768,7 @@ function App() {
                       archived={archivedCatalogs.has(catalogNumber)}
                       displayCurrency={displayCurrency}
                       usdToCnyRate={usdToCnyRate}
+                      smartSearchSites={gateSettings.llm?.sites ?? EMPTY_SITES}
                     />
                   )
                 })}

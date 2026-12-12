@@ -1,4 +1,5 @@
 import { PLATFORMS } from '../../shared/platforms'
+import { normalizeTaobaoListPageUrl } from '../../shared/search-page-urls'
 import { errorMessage } from '../../shared/utils'
 import { logger } from '../logger'
 import {
@@ -121,6 +122,9 @@ export function parseArchivedResults(raw: string): QueryResult[] {
       status: status as QueryStatus
     }
     if (typeof item.error === 'string') result.error = item.error
+    // The cell is user-editable: only a safe Taobao list page may survive.
+    const listUrl = result.platform === 'taobao' ? normalizeTaobaoListPageUrl(item.listUrl) : null
+    if (listUrl) result.listUrl = listUrl
     const details = parseDetails(item.details)
     if (details) result.details = details
     const rawItems = parseRawItems(item.rawItems)

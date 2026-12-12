@@ -1683,6 +1683,44 @@ html[data-platform='win32'] .app-header {
   font-size: 13px;
 }
 
+/* List-page links sit between the tabs and the table, never inside the table. */
+.platform-detail-list-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.platform-detail-list-links-title {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.platform-detail-list-link-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.platform-detail-list-link-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.platform-detail-list-link {
+  color: var(--accent-primary);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.platform-detail-list-link:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
 .platform-detail-table-scroll {
   overflow-x: auto;
 }

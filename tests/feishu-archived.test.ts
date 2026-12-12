@@ -88,6 +88,26 @@ describe('parseArchivedResults', () => {
     expect(parsed[1].rawItems).toEqual([{ title: 'A', price: 10, flag: true, none: null }])
   })
 
+  it('round-trips a safe Taobao list URL and drops unsafe ones', () => {
+    const safe = 'https://s.taobao.com/search?q=cover'
+    expect(parseArchivedResults(serializeResults([result('taobao', 'found', { listUrl: safe })])!)[0].listUrl)
+      .toBe(safe)
+    for (const listUrl of ['javascript:alert(1)', 'https://login.taobao.com/x', 42, null]) {
+      const parsed = parseArchivedResults(JSON.stringify([{ ...result('taobao'), listUrl }]))
+      expect(parsed[0].listUrl).toBeUndefined()
+    }
+    expect(parseArchivedResults(serializeResults([result('discogs', 'found', { listUrl: safe })])!)[0].listUrl)
+      .toBeUndefined()
+  })
+
+  it('keeps the list URL on the slimmed resultsJson path', () => {
+    const rawItems = Array.from({ length: 200 }, (_, i) => ({ title: `T${i}`, blob: 'x'.repeat(600) }))
+    const text = serializeResults([result('taobao', 'found', {
+      rawItems, listUrl: 'https://s.taobao.com/'
+    })])
+    expect(parseArchivedResults(text!)[0].listUrl).toBe('https://s.taobao.com/')
+  })
+
   it('returns an empty list for corrupt, oversized or non-array cells', () => {
     expect(parseArchivedResults('')).toEqual([])
     expect(parseArchivedResults('not json')).toEqual([])

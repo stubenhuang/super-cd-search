@@ -7,6 +7,7 @@ import {
   TAOBAO_PRICE_ANCHOR_RATIO
 } from '../../shared/taobao-search'
 import { comparableCatalogNumber, containsCatalogToken, isJanCode } from '../../shared/catalog'
+import { normalizeTaobaoListPageUrl } from '../../shared/search-page-urls'
 import { convertToUSDWithFallback, getUsdToDisplayRate } from '../currency'
 import { notFound, withRawItems } from '../queries/types'
 import type { TaobaoSearchContext } from './context'
@@ -148,7 +149,8 @@ export function itemsToRawItems(
 /** Only async exit: converts CNY bounds to the app-wide USD QueryResult prices. */
 export async function itemsToQueryResult(
   items: readonly TaobaoItem[],
-  ctx: TaobaoSearchContext
+  ctx: TaobaoSearchContext,
+  listUrl?: string | null
 ): Promise<QueryResult> {
   const usdToCny = await getUsdToDisplayRate('CNY')
   const anchorCNY = ctx.internationalPriceUsd
@@ -203,5 +205,7 @@ export async function itemsToQueryResult(
     link: primary.url,
     status: 'found'
   }
+  const normalizedListUrl = normalizeTaobaoListPageUrl(listUrl)
+  if (normalizedListUrl) result.listUrl = normalizedListUrl
   return withRawItems(result, itemsToRawItems(annotated, stats, anchorCNY, 1 / usdToCny))
 }
