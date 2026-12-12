@@ -578,7 +578,7 @@ export interface StoredListingFields {
 /**
  * Batch-read 品相 / 库存位置 for catalog numbers whose 入库 dialog left them
  * untouched. The dialog only sends changed values, so without this the shared
- * detail text would replace a stored value with a dash on the next archive.
+ * detail text would omit the stored 品相 / 编号 rows on the next archive.
  * field_names is omitted for the same legacy-table reason as findArchivedResults.
  */
 export async function findStoredListingFields(

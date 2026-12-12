@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import type { ArchivedListing } from './electron-api'
-import { DETAIL_KEYS, DETAIL_TEXT_MISSING } from '../../shared/details'
+import { DETAIL_KEYS, DETAIL_TEXT_MISSING, isValidDetailValue } from '../../shared/details'
 import {
   buildListingCopyValue,
   buildListingDetailText,
@@ -16,6 +16,8 @@ interface ListingDetailDrawerProps {
   /** The full row is still being read, or its read failed. */
   loading?: boolean
   degraded?: boolean
+  /** The loaded detail belongs to the currently selected catalog. */
+  detailReady: boolean
   onRetryDetail?: () => void
   onSetListed: (listed: boolean) => void
   onNotice: (text: string, ok: boolean) => void
@@ -41,6 +43,7 @@ export function ListingDetailDrawer({
   busyListed,
   loading = false,
   degraded = false,
+  detailReady,
   onRetryDetail,
   onSetListed,
   onNotice
@@ -59,11 +62,13 @@ export function ListingDetailDrawer({
     [item]
   )
   const prices = useMemo(() => buildListingReferencePrices(item), [item])
+  // Never copy placeholder or stale detail values while the real row is missing.
+  const copyBlocked = degraded || loading || !detailReady
+  const blockedNotice = degraded ? t('listing.detail.unavailable') : t('listing.detail.loading')
 
   const copy = useCallback(async (text: string) => {
-    // Never copy placeholder detail values while the real row is missing.
-    if (degraded) {
-      onNotice(t('listing.detail.loading'), false)
+    if (copyBlocked) {
+      onNotice(blockedNotice, false)
       return
     }
     try {
@@ -79,18 +84,25 @@ export function ListingDetailDrawer({
       document.body.removeChild(textarea)
     }
     onNotice(t('listing.detail.copied'), true)
-  }, [degraded, onNotice, t])
+  }, [copyBlocked, blockedNotice, onNotice, t])
 
   /** Clickable rows copy their bare value; an empty cell shows a hint instead. */
   const copyValue = useCallback((value: string | null) => {
+    if (copyBlocked) {
+      onNotice(blockedNotice, false)
+      return
+    }
     if (value === null) {
       onNotice(t('listing.detail.empty'), false)
       return
     }
     void copy(value)
-  }, [copy, onNotice, t])
+  }, [copy, copyBlocked, blockedNotice, onNotice, t])
 
   const copyHint = t('listing.detail.clickToCopy')
+  /** Whitespace-only cells are empty too, so the drawer still shows its dash. */
+  const displayValue = (value: string | null): string =>
+    isValidDetailValue(value) ? value.trim() : DETAIL_TEXT_MISSING
 
   return (
     <section className="listing-detail" aria-label={t('listing.detail.title')}>
@@ -131,21 +143,23 @@ export function ListingDetailDrawer({
       </div>
 
       <div className="listing-copy-actions">
-        <button type="button" disabled={degraded} onClick={() => void copy(titleText)}>{t('listing.detail.copyTitle')}</button>
-        <button type="button" disabled={degraded} onClick={() => void copy(detailText)}>{t('listing.detail.copyDetail')}</button>
+        <button type="button" disabled={copyBlocked} onClick={() => void copy(titleText)}>{t('listing.detail.copyTitle')}</button>
+        <button type="button" disabled={copyBlocked} onClick={() => void copy(detailText)}>{t('listing.detail.copyDetail')}</button>
       </div>
 
       <h4>{t('listing.detail.fields')}</h4>
       <div className="listing-detail-fields">
         <div className="listing-detail-field">
           <span>{t('archive.condition')}</span>
-          <span className={item.condition ? '' : 'missing'}>{item.condition || DETAIL_TEXT_MISSING}</span>
+          <span className={isValidDetailValue(item.condition) ? '' : 'missing'}>
+            {displayValue(item.condition)}
+          </span>
         </div>
         {DETAIL_KEYS.map(key => (
           <div key={key} className="listing-detail-field">
             <span>{t(DETAIL_LABEL_KEYS[key])}</span>
-            <span className={item.details[key] ? '' : 'missing'}>
-              {item.details[key] || DETAIL_TEXT_MISSING}
+            <span className={isValidDetailValue(item.details[key]) ? '' : 'missing'}>
+              {displayValue(item.details[key])}
             </span>
           </div>
         ))}
@@ -153,12 +167,13 @@ export function ListingDetailDrawer({
           type="button"
           className="listing-detail-field listing-copy-row"
           title={copyHint}
+          disabled={copyBlocked}
           aria-label={`${t('archive.stockLocation')} ${copyHint}`}
           onClick={() => copyValue(buildListingCopyValue(item, 'stockLocation'))}
         >
           <span>{t('archive.stockLocation')}</span>
-          <span className={item.stockLocation ? '' : 'missing'}>
-            {item.stockLocation || DETAIL_TEXT_MISSING}
+          <span className={isValidDetailValue(item.stockLocation) ? '' : 'missing'}>
+            {displayValue(item.stockLocation)}
           </span>
         </button>
       </div>
@@ -171,6 +186,7 @@ export function ListingDetailDrawer({
             type="button"
             className="listing-price-row listing-copy-row"
             title={copyHint}
+            disabled={copyBlocked}
             aria-label={`${t(PRICE_LABEL_KEYS[price.key])} ${copyHint}`}
             onClick={() => copyValue(buildListingCopyValue(item, price.key))}
           >

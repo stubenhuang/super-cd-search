@@ -228,10 +228,6 @@ describe('formatArchiveCopyText', () => {
       '',
       '目录号: X-1',
       '厂牌: Label',
-      '格式: —',
-      '类型: —',
-      '国家: —',
-      '发行时间: —',
       '',
       DETAIL_TEXT_STOCK_NOTE,
       '',
@@ -241,15 +237,21 @@ describe('formatArchiveCopyText', () => {
     expect(text).toContain('A-1')
   })
 
-  it('writes dashes for missing 品相 / 库存位置 and supports custom labels', () => {
+  it('omits empty 品相 / 库存位置 rows and supports custom labels', () => {
     const base = buildInitialForm([], { exists: false })
     const text = formatArchiveCopyText('X-1', {
       ...base,
       condition: '  ',
       stockLocation: ''
     }, { catalogNumber: 'Cat' })
-    expect(text).toContain('品相: —')
-    expect(text).toContain('Cat: X-1')
-    expect(text).toContain('编号: —')
+    expect(text).toBe(['Cat: X-1', '', DETAIL_TEXT_STOCK_NOTE].join('\n'))
+    expect(text).not.toContain('品相')
+    expect(text).not.toContain('编号:')
+    expect(text).not.toContain('—')
+  })
+
+  it('keeps only the fixed notice for an entirely empty form', () => {
+    expect(formatArchiveCopyText('', buildInitialForm([], { exists: false })))
+      .toBe(DETAIL_TEXT_STOCK_NOTE)
   })
 })

@@ -44,10 +44,11 @@ export function buildListingTitleText(item: ArchivedListing): string {
 /**
  * Detail-only description: prices are deliberately excluded so the text can be
  * pasted into a marketplace form without exposing our reference price table.
- * The marketplace title leads as its own line, followed by 品相 / 编号 (the
- * buyer-facing label for the 库存位置 column) from the Feishu columns; the
- * shared format also inserts `DETAIL_TEXT_STOCK_NOTE` between 发行时间 and 编号,
- * with a blank line on each side. Missing attributes show a dash.
+ * The shared format emits only rows with values — the marketplace title as its
+ * own line (no label), 品相 / 编号 (the buyer-facing label for the 库存位置
+ * column) from the Feishu columns and the album attributes — and always
+ * inserts `DETAIL_TEXT_STOCK_NOTE` between the attribute rows and 编号, with
+ * one blank line between whatever groups survive.
  */
 export function buildListingDetailText(context: ListingCopyContext): string {
   const { item } = context

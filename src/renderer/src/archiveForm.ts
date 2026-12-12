@@ -213,9 +213,11 @@ export function toManualFields(form: ArchiveFormValues): FeishuManualFields {
 
 /**
  * Same detail format as the 上架页「复制详情」 and the Feishu `detail` column:
- * bare title (no label) / blank / 品相 / blank / 目录号…发行时间 / blank /
- * fixed 现货说明 (`DETAIL_TEXT_STOCK_NOTE`) / blank / 编号 (value from 库存位置),
- * dashes for missing values; the 现货说明 is fixed and ignores `labels`.
+ * bare title (no label) / 品相 / 目录号…发行时间 / 编号 (value from 库存位置) as
+ * optional groups, plus the unconditional fixed 现货说明
+ * (`DETAIL_TEXT_STOCK_NOTE`) between the attribute group and 编号; surviving
+ * groups are separated by exactly one blank line. Rows whose value is empty
+ * are omitted rather than shown as a dash, and the 现货说明 ignores `labels`.
  */
 export function formatArchiveCopyText(
   catalogNumber: string,

@@ -19,6 +19,7 @@ import {
   type FeishuTestResult
 } from '../../shared/feishu'
 import { errorMessage } from '../../shared/utils'
+import { isValidDetailValue } from '../../shared/details'
 import { logger } from '../logger'
 import {
   batchCreate,
@@ -190,12 +191,15 @@ export async function doSync(
     }
     // 品相 / 库存位置 are only sent by the dialog when the user changed them.
     // Read the stored cells so the shared `detail` text keeps their old values.
-    // A failed read must not block 入库: the dialog values still win.
+    // A failed read must not block 入库: the dialog values still win, while
+    // existing rows keep their stored `detail` cell until a successful read.
     let storedFields = new Map<string, { condition: string | null; stockLocation: string | null }>()
+    let storedFieldsOk = true
     try {
       storedFields = await findStoredListingFields(settings, catalogNumbers)
     } catch (err) {
-      logger.warn('feishu', 'stored listing fields read failed, using dialog values', {
+      storedFieldsOk = false
+      logger.warn('feishu', 'stored listing fields read failed, preserving existing detail cells', {
         error: errorMessage(err)
       })
     }
@@ -216,11 +220,8 @@ export async function doSync(
     let covered = 0
     for (const row of list) {
       const archived = parseArchivedResults(archivedTexts.get(row.catalogNumber.toUpperCase()) ?? '')
-      const base = buildFeishuFields(
-        row,
-        archived,
-        storedFields.get(row.catalogNumber.toUpperCase())
-      )
+      const storedEntry = storedFields.get(row.catalogNumber.toUpperCase())
+      const base = buildFeishuFields(row, archived, storedEntry)
       const localImage = row.manual?.localImage
       const localRef = localImage && 'ref' in localImage ? localImage.ref : null
       const imageType = types.get(FEISHU_IMAGE_FIELD)
@@ -252,6 +253,13 @@ export async function doSync(
       // existing row's resultsJson with this batch's narrower set: omit the key
       // so Feishu keeps the stored cell. New rows have nothing to preserve.
       if (!archiveReadOk && recordId) delete fields[FEISHU_RESULTS_FIELD]
+      // A failed stored-fields read would drop the 品相 / 编号 rows from the
+      // rebuilt detail text without a visible placeholder. Keep an existing
+      // row's cell intact unless the dialog supplied both values; new rows
+      // have nothing to preserve.
+      const dialogHasBothFields = isValidDetailValue(row.manual?.condition) &&
+        isValidDetailValue(row.manual?.stockLocation)
+      if (!storedFieldsOk && recordId && !dialogHasBothFields) delete fields.detail
       if (recordId) updates.push({ record_id: recordId, fields })
       else creates.push(fields)
       covered++

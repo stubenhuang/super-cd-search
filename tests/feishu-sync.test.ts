@@ -71,23 +71,15 @@ function found(name: string): QueryResult {
 
 const oneRow = (name: string) => ({ catalogNumber: 'X-1', results: [found(name)] })
 
-function syncDetail(catalog: string, name: string, condition = '—', stockLocation = '—'): string {
-  return [
-    `Artist ${name}`,
-    '',
-    `品相: ${condition}`,
-    '',
-    `目录号: ${catalog}`,
-    '厂牌: —',
-    '格式: —',
-    '类型: —',
-    '国家: —',
-    '发行时间: —',
-    '',
-    DETAIL_TEXT_STOCK_NOTE,
-    '',
-    `编号: ${stockLocation}`
-  ].join('\n')
+function syncDetail(catalog: string, name: string, condition = '', stockLocation = ''): string {
+  const groups: string[][] = [
+    [`Artist ${name}`],
+    condition ? [`品相: ${condition}`] : [],
+    [`目录号: ${catalog}`],
+    [DETAIL_TEXT_STOCK_NOTE],
+    stockLocation ? [`编号: ${stockLocation}`] : []
+  ]
+  return groups.filter(group => group.length > 0).map(group => group.join('\n')).join('\n\n')
 }
 
 beforeEach(() => {
@@ -178,6 +170,11 @@ describe('syncToFeishu', () => {
     expect(created).toHaveLength(1)
     expect(created[0]['编号']).toBe('X-1')
     expect(created[0].detail).toBe(syncDetail('X-1', 'New'))
+    // Literal anchor so the integration expectation does not only mirror the helper.
+    expect(created[0].detail).toBe([
+      'Artist New', '', '目录号: X-1', '', DETAIL_TEXT_STOCK_NOTE
+    ].join('\n'))
+    expect(created[0].detail).not.toContain('—')
     expect(JSON.parse(created[0].priceAll)).toEqual({ discogs: { priceMin: 10, priceMax: 20 } })
     const updated = mockBatchUpdate.mock.calls[0][1] as Array<{ record_id: string; fields: Record<string, string> }>
     expect(updated[0].record_id).toBe('rec-2')
@@ -201,6 +198,43 @@ describe('syncToFeishu', () => {
     expect(result.status).toBe('ok')
     const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, string>>
     expect(created[0].detail).toBe(syncDetail('X-1', 'New'))
+  })
+
+  it('keeps an existing row\'s detail column when the stored-fields read fails', async () => {
+    setSetting('feishu', CONFIG)
+    mockFindRecordIds.mockResolvedValue(new Map([['X-1', 'rec-1']]))
+    mockFindStoredListingFields.mockRejectedValue(new Error('offline'))
+    const result = await syncToFeishu({ rows: [oneRow('New')] })
+    expect(result.status).toBe('ok')
+    const updated = mockBatchUpdate.mock.calls[0][1] as Array<{ record_id: string; fields: Record<string, string> }>
+    expect(updated[0].record_id).toBe('rec-1')
+    expect(updated[0].fields).not.toHaveProperty('detail')
+    expect(updated[0].fields.name).toBe('New')
+  })
+
+  it('rebuilds detail from dialog values even when the stored-fields read fails', async () => {
+    setSetting('feishu', CONFIG)
+    mockFindRecordIds.mockResolvedValue(new Map([['X-1', 'rec-1']]))
+    mockFindStoredListingFields.mockRejectedValue(new Error('offline'))
+    const result = await syncToFeishu({
+      rows: [{
+        ...oneRow('New'),
+        manual: {
+          name: 'Edited',
+          artist: 'Artist',
+          details: { label: null, format: null, country: null, released: null, genre: null },
+          coverUrl: null,
+          priceCNY: null,
+          priceUSD: null,
+          condition: '全新',
+          stockLocation: 'C-9'
+        }
+      }]
+    })
+    expect(result.status).toBe('ok')
+    const updated = mockBatchUpdate.mock.calls[0][1] as Array<{ record_id: string; fields: Record<string, string> }>
+    expect(updated[0].fields.detail).toContain('品相: 全新')
+    expect(updated[0].fields.detail).toContain('编号: C-9')
   })
 
   it('creates the 已上架 checkbox column but never overwrites its value on sync', async () => {

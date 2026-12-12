@@ -245,14 +245,16 @@ describe('listing copy helpers', () => {
     ].join('\n'))
     // 复制详情首行保持纯标题，不带「复制标题」的「专辑」后缀。
     expect(detail.split('\n')[0]).toBe('Pink Floyd Animals')
-    // Missing attributes are dashes, never skipped rows.
+    // Empty attributes drop the whole row; surviving groups keep one blank line.
     expect(buildListingDetailText({
       item: item({ condition: null, stockLocation: null, details: {
         label: null, format: null, country: null, released: null, genre: null
       } }),
       currency: 'CNY',
       rate: 7
-    })).toContain('品相: —\n\n目录号: SICP-6480')
+    })).toBe([
+      'Pink Floyd Animals', '', '目录号: SICP-6480', '', DETAIL_TEXT_STOCK_NOTE
+    ].join('\n'))
     // Prices must not leak into the marketplace description.
     expect(detail).not.toContain('参考价格')
     expect(detail).not.toContain('¥70.00')

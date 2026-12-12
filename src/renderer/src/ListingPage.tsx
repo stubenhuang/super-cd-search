@@ -680,6 +680,7 @@ export function ListingPage() {
                   item={mergedItem}
                   loading={detail.kind === 'loading'}
                   degraded={detail.kind === 'error' || detail.kind === 'not-found'}
+                  detailReady={detail.kind === 'ok' && detail.item !== null && detail.catalog === selectedCatalog}
                   onRetryDetail={() => void loadDetail(selected.catalogNumber, true)}
                   busyListed={busyListed}
                   onSetListed={listed => void applyListed(listed)}

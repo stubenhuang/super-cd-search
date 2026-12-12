@@ -22,7 +22,7 @@ function details(overrides: Partial<CDDetails> = {}): CDDetails {
   return { label: null, format: null, country: null, released: null, genre: null, ...overrides }
 }
 
-/** Expected shared detail text: fixed rows, the in-stock notice, dashes for missing attributes. */
+/** Expected shared detail text: only rows with values, one blank line between groups, fixed notice. */
 function detailText(options: {
   catalog: string
   title?: string
@@ -34,23 +34,18 @@ function detailText(options: {
   country?: string
   released?: string
 }): string {
-  const d = (value?: string): string => value || '—'
-  return [
-    `${d(options.title)}`,
-    '',
-    `品相: ${d(options.condition)}`,
-    '',
-    `目录号: ${options.catalog}`,
-    `厂牌: ${d(options.label)}`,
-    `格式: ${d(options.format)}`,
-    `类型: ${d(options.genre)}`,
-    `国家: ${d(options.country)}`,
-    `发行时间: ${d(options.released)}`,
-    '',
-    DETAIL_TEXT_STOCK_NOTE,
-    '',
-    `编号: ${d(options.stockLocation)}`
-  ].join('\n')
+  const attributes = [
+    ['目录号', options.catalog], ['厂牌', options.label], ['格式', options.format],
+    ['类型', options.genre], ['国家', options.country], ['发行时间', options.released]
+  ] as const
+  const groups: string[][] = [
+    options.title ? [options.title] : [],
+    options.condition ? [`品相: ${options.condition}`] : [],
+    attributes.flatMap(([name, value]) => (value ? [`${name}: ${value}`] : [])),
+    [DETAIL_TEXT_STOCK_NOTE],
+    options.stockLocation ? [`编号: ${options.stockLocation}`] : []
+  ]
+  return groups.filter(group => group.length > 0).map(group => group.join('\n')).join('\n\n')
 }
 
 describe('buildPriceAll', () => {
@@ -163,6 +158,9 @@ describe('buildFeishuFields', () => {
     })
     expect(fields.genre).toBe('Jazz')
     expect(fields.detail).toBe(detailText({ catalog: 'X-4', genre: 'Jazz' }))
+    // Literal anchor so the integration expectation does not only mirror the helper.
+    expect(fields.detail).toBe(['目录号: X-4', '类型: Jazz', '', DETAIL_TEXT_STOCK_NOTE].join('\n'))
+    expect(fields.detail).not.toContain('—')
     expect(fields).not.toHaveProperty('label')
   })
 

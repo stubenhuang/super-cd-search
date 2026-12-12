@@ -10,6 +10,7 @@ import {
   missingDetailKeys
 } from '../src/shared/details'
 import type { CDDetails } from '../src/shared/types'
+import type { FormatCDDetailTextInput } from '../src/shared/details'
 
 const all = (overrides: Partial<CDDetails> = {}): CDDetails => ({
   label: null,
@@ -128,6 +129,8 @@ describe('formatCDDetailText', () => {
   })
 
   it('inserts the fixed 现货/图片 notice between 发行时间 and 编号 with one blank line each', () => {
+    // Full-field contract: the one-blank-line rule around the notice only holds
+    // while both neighbouring groups exist.
     const notice = '本店均为现货，因款式多未放细节图，具体图片请私聊获取'
     expect(DETAIL_TEXT_STOCK_NOTE).toBe(notice)
     const text = formatCDDetailText(full)
@@ -146,31 +149,95 @@ describe('formatCDDetailText', () => {
     expect(lines.filter(line => line === notice)).toHaveLength(1)
   })
 
-  it('writes a dash for every missing attribute and keeps the row order', () => {
-    expect(formatCDDetailText({
+  it('omits rows whose attributes are empty and keeps no stray blank lines', () => {
+    const text = formatCDDetailText({
       catalogNumber: 'X-1', name: '  ', artist: null, details: all()
-    })).toBe([
-      '—',
-      '',
-      '品相: —',
-      '',
-      '目录号: X-1',
-      '厂牌: —',
-      '格式: —',
-      '类型: —',
-      '国家: —',
-      '发行时间: —',
-      '',
-      DETAIL_TEXT_STOCK_NOTE,
-      '',
-      '编号: —'
-    ].join('\n'))
+    })
+    expect(text).toBe(['目录号: X-1', '', DETAIL_TEXT_STOCK_NOTE].join('\n'))
+    expect(text).not.toContain('—')
+    expect(text).not.toContain('品相')
+    expect(text).not.toContain('编号:')
+    expect(text.startsWith('\n')).toBe(false)
+    expect(text.endsWith('\n')).toBe(false)
+    expect(text).not.toContain('\n\n\n')
+  })
+
+  const omittedRows: Array<{ name: string; input: FormatCDDetailTextInput; expected: string; groups: number }> = [
+    {
+      name: 'keeps only the fixed notice when every group is empty',
+      input: {
+        catalogNumber: '  ', name: '  ', artist: null, details: all(),
+        condition: ' ', stockLocation: ''
+      },
+      expected: DETAIL_TEXT_STOCK_NOTE,
+      groups: 1
+    },
+    {
+      name: 'keeps a lone title before the notice',
+      input: { catalogNumber: '  ', artist: 'Pink Floyd' },
+      expected: ['Pink Floyd', '', DETAIL_TEXT_STOCK_NOTE].join('\n'),
+      groups: 2
+    },
+    {
+      name: 'keeps a lone 品相 before the notice',
+      input: { catalogNumber: '', condition: '良好' },
+      expected: ['品相: 良好', '', DETAIL_TEXT_STOCK_NOTE].join('\n'),
+      groups: 2
+    },
+    {
+      name: 'keeps a lone 编号 after the notice',
+      input: { catalogNumber: '', stockLocation: 'A-1' },
+      expected: [DETAIL_TEXT_STOCK_NOTE, '', '编号: A-1'].join('\n'),
+      groups: 2
+    },
+    {
+      name: 'keeps the row order of surviving attributes',
+      input: {
+        ...full, condition: null, stockLocation: null,
+        details: all({ format: 'CD', country: 'Japan' })
+      },
+      expected: [
+        '河合奈保子 Brilliant Naoko Kawai in Concert 2【SACD】',
+        '',
+        '目录号: TWSA-1137',
+        '格式: CD',
+        '国家: Japan',
+        '',
+        DETAIL_TEXT_STOCK_NOTE
+      ].join('\n'),
+      groups: 3
+    }
+  ]
+
+  it.each(omittedRows)('$name', ({ input, expected, groups }) => {
+    const text = formatCDDetailText(input)
+    expect(text).toBe(expected)
+    expect(text).not.toContain('—')
+    expect(text).not.toContain('\n\n\n')
+    expect(text.startsWith('\n')).toBe(false)
+    expect(text.endsWith('\n')).toBe(false)
+    expect(text.split('\n\n')).toHaveLength(groups)
+    expect(text.split(DETAIL_TEXT_STOCK_NOTE)).toHaveLength(2)
+  })
+
+  it('trims surviving values and treats whitespace-only values as empty', () => {
+    const text = formatCDDetailText({
+      catalogNumber: ' X-1 ', condition: '  良好  ', stockLocation: ' A-1 ',
+      details: all({ label: '  EMI  ', format: ' \t ' })
+    })
+    expect(text).toContain('目录号: X-1')
+    expect(text).toContain('品相: 良好')
+    expect(text).toContain('厂牌: EMI')
+    expect(text).toContain('编号: A-1')
+    expect(text).not.toContain('格式:')
+    expect(text).not.toContain('—')
   })
 
   it('returns null with requireContent only when every product attribute is empty', () => {
     expect(formatCDDetailText({
       catalogNumber: 'X-1', name: null, artist: '  ', details: all(), requireContent: true
     })).toBeNull()
+    expect(formatCDDetailText({ catalogNumber: '  ', requireContent: true })).toBeNull()
     expect(formatCDDetailText({
       catalogNumber: 'X-1', condition: '良好', requireContent: true
     })).toContain('品相: 良好')
@@ -178,7 +245,7 @@ describe('formatCDDetailText', () => {
       catalogNumber: 'X-1', stockLocation: 'A-1', requireContent: true
     })).toContain('编号: A-1')
     expect(formatCDDetailText({ catalogNumber: 'X-1', requireContent: false }))
-      .toContain('目录号: X-1')
+      .toBe(['目录号: X-1', '', DETAIL_TEXT_STOCK_NOTE].join('\n'))
   })
 
   it('supports custom labels while falling back to defaults for omitted keys', () => {
@@ -193,6 +260,26 @@ describe('formatCDDetailText', () => {
     expect(text.startsWith('Album\n')).toBe(true)
     expect(text).not.toContain('Title:')
     expect(text).toContain('厂牌: EMI')
-    expect(text).toContain('Release: —')
+    expect(text).not.toContain('Release:')
+  })
+
+  it('applies custom labels only to rows that survive', () => {
+    const labels = {
+      catalogNumber: 'Cat', condition: 'Cond', stockLocation: 'Code',
+      title: 'Title', released: 'Release'
+    }
+    const text = formatCDDetailText({
+      catalogNumber: 'X-1', condition: '良好', stockLocation: 'A-1', labels
+    })
+    expect(text).toBe([
+      'Cond: 良好', '', 'Cat: X-1', '', DETAIL_TEXT_STOCK_NOTE, '', 'Code: A-1'
+    ].join('\n'))
+    expect(text).not.toContain('Title:')
+    expect(text).not.toContain('Release:')
+    const withRelease = formatCDDetailText({
+      catalogNumber: 'X-1', details: all({ released: '1977' }), labels
+    })
+    expect(withRelease).toContain('Release: 1977')
+    expect(withRelease).not.toContain('发行时间:')
   })
 })

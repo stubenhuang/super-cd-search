@@ -115,13 +115,14 @@ export const DETAIL_TEXT_LABELS = {
 
 export type DetailTextLabels = Record<keyof typeof DETAIL_TEXT_LABELS, string>
 
-/** Placeholder for a missing attribute in every copy/detail text. */
+/** Placeholder shown for an empty field in the 上架 drawer UI, not in copy text. */
 export const DETAIL_TEXT_MISSING = '—'
 
 /**
- * Fixed buyer-facing 现货/图片 notice between 发行时间 and 编号, with exactly one
- * blank line on each side. Unlike `DETAIL_TEXT_LABELS` it is unconditional and
- * is not affected by custom labels or `hasContent`.
+ * Fixed buyer-facing 现货/图片 notice after the album attributes and before
+ * 编号 (when those groups exist), with exactly one blank line between
+ * surviving groups. Unlike `DETAIL_TEXT_LABELS` it is unconditional and is
+ * not affected by custom labels or `hasContent`.
  */
 export const DETAIL_TEXT_STOCK_NOTE = '本店均为现货，因款式多未放细节图，具体图片请私聊获取'
 
@@ -130,9 +131,9 @@ export interface FormatCDDetailTextInput {
   name?: string | null
   artist?: string | null
   details?: CDDetails | null
-  /** 品相 column; empty renders as a dash. */
+  /** 品相 column; empty omits the row from the copy text (the drawer shows a dash). */
   condition?: string | null
-  /** 库存位置 column, labelled 编号 in the copy text; empty renders as a dash. */
+  /** 库存位置 column, labelled 编号 in the copy text; empty omits that row. */
   stockLocation?: string | null
   /** Omit the whole block when no product data beyond the catalog number exists. */
   requireContent?: boolean
@@ -153,14 +154,17 @@ export function buildCDTitleText(name?: string | null, artist?: string | null): 
 
 /**
  * The one copy/detail format shared by the 上架页「复制详情」, the 入库 dialog's
- * copy action and Feishu's `detail` column. The marketplace title leads as its
- * own line WITHOUT a "标题:" label, then a blank line, 品相, the album
- * attributes, the fixed in-stock/image notice (`DETAIL_TEXT_STOCK_NOTE`) and
- * the buyer-facing 编号 label (whose value is the 库存位置 column); each group
- * is separated by a blank line, so the notice has exactly one blank line before
- * and after it. The notice is unconditional and is not part of `labels` or
- * `hasContent`.
- * Attributes are always present (a missing one becomes a dash).
+ * copy action and Feishu's `detail` column. When present, the marketplace title
+ * leads as its own line WITHOUT a "标题:" label, followed by 品相, the album
+ * attributes (目录号 / 厂牌 / 格式 / 类型 / 国家 / 发行时间) and the buyer-facing
+ * 编号 label (whose value is the 库存位置 column). Each of those is a group of
+ * rows; surviving groups are separated by exactly one blank line, so the
+ * unconditional in-stock/image notice (`DETAIL_TEXT_STOCK_NOTE`) has one blank
+ * line before and after it while its neighbouring groups exist. The notice is
+ * not part of `labels` or `hasContent`.
+ * Rows whose attribute has no value are omitted entirely (no label, no dash),
+ * and empty groups are dropped; `DETAIL_TEXT_MISSING` is only used by the 上架
+ * drawer's field rows.
  *
  * `DETAIL_TEXT_LABELS.title` is kept for label-type compatibility but is no
  * longer rendered: the first line is the title itself.
@@ -171,9 +175,10 @@ export function formatCDDetailText(input: FormatCDDetailTextInput): string | nul
   const catalog = input.catalogNumber.trim()
   const title = buildCDTitleText(input.name, input.artist)
   const details = input.details
-  const value = (raw: string | null | undefined): string =>
-    isValidDetailValue(raw) ? raw.trim() : DETAIL_TEXT_MISSING
   const label = (key: keyof DetailTextLabels): string => detailTextLabel(key, input.labels)
+  /** Only a trimmed, non-empty value produces a `label: value` row. */
+  const row = (key: keyof DetailTextLabels, raw: string | null | undefined): string[] =>
+    isValidDetailValue(raw) ? [`${label(key)}: ${raw.trim()}`] : []
 
   const hasContent = title.length > 0 ||
     isValidDetailValue(input.condition) ||
@@ -181,21 +186,23 @@ export function formatCDDetailText(input: FormatCDDetailTextInput): string | nul
     (details ? DETAIL_KEYS.some(key => isValidDetailValue(details[key])) : false)
   if (input.requireContent && !hasContent) return null
 
-  return [
-    title || DETAIL_TEXT_MISSING,
-    '',
-    `${label('condition')}: ${value(input.condition)}`,
-    '',
-    `${label('catalogNumber')}: ${catalog || DETAIL_TEXT_MISSING}`,
-    `${label('label')}: ${value(details?.label)}`,
-    `${label('format')}: ${value(details?.format)}`,
-    `${label('genre')}: ${value(details?.genre)}`,
-    `${label('country')}: ${value(details?.country)}`,
-    `${label('released')}: ${value(details?.released)}`,
-    '',
-    DETAIL_TEXT_STOCK_NOTE,
-    '',
-    `${label('stockLocation')}: ${value(input.stockLocation)}`
-  ].join('\n')
+  const groups: string[][] = [
+    title ? [title] : [],
+    row('condition', input.condition),
+    [
+      ...row('catalogNumber', catalog),
+      ...row('label', details?.label),
+      ...row('format', details?.format),
+      ...row('genre', details?.genre),
+      ...row('country', details?.country),
+      ...row('released', details?.released)
+    ],
+    [DETAIL_TEXT_STOCK_NOTE],
+    row('stockLocation', input.stockLocation)
+  ]
+  return groups
+    .filter(lines => lines.length > 0)
+    .map(lines => lines.join('\n'))
+    .join('\n\n')
 }
 
