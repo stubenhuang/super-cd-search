@@ -5,11 +5,14 @@ import {
   FEISHU_AUTO_FIELDS,
   FEISHU_FIELD_TYPE_CHECKBOX,
   FEISHU_FIELD_TYPE_NUMBER,
+  FEISHU_FIELD_TYPE_TEXT,
   FEISHU_IMAGE_FIELD,
+  FEISHU_LAST_UPDATED_FIELD,
   FEISHU_LISTED_FIELD,
   FEISHU_PRIMARY_FIELD,
   FEISHU_PRICE_CNY_FIELD,
   FEISHU_PRICE_USD_FIELD,
+  FEISHU_QUANTITY_FIELD,
   FEISHU_RESULTS_FIELD,
   type FeishuRecordFields,
   type FeishuSyncPayload,
@@ -43,6 +46,7 @@ import {
 import { getLocalImage } from './local-image'
 import { parseArchivedResults } from './archived'
 import { buildFeishuFields } from './record'
+import { resetArchiveFieldSet, resetArchiveFieldSetIfStale } from './field-set'
 import { beginArchiveWrite, finishArchiveWrite } from './archive-cache'
 
 /**
@@ -165,8 +169,39 @@ export async function doSync(
       fieldTypes: {
         [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX,
         ...aggregateFieldTypes()
-      }
+      },
+      // A newly created column (e.g. 数量 after an upgrade) is absent from the
+      // cached 汇总表 field set, so detail reads would omit it for the whole TTL.
+      onCreated: resetArchiveFieldSet
     })
+    // Covers columns created by the user in the Feishu UI (ensureFields had
+    // nothing to add) as well as the callback's partial-failure case.
+    resetArchiveFieldSetIfStale(new Set(types.keys()))
+    // Fail before any cover upload when a user-entered column cannot be written;
+    // otherwise the batch would leave orphaned Feishu attachments. The
+    // app-maintained timestamp is optional: skip it with a warning instead.
+    let skipTimestamp = false
+    for (const name of [FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, FEISHU_QUANTITY_FIELD]) {
+      const type = types.get(name)
+      if (type === undefined || type === FEISHU_FIELD_TYPE_NUMBER || type === FEISHU_FIELD_TYPE_TEXT) continue
+      // Only fail when this batch really wants to write that column; a blank
+      // 数量 on a table with a formula column must not block the whole 入库.
+      const willWrite = list.some(row => {
+        const manualValue = name === FEISHU_QUANTITY_FIELD ? row.manual?.quantity
+          : name === FEISHU_PRICE_CNY_FIELD ? row.manual?.priceCNY : row.manual?.priceUSD
+        return typeof manualValue === 'number' && Number.isFinite(manualValue)
+      })
+      if (!willWrite) continue
+      const label = name === FEISHU_PRICE_CNY_FIELD ? '国内价格'
+        : name === FEISHU_PRICE_USD_FIELD ? '国际价格' : FEISHU_QUANTITY_FIELD
+      throw new Error(`飞书「${label}」列不是数字或文本列，无法写入；请把该列改成数字或文本列后重试`)
+    }
+    const timestampType = types.get(FEISHU_LAST_UPDATED_FIELD)
+    if (timestampType !== undefined && timestampType !== FEISHU_FIELD_TYPE_NUMBER &&
+        timestampType !== FEISHU_FIELD_TYPE_TEXT) {
+      skipTimestamp = true
+      logger.warn('feishu', 'skipped automatic timestamp column', { type: timestampType })
+    }
     report('lookup', 45)
     const catalogNumbers = list.map(row => row.catalogNumber)
     const ids = await findRecordIds(settings, catalogNumbers)
@@ -240,11 +275,18 @@ export async function doSync(
         decision = await decideImageValue(imageContext, url, FEISHU_IMAGE_FIELD, imageType)
       }
       const fields = applyImageDecision(base, FEISHU_IMAGE_FIELD, decision)
-      // A hand-created price column may still be text; Feishu rejects a number
-      // there, so downgrade the value rather than failing the whole 入库.
-      for (const name of [FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD]) {
+      // A hand-created number column may still be text; Feishu rejects a number
+      // there, so write a string instead. Non-writable user columns were
+      // rejected above, before this loop; only the optional timestamp remains.
+      for (const name of [
+        FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD,
+        FEISHU_QUANTITY_FIELD, FEISHU_LAST_UPDATED_FIELD
+      ]) {
         const value = fields[name]
-        if (types.get(name) !== FEISHU_FIELD_TYPE_NUMBER && typeof value === 'number') {
+        if (typeof value !== 'number') continue
+        if (name === FEISHU_LAST_UPDATED_FIELD && skipTimestamp) {
+          delete fields[name]
+        } else if (types.get(name) === FEISHU_FIELD_TYPE_TEXT) {
           fields[name] = String(value)
         }
       }

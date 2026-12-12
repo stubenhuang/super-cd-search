@@ -17,6 +17,7 @@ import {
 } from './client'
 import { enqueueFeishu } from './sync'
 import { invalidateListingArchive } from './archive-cache'
+import { resetArchiveFieldSet, resetArchiveFieldSetIfStale } from './field-set'
 
 /**
  * Toggle the 汇总表「已上架」cell for one catalog number.
@@ -55,8 +56,10 @@ export async function setListingListed(
       // Only the checkbox column is ensured/created here; 最后更新时间 belongs
       // to the 入库 sync and is never touched by a listed toggle.
       const types = await ensureFields(settings, [FEISHU_LISTED_FIELD], {
-        fieldTypes: { [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX }
+        fieldTypes: { [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX },
+        onCreated: resetArchiveFieldSet
       })
+      resetArchiveFieldSetIfStale(new Set(types.keys()))
       let id = recordId
       if (!id) {
         const ids = await findRecordIds(settings, [catalogNumber])

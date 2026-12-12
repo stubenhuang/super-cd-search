@@ -77,17 +77,18 @@ describe('summary parsing', () => {
 })
 
 describe('detail parsing', () => {
-  it('produces the full 17-field item with column overrides', () => {
+  it('produces the full 18-field item with column overrides', () => {
     const item = parseDetailRecord(record('D-1', {
       编号: 'D-1', name: 'Dialog', label: 'EMI', 品相: '良好',
-      库存位置: 'xy-1', priceCNY: 88, priceUSD: 12.5,
+      库存位置: 'xy-1', priceCNY: 88, priceUSD: 12.5, 数量: 5,
       resultsJson: ARCHIVED
     }, 1000))
     expect(item).toMatchObject({
       catalogNumber: 'D-1', name: 'Dialog', condition: '良好',
-      stockLocation: 'xy-1', priceCNY: 88, priceUSD: 12.5,
+      stockLocation: 'xy-1', priceCNY: 88, priceUSD: 12.5, quantity: 5,
       details: { label: 'EMI' }
     })
+    expect(parseDetailRecord(record('D-2', { 编号: 'D-2' }))?.quantity).toBeNull()
     expect(item?.results).toHaveLength(1)
     expect(parseArchiveRecords([record('D-1', { 编号: 'D-1' })]))
       .toEqual([parseDetailRecord(record('D-1', { 编号: 'D-1' }))])

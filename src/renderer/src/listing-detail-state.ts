@@ -52,7 +52,8 @@ export function emptyListingDetail(summary: ArchivedListingSummary): ArchivedLis
     condition: null,
     stockLocation: null,
     priceCNY: null,
-    priceUSD: null
+    priceUSD: null,
+    quantity: null
   }
 }
 

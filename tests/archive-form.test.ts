@@ -4,6 +4,7 @@ import {
   buildInitialForm,
   collectImageCandidates,
   formatArchiveCopyText,
+  isValidQuantityInput,
   normalizeStockLocation,
   suggestPrices,
   toManualFields,
@@ -113,7 +114,7 @@ describe('buildInitialForm', () => {
   const snapshot = {
     exists: true,
     fields: {
-      name: 'Stored Album', label: 'Stored Label', priceUSD: 9.9,
+      name: 'Stored Album', label: 'Stored Label', priceUSD: 9.9, quantity: 3,
       stockLocation: 'A-1\nB-2', condition: '九成新'
     }
   }
@@ -125,11 +126,22 @@ describe('buildInitialForm', () => {
     expect(form.details.label).toBe('Stored Label')
     expect(form.priceCNY).toBe('')
     expect(form.priceUSD).toBe('9.9')
+    expect(form.quantity).toBe('3')
     expect(form.condition).toBe('九成新')
     expect(form.stockLocation).toBe('A-1 B-2')
     expect(form.stockLocationDirty).toBe(false)
     expect(form.imageUrl).toBe('https://img/main.jpg')
     expect(form.localImage).toBeNull()
+  })
+
+  it('ignores stored 数量 outside the positive-integer domain', () => {
+    for (const quantity of [0, -1, 1.5, null]) {
+      expect(buildInitialForm(results, {
+        exists: true,
+        fields: { ...snapshot.fields, quantity }
+      }).quantity).toBe('')
+    }
+    expect(buildInitialForm(results, { exists: false }).quantity).toBe('')
   })
 
   it('lets the search default override the stored location and marks it dirty', () => {
@@ -164,6 +176,22 @@ describe('form validation and payload', () => {
     expect(validateArchiveForm({ ...base, priceUSD: '12.5' })).toBe(true)
     expect(validateArchiveForm({ ...base, priceCNY: 'abc' })).toBe(false)
     expect(validateArchiveForm({ ...base, priceUSD: '-1' })).toBe(false)
+  })
+
+  it('only allows an empty 数量 or a positive integer', () => {
+    for (const text of ['', '  ', '1', '12']) expect(isValidQuantityInput(text)).toBe(true)
+    for (const text of ['0', '1.5', '-1', 'abc', 'Infinity', '9007199254740993']) {
+      expect(isValidQuantityInput(text)).toBe(false)
+    }
+    expect(validateArchiveForm({ ...base, quantity: '2' })).toBe(true)
+    expect(validateArchiveForm({ ...base, quantity: '1.5' })).toBe(false)
+    expect(validateArchiveForm({ ...base, quantity: '0' })).toBe(false)
+  })
+
+  it('writes 数量 as a number and omits the key when left empty', () => {
+    expect(toManualFields({ ...base, quantity: ' 7 ' }).quantity).toBe(7)
+    expect(toManualFields(base)).not.toHaveProperty('quantity')
+    expect(toManualFields({ ...base, quantity: '  ' })).not.toHaveProperty('quantity')
   })
 
   it('does not write an untouched stock location', () => {
@@ -218,6 +246,7 @@ describe('formatArchiveCopyText', () => {
       details: { ...base.details, label: 'Label' },
       condition: '九成新',
       priceCNY: '99',
+      quantity: '5',
       stockLocation: 'A-1'
     }
     const text = formatArchiveCopyText('X-1', form)
@@ -234,6 +263,8 @@ describe('formatArchiveCopyText', () => {
       '编号: A-1'
     ].join('\n'))
     expect(text).not.toContain('99')
+    expect(text).not.toContain('5')
+    expect(text).not.toContain('数量')
     expect(text).toContain('A-1')
   })
 

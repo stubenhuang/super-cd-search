@@ -12,6 +12,17 @@ export function finiteOrNull(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+/**
+ * Read-only display value of the 数量 number column. Uses the same domain as
+ * the 入库 dialog (positive integers), so a legacy 0 / 1.5 cell is hidden rather
+ * than shown alongside an empty input; missing or malformed shapes are safe.
+ */
+export function formatListingQuantity(value: unknown): string | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+    ? String(value)
+    : null
+}
+
 /** One archived catalog number, restored from the Feishu 汇总表. */
 export interface ArchivedListing {
   catalogNumber: string
@@ -38,6 +49,8 @@ export interface ArchivedListing {
   priceCNY: number | null
   /** Manual 国际价格 (USD) from the 入库 dialog. */
   priceUSD: number | null
+  /** 数量 number column; only the full detail row carries it. */
+  quantity: number | null
   /** App-stamped last product-data update (ms epoch); null for legacy rows. */
   lastUpdated: number | null
   /** Value of the 已上架 checkbox in the 汇总表. */

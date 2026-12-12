@@ -1256,11 +1256,24 @@ try {
     (await window.locator('.default-stock-location-input').count()) === 1)
   await archiveButton.click()
   await window.waitForSelector('.archive-modal', { timeout: 5000 })
-  check('入库弹窗提供两个价格输入框、单行库存位置与品相',
-    (await window.locator('.archive-modal input[type="number"]').count()) === 2 &&
+  check('入库弹窗提供两个价格、数量、单行库存位置与品相',
+    (await window.locator('.archive-modal input[type="number"]').count()) === 3 &&
       (await window.locator('.archive-modal textarea').count()) === 0 &&
       (await window.locator('.archive-modal .archive-field-wide input[type="text"]').count()) === 1 &&
       (await window.locator('.archive-modal .archive-condition-field input').count()) === 1)
+  const quantityInput = window.locator('.archive-modal .archive-quantity-field input[type="number"]')
+  check('数量输入框只接受正整数',
+    (await quantityInput.count()) === 1 &&
+      (await quantityInput.getAttribute('step')) === '1' &&
+      (await quantityInput.getAttribute('min')) === '1')
+  await quantityInput.fill('1.5')
+  await window.locator('.archive-modal .archive-confirm-btn').click()
+  const quantityErrors = await window.locator('.archive-modal .archive-error').allInnerTexts()
+  check('非法数量阻止入库并给出提示',
+    quantityErrors.some(text => text.includes('数量')) &&
+      (await window.locator('.archive-modal').count()) === 1,
+    JSON.stringify(quantityErrors))
+  await quantityInput.fill('2')
   check('入库弹窗提供本地图片上传与剪贴板粘贴按钮',
     (await window.locator('.archive-modal .archive-upload-button').count()) === 2 &&
       (await window.locator('.archive-modal .archive-paste-button').count()) === 1)
@@ -1392,6 +1405,7 @@ try {
 
   const archiveNameInput = window.locator('.archive-modal .archive-grid input').first()
   await archiveNameInput.fill('冒烟草稿-未提交内容')
+  await quantityInput.fill('2')
   await checkOverlayClickKeepsDialog(window, '入库', '.detail-modal-overlay', '.archive-modal')
   await window.locator('.archive-modal .detail-modal-close-btn').click()
   check('可关闭入库弹窗', (await window.locator('.archive-modal').count()) === 0)
@@ -1399,7 +1413,8 @@ try {
   await archiveButton.click()
   await window.waitForSelector('.archive-modal', { timeout: 5000 })
   check('重新打开入库弹窗恢复未提交内容',
-    (await window.locator('.archive-modal .archive-grid input').first().inputValue()) === '冒烟草稿-未提交内容')
+    (await window.locator('.archive-modal .archive-grid input').first().inputValue()) === '冒烟草稿-未提交内容' &&
+      (await quantityInput.inputValue()) === '2')
   await window.locator('.archive-modal .detail-modal-close-btn').click()
   check('再次关闭入库弹窗', (await window.locator('.archive-modal').count()) === 0)
 
@@ -1522,13 +1537,13 @@ try {
         released: '2023年01月25日', genre: 'J-Pop'
       },
       results: [], condition: '良好', stockLocation: 'xy-1',
-      priceCNY: 88, priceUSD: 12.5
+      priceCNY: 88, priceUSD: 12.5, quantity: 3
     },
     {
       ...mockSummaries[1],
       details: { label: null, format: null, country: null, released: null, genre: null },
       results: [], condition: null, stockLocation: null,
-      priceCNY: null, priceUSD: null
+      priceCNY: null, priceUSD: null, quantity: null
     }
   ]
   const mockAccounts = [
@@ -1576,6 +1591,9 @@ try {
   })
   check('剪贴板写入已打桩（不碰系统剪贴板）', clipboardStubbed)
 
+  check('归档列表行不展示数量',
+    !(await window.locator('.listing-row').allInnerTexts()).some(text => text.includes('数量')))
+
   await window.locator('.listing-publish-btn').first().click()
   await window.waitForSelector('.listing-detail', { timeout: 10000 })
   await window.screenshot({ path: join(ARTIFACTS, 'shot-10-listing-workspace.png') })
@@ -1599,9 +1617,27 @@ try {
     (await window.locator('.listing-detail-catalog').innerText()) === 'EMPTY-1' &&
     atEnd[0] === false && atEnd[1] === true,
     JSON.stringify(atEnd))
+  // The detail IPC resolves after the catalog label changes; wait for the placeholder.
+  await window.waitForFunction(
+    () => document.querySelector('.listing-quantity-row .missing') !== null,
+    undefined, { timeout: 10000 }
+  )
+  const emptyQuantity = await window.locator('.listing-workspace-left .listing-quantity-row')
+    .evaluateAll(nodes => nodes.map(node => ({
+      text: (node.textContent ?? '').trim(),
+      missing: !!node.querySelector('.missing')
+    })))
+  check('无数量的商品在左侧显示占位符',
+    emptyQuantity.length === 1 && emptyQuantity[0].text.includes('—') && emptyQuantity[0].missing,
+    JSON.stringify(emptyQuantity))
   await window.locator('.listing-workspace-nav .listing-nav-btn').first().click()
   check('上一张回到 TWSA-1137',
     (await window.locator('.listing-detail-catalog').innerText()) === 'TWSA-1137')
+  // The detail IPC resolves after the catalog label changes; wait for the real row.
+  await window.waitForFunction(
+    () => document.querySelector('.listing-quantity-row')?.textContent?.includes('3') === true,
+    undefined, { timeout: 10000 }
+  )
 
   const copyLabels = await window.locator('.listing-copy-actions button').allTextContents()
   check('复制区只剩标题 / 详情两个按钮',
@@ -1613,6 +1649,24 @@ try {
     (await copyRows.count()) === 3 &&
     (await copyRows.evaluateAll(nodes =>
       nodes.every(node => node.tagName === 'BUTTON' && node.title === '点击复制'))))
+  const quantityRow = window.locator('.listing-workspace-left .listing-quantity-row')
+  const quantityRowState = await quantityRow.evaluateAll(nodes => nodes.map(node => ({
+    tag: node.tagName,
+    copyRow: node.classList.contains('listing-copy-row'),
+    title: node.title,
+    text: (node.textContent ?? '').trim(),
+    missing: !!node.querySelector('.missing')
+  })))
+  check('上架左侧只读展示数量',
+    quantityRowState.length === 1 && quantityRowState[0].tag === 'DIV' &&
+      !quantityRowState[0].copyRow && quantityRowState[0].title === '' &&
+      quantityRowState[0].text.includes('数量') && quantityRowState[0].text.includes('3') &&
+      !quantityRowState[0].missing,
+    JSON.stringify(quantityRowState))
+  const copiedCountBeforeQuantity = await window.evaluate(() => window.__copied.length)
+  await quantityRow.click()
+  check('点击数量行不触发复制',
+    (await window.evaluate(() => window.__copied.length)) === copiedCountBeforeQuantity)
 
   await window.locator('.listing-copy-actions button', { hasText: '复制详情' }).click()
   const detailCopied = await window.evaluate(() => window.__copied.at(-1) ?? '')
@@ -1622,8 +1676,9 @@ try {
     ) && !detailCopied.startsWith('标题:') && detailCopied.includes('类型: J-Pop') &&
     detailCopied.includes('\n\n编号: xy-1'),
     detailCopied.split('\n')[0])
-  check('复制详情不含参考价格',
-    !detailCopied.includes('国内价格') && !detailCopied.includes('国际价格') && !detailCopied.includes('¥'))
+  check('复制详情不含参考价格与数量',
+    !detailCopied.includes('国内价格') && !detailCopied.includes('国际价格') &&
+      !detailCopied.includes('¥') && !detailCopied.includes('数量'))
   await window.locator('.listing-copy-actions button', { hasText: '复制标题' }).click()
   check('复制标题只输出「歌手 专辑名 专辑」',
     (await window.evaluate(() => window.__copied.at(-1) ?? '')) ===
@@ -1795,7 +1850,7 @@ try {
           coverFileToken: null, status: null,
           details: { label: null, format: null, country: null, released: null, genre: null },
           results: [], condition: null, stockLocation: null, createdAt: 0,
-          priceCNY: null, priceUSD: null, lastUpdated: null, listed: false,
+          priceCNY: null, priceUSD: null, quantity: null, lastUpdated: null, listed: false,
           recordId: `rec-${catalog}`
         }
       }

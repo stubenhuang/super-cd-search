@@ -186,6 +186,7 @@ describe('buildFeishuFields', () => {
       results: [result({ status: 'error', error: 'oops', details: details({ label: 'L', format: 'CD' }) })],
     })
     expect(Object.keys(fields).every(key => (FEISHU_FIELDS as readonly string[]).includes(key))).toBe(true)
+    expect(FEISHU_FIELDS).toContain('数量')
   })
 
   it('writes the full result array to resultsJson (link, status, rawItems)', () => {
@@ -263,11 +264,12 @@ describe('manual 入库 fields', () => {
     coverUrl: 'https://img.example/chosen.jpg',
     priceCNY: 88.5,
     priceUSD: 12.25,
+    quantity: 3,
     stockLocation: 'A-1',
     condition: '九成新'
   }
 
-  it('overrides editable columns and writes price cells as numbers', () => {
+  it('overrides editable columns and writes price / 数量 cells as numbers', () => {
     const fields = buildFeishuFields({
       catalogNumber: 'X-10',
       results: [result({
@@ -282,6 +284,7 @@ describe('manual 入库 fields', () => {
     expect(fields.label).toBe('Edited Label')
     expect(fields.priceCNY).toBe(88.5)
     expect(fields.priceUSD).toBe(12.25)
+    expect(fields['数量']).toBe(3)
     expect(fields['库存位置']).toBe('A-1')
     expect(fields['品相']).toBe('九成新')
     expect(fields.detail).toContain('Edited Album')
@@ -293,11 +296,12 @@ describe('manual 入库 fields', () => {
     const fields = buildFeishuFields({
       catalogNumber: 'X-11',
       results: [result({ platform: 'discogs', status: 'found', name: 'Original' })],
-      manual: { ...manual, name: '', artist: '', coverUrl: null, priceCNY: null, priceUSD: null, stockLocation: '' }
+      manual: { ...manual, name: '', artist: '', coverUrl: null, priceCNY: null, priceUSD: null, quantity: null, stockLocation: '' }
     })
     expect(fields).not.toHaveProperty('name')
     expect(fields).not.toHaveProperty('coverUrl')
     expect(fields).not.toHaveProperty('priceCNY')
+    expect(fields).not.toHaveProperty('数量')
     expect(fields).not.toHaveProperty('库存位置')
     expect(fields.resultsJson).toContain('Original')
   })
@@ -306,7 +310,17 @@ describe('manual 入库 fields', () => {
     const fields = buildFeishuFields({ catalogNumber: 'X-12', results: [result()] })
     expect(fields).not.toHaveProperty('priceCNY')
     expect(fields).not.toHaveProperty('priceUSD')
+    expect(fields).not.toHaveProperty('数量')
     expect(fields).not.toHaveProperty('库存位置')
+  })
+
+  it('ignores out-of-domain 数量 values arriving over IPC', () => {
+    for (const quantity of [-1, 1.5, Number.MAX_SAFE_INTEGER + 2]) {
+      const fields = buildFeishuFields({
+        catalogNumber: 'X-14', results: [result()], manual: { ...manual, quantity }
+      })
+      expect(fields).not.toHaveProperty('数量')
+    }
   })
 
   it('does not overwrite stored 库存位置 / 品相 when the dialog left them untouched', () => {
@@ -325,6 +339,7 @@ describe('manual 入库 fields', () => {
     })
     expect(fields).not.toHaveProperty('库存位置')
     expect(fields).not.toHaveProperty('品相')
+    expect(fields).not.toHaveProperty('数量')
     expect(FEISHU_FIELDS).toContain('品相')
   })
 })
@@ -377,6 +392,7 @@ describe('toRecordSnapshot', () => {
       label: 'Stored Label',
       priceCNY: 120,
       priceUSD: '15.5',
+      '数量': 4,
       '库存位置': [{ text: 'A-1', type: 'text' }],
       '品相': [{ text: '九成新', type: 'text' }],
       coverUrl: [{ file_token: 'tok' }]
@@ -387,10 +403,22 @@ describe('toRecordSnapshot', () => {
       label: 'Stored Label',
       priceCNY: 120,
       priceUSD: 15.5,
+      quantity: 4,
       stockLocation: 'A-1',
       condition: '九成新'
     })
     expect(snapshot.fields).not.toHaveProperty('coverUrl')
+  })
+
+  it('reads a legacy text 数量 cell and rejects malformed values', () => {
+    const raw = (quantity: unknown) => toRecordSnapshot({ 数量: quantity }).fields?.quantity ?? null
+    expect(raw([{ text: '6', type: 'text' }])).toBe(6)
+    expect(raw([{ text: '1' }, { text: '2' }])).toBe(12)
+    expect(raw('7')).toBe(7)
+    expect(raw(0)).toBe(0)
+    expect(raw('bad')).toBeNull()
+    expect(raw(-1)).toBeNull()
+    expect(raw(undefined)).toBeNull()
   })
 
   it('degrades to exists=false for a missing row', () => {

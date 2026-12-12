@@ -36,6 +36,8 @@ export interface ArchiveFormValues {
   localImage: LocalImageDraft | null
   priceCNY: string
   priceUSD: string
+  /** 数量 as typed; empty means "leave the stored Feishu value untouched". */
+  quantity: string
   /** Always a single line; the Feishu column is only written when dirty. */
   stockLocation: string
   /** Whether the stock location should be written back to Feishu. */
@@ -149,6 +151,9 @@ export function buildInitialForm(
   }
 
   const defaultLocation = defaultStockLocation.trim()
+  // A legacy 数量 cell outside the dialog's positive-integer domain is treated
+  // as empty, so confirming other edits still leaves the stored value untouched.
+  const storedQuantity = numberToInput(stored?.quantity)
   return {
     name: firstNonEmpty(stored?.name ?? '', primary?.name ?? ''),
     artist: firstNonEmpty(stored?.artist ?? '', primary?.artist ?? ''),
@@ -158,6 +163,7 @@ export function buildInitialForm(
     localImage: null,
     priceCNY: firstNonEmpty(numberToInput(stored?.priceCNY), numberToInput(prices.priceCNY)),
     priceUSD: firstNonEmpty(numberToInput(stored?.priceUSD), numberToInput(prices.priceUSD)),
+    quantity: isValidQuantityInput(storedQuantity) ? storedQuantity : '',
     stockLocation: defaultLocation.length > 0
       ? defaultLocation
       : normalizeStockLocation(stored?.stockLocation ?? ''),
@@ -173,12 +179,26 @@ export function isValidPriceInput(text: string): boolean {
   return Number.isFinite(parsed) && parsed >= 0
 }
 
+/** 数量 is a positive integer count; empty leaves the stored cell untouched. */
+export function isValidQuantityInput(text: string): boolean {
+  const trimmed = typeof text === 'string' ? text.trim() : ''
+  if (trimmed.length === 0) return true
+  const parsed = Number(trimmed)
+  return Number.isSafeInteger(parsed) && parsed >= 1
+}
+
 export function validateArchiveForm(form: ArchiveFormValues): boolean {
-  return isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD)
+  return isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD) &&
+    isValidQuantityInput(form.quantity)
 }
 
 function parsePrice(text: string): number | null {
   const trimmed = text.trim()
+  return trimmed.length === 0 ? null : Number(trimmed)
+}
+
+function parseQuantity(text: string): number | null {
+  const trimmed = typeof text === 'string' ? text.trim() : ''
   return trimmed.length === 0 ? null : Number(trimmed)
 }
 
@@ -187,6 +207,7 @@ export function toManualFields(form: ArchiveFormValues): FeishuManualFields {
   const details = {} as CDDetails
   for (const key of DETAIL_KEYS) details[key] = form.details[key].trim() || null
   const condition = form.condition.trim()
+  const quantity = parseQuantity(form.quantity)
   const localBase64 = form.localImage ? base64FromDataUrl(form.localImage.dataUrl) : null
   return {
     name: form.name,
@@ -205,6 +226,7 @@ export function toManualFields(form: ArchiveFormValues): FeishuManualFields {
     ...(condition ? { condition } : {}),
     priceCNY: parsePrice(form.priceCNY),
     priceUSD: parsePrice(form.priceUSD),
+    ...(quantity !== null ? { quantity } : {}),
     ...(form.stockLocationDirty
       ? { stockLocation: normalizeStockLocation(form.stockLocation) }
       : {})

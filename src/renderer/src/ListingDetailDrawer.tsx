@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 import type { ArchivedListing } from './electron-api'
 import { DETAIL_KEYS, DETAIL_TEXT_MISSING, isValidDetailValue } from '../../shared/details'
+import { formatListingQuantity } from '../../shared/listing'
 import {
   buildListingCopyValue,
   buildListingDetailText,
@@ -65,6 +66,7 @@ export function ListingDetailDrawer({
   // Never copy placeholder or stale detail values while the real row is missing.
   const copyBlocked = degraded || loading || !detailReady
   const blockedNotice = degraded ? t('listing.detail.unavailable') : t('listing.detail.loading')
+  const quantityText = formatListingQuantity(item.quantity)
 
   const copy = useCallback(async (text: string) => {
     if (copyBlocked) {
@@ -176,6 +178,12 @@ export function ListingDetailDrawer({
             {displayValue(item.stockLocation)}
           </span>
         </button>
+        <div className="listing-detail-field listing-quantity-row">
+          <span>{t('archive.quantity')}</span>
+          <span className={quantityText === null ? 'missing' : ''}>
+            {quantityText ?? DETAIL_TEXT_MISSING}
+          </span>
+        </div>
       </div>
 
       <h4>{t('listing.detail.price')}</h4>

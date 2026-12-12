@@ -11,7 +11,8 @@ import {
   archiveFieldSetKey,
   getArchiveFieldSet,
   intersectFields,
-  resetArchiveFieldSet
+  resetArchiveFieldSet,
+  resetArchiveFieldSetIfStale
 } from '../src/main/feishu/field-set'
 import { fieldSetKey, LISTING_DETAIL_FIELDS } from '../src/shared/feishu'
 
@@ -53,5 +54,30 @@ describe('field-set snapshot', () => {
     expect(archiveFieldSetKey()).toBe('')
     await getArchiveFieldSet(CONFIG)
     expect(mockListFields).toHaveBeenCalledTimes(3)
+  })
+
+  it('drops the snapshot when a fresh field set differs', async () => {
+    mockListFields.mockResolvedValue(fields('编号', 'name'))
+    await getArchiveFieldSet(CONFIG)
+    expect(resetArchiveFieldSetIfStale(new Set(['编号', 'name']))).toBe(false)
+    expect(archiveFieldSetKey()).not.toBe('')
+    expect(resetArchiveFieldSetIfStale(new Set(['编号', 'name', '数量']))).toBe(true)
+    expect(archiveFieldSetKey()).toBe('')
+    expect(resetArchiveFieldSetIfStale(new Set(['数量']))).toBe(false)
+  })
+
+  it('refetches instead of serving an in-flight listFields result after a reset', async () => {
+    let resolveFields!: (value: unknown) => void
+    const stale = new Promise(resolve => { resolveFields = resolve })
+    mockListFields
+      .mockReturnValueOnce(stale)
+      .mockResolvedValue(fields('编号', 'name', '数量'))
+    const pending = getArchiveFieldSet(CONFIG)
+    resetArchiveFieldSet()
+    resolveFields(fields('编号', 'name'))
+    const fresh = await pending
+    expect(fresh.names.has('数量')).toBe(true)
+    expect(archiveFieldSetKey()).toBe(fresh.key)
+    expect(mockListFields).toHaveBeenCalledTimes(2)
   })
 })

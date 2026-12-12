@@ -73,7 +73,7 @@ describe('setListingListed', () => {
     expect(mockEnsureFields).toHaveBeenCalledWith(
       expect.anything(),
       [FEISHU_LISTED_FIELD],
-      { fieldTypes: { [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX } }
+      { fieldTypes: { [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX }, onCreated: expect.any(Function) }
     )
     expect(mockFindRecordIds).not.toHaveBeenCalled()
     expect(written()).toEqual([{ record_id: 'rec-1', fields: { [FEISHU_LISTED_FIELD]: true } }])

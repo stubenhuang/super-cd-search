@@ -6,6 +6,7 @@ import {
   discogsReleaseUrl,
   emptyBrowserState,
   filterArchivedListings,
+  formatListingQuantity,
   formatListingTime,
   isAllowedListingUrl,
   listingMatchesQuery,
@@ -18,7 +19,7 @@ import {
   sortArchivedByTime,
   listingEffectiveTime
 } from '../src/shared/listing'
-import { parseListedFlag } from '../src/shared/feishu'
+import { parseListedFlag, parseNumericCell } from '../src/shared/feishu'
 import {
   buildListingCopyValue,
   buildListingDetailText,
@@ -61,6 +62,7 @@ function item(extra: Partial<ArchivedListing> = {}): ArchivedListing {
     createdAt: null,
     priceCNY: 88,
     priceUSD: 12.5,
+    quantity: 3,
     lastUpdated: null,
     listed: false,
     recordId: 'rec-1',
@@ -258,6 +260,10 @@ describe('listing copy helpers', () => {
     // Prices must not leak into the marketplace description.
     expect(detail).not.toContain('参考价格')
     expect(detail).not.toContain('¥70.00')
+    // 数量 is a read-only left-panel row, never part of 复制详情.
+    expect(buildListingDetailText({
+      item: item({ quantity: 9 }), currency: 'CNY', rate: 7
+    })).toEqual(detail)
 
     // 参考价格 now comes from the two manual Feishu columns, not platform rows.
     expect(buildListingReferencePrices(target).map(line => [line.key, line.text])).toEqual([
@@ -266,6 +272,43 @@ describe('listing copy helpers', () => {
     ])
     expect(formatReferencePrice(null, 'CNY')).toBe('—')
     expect(formatReferencePrice(Number.NaN, 'USD')).toBe('—')
+  })
+})
+
+describe('formatListingQuantity', () => {
+  it('shows positive integer counts verbatim', () => {
+    expect(formatListingQuantity(1)).toBe('1')
+    expect(formatListingQuantity(3)).toBe('3')
+  })
+
+  it('hides values outside the dialog\'s positive-integer domain', () => {
+    for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 2,
+      null, undefined, NaN, Infinity, '3', { text: '3' }]) {
+      expect(formatListingQuantity(value)).toBeNull()
+    }
+  })
+})
+
+describe('parseNumericCell', () => {
+  it('joins text-cell segments, which together form one string', () => {
+    expect(parseNumericCell(3)).toBe(3)
+    expect(parseNumericCell(' 3.5 ')).toBe(3.5)
+    expect(parseNumericCell([{ text: '1' }, { text: '2' }])).toBe(12)
+    expect(parseNumericCell([{ text: '88' }, { text: '.5' }])).toBe(88.5)
+  })
+
+  it('degrades empty, malformed and negative cells to null', () => {
+    for (const value of [null, undefined, '', 'bad', -1, NaN, Infinity,
+      [{ text: '-2' }], ['', { text: 'bad' }]]) {
+      expect(parseNumericCell(value)).toBeNull()
+    }
+  })
+
+  it('rejects mixed rich-text cells instead of inventing a number', () => {
+    for (const value of [[{ text: '88' }, { text: '元' }], ['bad', { text: '4' }],
+      [{ text: '2023' }, { text: '年' }, { text: '5' }], [{ text: '2023' }, { text: '-01' }]]) {
+      expect(parseNumericCell(value)).toBeNull()
+    }
   })
 })
 

@@ -22,6 +22,8 @@ import {
   buildInitialForm,
   collectImageCandidates,
   formatArchiveCopyText,
+  isValidPriceInput,
+  isValidQuantityInput,
   toManualFields,
   validateArchiveForm,
   type ArchiveFormValues
@@ -173,6 +175,8 @@ export function ArchiveModal({
   /** Distinguishes user edits from the async Feishu read-back. */
   const editedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
+  /** Read validity.badInput at submit time for all three number inputs. */
+  const numberFieldsRef = useRef<HTMLDivElement | null>(null)
   const [copied, setCopied] = useState(false)
   const [conditionHistory, setConditionHistory] = useState<ConditionHistoryEntry[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
@@ -194,6 +198,7 @@ export function ArchiveModal({
   /** Every user change marks the form as edited and is saved as a draft. */
   const applyForm = useCallback((updater: (prev: ArchiveFormValues) => ArchiveFormValues) => {
     editedRef.current = true
+    setError(null)
     setForm(updater)
   }, [])
 
@@ -263,7 +268,7 @@ export function ArchiveModal({
     return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [isOpen, onClose, preview, closePreview])
 
-  const setField = useCallback((key: 'name' | 'artist' | 'condition' | 'priceCNY' | 'priceUSD' | 'stockLocation', value: string) => {
+  const setField = useCallback((key: 'name' | 'artist' | 'condition' | 'priceCNY' | 'priceUSD' | 'quantity' | 'stockLocation', value: string) => {
     applyForm(prev => ({
       ...prev,
       [key]: value,
@@ -398,8 +403,17 @@ export function ArchiveModal({
 
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current) return
-    if (!validateArchiveForm(form)) {
-      setError(t('archive.invalidPrice'))
+    const badNumberInputs = [...(numberFieldsRef.current?.querySelectorAll<HTMLInputElement>(
+      'input[type="number"]'
+    ) ?? [])].filter(input => input.validity.badInput)
+    const priceValid = !badNumberInputs.some(input => input.dataset.archiveNumberField === 'price') &&
+      isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD)
+    // Chromium maps bad number text to the same empty value as an untouched
+    // input, so onChange alone cannot detect it; read validity at submit time.
+    const quantityValid = !badNumberInputs.some(input => input.dataset.archiveNumberField === 'quantity') &&
+      isValidQuantityInput(form.quantity)
+    if (!validateArchiveForm(form) || !priceValid || !quantityValid) {
+      setError(t(priceValid ? 'archive.invalidQuantity' : 'archive.invalidPrice'))
       return
     }
     submittingRef.current = true
@@ -541,11 +555,12 @@ export function ArchiveModal({
           {imageError && <div className="archive-image-error">{imageError}</div>}
 
           <div className="archive-section-title">{t('archive.section.price')}</div>
-          <div className="archive-grid">
+          <div className="archive-grid" ref={numberFieldsRef}>
             <label className="archive-field">
               <span>{t('archive.priceCNY')}</span>
               <input
                 type="number"
+                data-archive-number-field="price"
                 min="0"
                 step="0.01"
                 value={form.priceCNY}
@@ -557,11 +572,24 @@ export function ArchiveModal({
               <span>{t('archive.priceUSD')}</span>
               <input
                 type="number"
+                data-archive-number-field="price"
                 min="0"
                 step="0.01"
                 value={form.priceUSD}
                 onChange={e => setField('priceUSD', e.target.value)}
                 placeholder="0.00"
+              />
+            </label>
+            <label className="archive-field archive-field-wide archive-quantity-field">
+              <span>{t('archive.quantity')}</span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                data-archive-number-field="quantity"
+                value={form.quantity}
+                onChange={e => setField('quantity', e.target.value)}
+                placeholder={t('archive.quantityHint')}
               />
             </label>
             <label className="archive-field archive-field-wide">
