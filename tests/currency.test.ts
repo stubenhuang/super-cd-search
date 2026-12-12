@@ -20,7 +20,12 @@ async function loadCurrency() {
 
 function mockRatesFetch() {
   fetchMock.mockResolvedValue(
-    new Response(JSON.stringify({ rates: { JPY: 150, EUR: 0.92, GBP: 0.79, CNY: 7.2 } }), {
+    new Response(JSON.stringify([
+      { date: '2026-12-12', base: 'USD', quote: 'JPY', rate: 150 },
+      { date: '2026-12-12', base: 'USD', quote: 'EUR', rate: 0.92 },
+      { date: '2026-12-12', base: 'USD', quote: 'GBP', rate: 0.79 },
+      { date: '2026-12-12', base: 'USD', quote: 'CNY', rate: 7.2 }
+    ]), {
       status: 200
     })
   )
@@ -33,11 +38,11 @@ describe('currency', () => {
     expect(await convertToUSD(42.5, 'USD')).toBe(42.5)
   })
 
-  it('fetches rates from the fast Frankfurter endpoint through the proxy session', async () => {
+  it('fetches rates from the Frankfurter v2 endpoint through the proxy session', async () => {
     const ratesFetch = mockRatesFetch()
     const { convertToUSD } = await loadCurrency()
     await convertToUSD(100, 'JPY')
-    expect(ratesFetch.mock.calls[0][0]).toBe('https://api.frankfurter.dev/v1/latest?base=USD')
+    expect(ratesFetch.mock.calls[0][0]).toBe('https://api.frankfurter.dev/v2/rates?base=USD&quotes=JPY,EUR,GBP,CNY')
     expect(ratesFetch.mock.calls[0][1].signal).toBeDefined()
   })
 
@@ -55,15 +60,34 @@ describe('currency', () => {
     expect(await convertToUSD(100, 'JPY')).toBeNull()
   })
 
-  it('convertToUSD returns null for non-ok responses and missing rates', async () => {
+  it('convertToUSD returns null for non-ok responses and malformed rate payloads', async () => {
     fetchMock.mockResolvedValue(new Response('bad', { status: 500 }))
     const first = await loadCurrency()
     expect(await first.convertToUSD(100, 'JPY')).toBeNull()
 
+    // A v1-shaped object must be rejected by the v2 array parser.
     vi.resetModules()
     fetchMock.mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }))
     const second = await loadCurrency()
     expect(await second.convertToUSD(100, 'JPY')).toBeNull()
+  })
+
+  it('returns null for an empty v2 rates array', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify([]), { status: 200 }))
+    const { convertToUSD } = await loadCurrency()
+    expect(await convertToUSD(100, 'JPY')).toBeNull()
+  })
+
+  it.each([
+    ['missing quote', [{ quote: 'JPY', rate: 150 }, { quote: 'EUR', rate: 0.92 }, { quote: 'CNY', rate: 7.2 }]],
+    ['zero rate', [{ quote: 'JPY', rate: 150 }, { quote: 'EUR', rate: 0.92 }, { quote: 'GBP', rate: 0 }, { quote: 'CNY', rate: 7.2 }]],
+    ['non-numeric rate', [{ quote: 'JPY', rate: 150 }, { quote: 'EUR', rate: 0.92 }, { quote: 'GBP', rate: 'x' }, { quote: 'CNY', rate: 7.2 }]],
+    ['non-object row', ['bad', { quote: 'JPY', rate: 150 }]]
+  ])('returns null for %s in v2 payload', async (_label, rows) => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(rows), { status: 200 }))
+    const { convertToUSDWithFallback } = await loadCurrency()
+    // A malformed payload must fall back to the static table, not cache NaN/Infinity.
+    expect(await convertToUSDWithFallback(1000, 'JPY')).toBe(6.7)
   })
 
   it('does not retry the API immediately after a failed fetch', async () => {
@@ -127,7 +151,7 @@ describe('currency', () => {
   })
 
   it('getUsdToDisplayRate converts USD to CNY using fetched rates', async () => {
-    mockRatesFetch() // rates.CNY = 7.2 -> cnyToUsd = 1/7.2 -> usdToCny = 7.2
+    mockRatesFetch() // v2 CNY rate = 7.2 (1 USD -> 7.2 CNY) -> cnyToUsd = 1/7.2 -> usdToCny = 7.2
     const { getUsdToDisplayRate } = await loadCurrency()
     expect(await getUsdToDisplayRate('CNY')).toBeCloseTo(7.2, 5)
   })
@@ -148,7 +172,7 @@ describe('convertFromUSD', () => {
   })
 
   it('inverts the fetched rate and rounds to 2 decimals', async () => {
-    mockRatesFetch() // JPY:150, EUR:0.92, GBP:0.79, CNY:7.2 (foreign -> USD)
+    mockRatesFetch() // v2 USD->foreign rates: JPY 150, EUR 0.92, GBP 0.79, CNY 7.2; module inverts
     const { convertFromUSD } = await loadCurrency()
     // rates.JPY = 1/150, so 15 / (1/150) = 2250
     expect(await convertFromUSD(15, 'JPY')).toBe(2250)
