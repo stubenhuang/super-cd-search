@@ -6,7 +6,7 @@ export interface SocksProxy {
 }
 
 /**
- * Verification scripts run outside Electron, so they inject their own proxy;
+ * Tests and out-of-Electron verification scripts inject their own proxy;
  * the app never sets this and always reads the encrypted settings instead.
  */
 let override: SocksProxy | null | undefined
