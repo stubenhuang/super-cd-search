@@ -467,6 +467,7 @@ describe('PlatformDetailPanel list links', () => {
     expect(html).toContain('列表页跳转')
     expect(html).toContain('href="https://www.discogs.com/search/?q=SICP-6480"')
     expect(html).toContain('打开列表页')
+    expect(html).toContain('aria-label="Discogs 打开列表页"')
     const tabs = html.indexOf('platform-detail-tabs')
     const links = html.indexOf('platform-detail-list-links')
     const table = html.indexOf('platform-detail-table-scroll')

@@ -264,7 +264,7 @@ function loadCacheFromDisk(): void {
         // The disk file is user-editable: normalize the captured list URL
         // before it can reach the renderer or the Feishu resultsJson cell.
         const value = { ...entry.value }
-        const listUrl = normalizeTaobaoListPageUrl(value.listUrl)
+        const listUrl = value.platform === 'taobao' ? normalizeTaobaoListPageUrl(value.listUrl) : null
         if (listUrl) value.listUrl = listUrl
         else delete value.listUrl
         queryResultCache.seed(key, value, entry.fetchedAt)

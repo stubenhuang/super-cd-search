@@ -55,7 +55,9 @@ export const SMART_SEARCH_SITE_SEARCH_URLS: Partial<Record<SmartSearchSite, (cat
 
 /** Only known-stable search params may be cached or archived. */
 const STABLE_QUERY_KEYS = new Set([
-  'q', 'p', 'keyword', 'tab', 'page', 'sort', 'cs', 'type', 'cat'
+  'q', 'p', 'keyword', 'tab', 'page', 'sort', 'cs', 'type', 'cat',
+  // 拍立淘 result pages identify the uploaded image through these keys.
+  'imgsearch', 'imgfile', 'image', 'imgurl', 'picid'
 ])
 const TAOBAO_API_HOSTS = new Set(['h5api.m.taobao.com', 'h5api.m.tmall.com'])
 
@@ -88,6 +90,8 @@ export function normalizeTaobaoListPageUrl(raw: unknown): string | null {
     // Hash-routed queries can carry the same tokens; reject instead of guessing.
     if (parsed.hash) return null
     const query = keepStableQuery(parsed.search.replace(/^\?/, ''))
+    // A /search query made only of tokens would open an empty keyword page.
+    if (!query && parsed.search && /^\/search/i.test(parsed.pathname)) return null
     parsed.search = ''
     const cleaned = parsed.href + (query ? `?${query}` : '')
     return isOpenableExternalUrl(cleaned) ? cleaned : null

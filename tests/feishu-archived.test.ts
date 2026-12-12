@@ -96,6 +96,8 @@ describe('parseArchivedResults', () => {
       const parsed = parseArchivedResults(JSON.stringify([{ ...result('taobao'), listUrl }]))
       expect(parsed[0].listUrl).toBeUndefined()
     }
+    expect(parseArchivedResults(serializeResults([result('discogs', 'found', { listUrl: safe })])!)[0].listUrl)
+      .toBeUndefined()
   })
 
   it('keeps the list URL on the slimmed resultsJson path', () => {

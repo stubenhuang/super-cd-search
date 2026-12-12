@@ -115,6 +115,11 @@ describe('normalizeTaobaoListPageUrl', () => {
     expect(normalizeTaobaoListPageUrl(
       'https://s.taobao.com/search?q=SICP%206480&tab=mall&spm=a1.b2')).toBe(
       'https://s.taobao.com/search?q=SICP%206480&tab=mall')
+    expect(normalizeTaobaoListPageUrl(
+      'https://s.taobao.com/search?imgsearch=1&imgfile=abc&x5secdata=deadbeef')).toBe(
+      'https://s.taobao.com/search?imgsearch=1&imgfile=abc')
+    // A query made only of tokens would be an empty keyword search page.
+    expect(normalizeTaobaoListPageUrl('https://s.taobao.com/search?x5secdata=deadbeef')).toBeNull()
     for (const value of [
       'https://h5api.m.taobao.com/h5/mtop.taobao.pailitao/1.0/',
       'https://item.taobao.com/item.htm?id=1',

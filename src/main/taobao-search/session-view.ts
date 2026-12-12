@@ -57,6 +57,8 @@ interface SessionState {
   capture: NetworkCapture
   ready: boolean
   resultPageUrl: string | null
+  /** Only navigations after the 拍立淘 submit click may be result pages. */
+  armed: boolean
 }
 
 let state: SessionState | null = null
@@ -89,7 +91,7 @@ function isResultPageUrl(raw: string): boolean {
   if (!isSearchUrlAllowed(raw) || isLoginUrl(raw)) return false
   try {
     const parsed = new URL(raw)
-    if (parsed.hash) return false
+    if (parsed.protocol !== 'https:' || parsed.hash) return false
     const path = parsed.pathname.toLowerCase()
     return RESULT_PAGE_PATH.test(path) && !NON_RESULT_PATH.test(path)
   } catch {
@@ -147,10 +149,10 @@ function createState(): SessionState {
   const capture = createNetworkCapture(wc, 'taobao.capture')
   capture.onRisk = (kind, meta) => reportTaobaoRisk(kind, { url: meta.url })
   capture.onNormalResponse = () => reportNormalTaobaoResponse()
-  const current: SessionState = { view, wc, capture, ready: false, resultPageUrl: null }
+  const current: SessionState = { view, wc, capture, ready: false, resultPageUrl: null, armed: false }
 
   const recordResultPage = (url: string) => {
-    if (!isResultPageUrl(url)) return
+    if (!current.armed || !isResultPageUrl(url)) return
     current.resultPageUrl = url
     logger.debug(TAG, '拍立淘 result page captured', { host: hostOf(url) })
   }
@@ -198,7 +200,10 @@ export async function navigateSession(
   if (!isSearchUrlAllowed(url)) throw new Error('淘宝视图阻止了非平台地址')
   // Every 拍立淘 attempt starts from the image-search entry: drop the previous
   // job's result URL so a capture settling before navigation cannot reuse it.
-  if (url === TAOBAO_IMAGE_SEARCH_URL) current.resultPageUrl = null
+  if (url === TAOBAO_IMAGE_SEARCH_URL) {
+    current.resultPageUrl = null
+    current.armed = false
+  }
   await withTimeout(async () => {
     const loaded = waitForLoad(current.wc, NAVIGATION_TIMEOUT_MS)
     await current.wc.loadURL(url)
@@ -243,7 +248,10 @@ export function getTaobaoSession(): TaobaoSession {
       current.capture.capture(req, work, signal),
     refreshCapture: () => current.capture.refresh(),
     injectFile: (image, signal) => injectFile(current, image, signal),
-    armCapture: () => current.capture.arm(),
+    armCapture: () => {
+      current.armed = true
+      current.capture.arm()
+    },
     confirmImageSearch: () => confirmImageSearch(current),
     setVisibleRect: bounds => applyBounds(current.view, bounds),
     isLoginUrl: () => isLoginUrl(current.wc.getURL()),

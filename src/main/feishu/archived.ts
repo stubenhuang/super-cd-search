@@ -123,7 +123,7 @@ export function parseArchivedResults(raw: string): QueryResult[] {
     }
     if (typeof item.error === 'string') result.error = item.error
     // The cell is user-editable: only a safe Taobao list page may survive.
-    const listUrl = normalizeTaobaoListPageUrl(item.listUrl)
+    const listUrl = result.platform === 'taobao' ? normalizeTaobaoListPageUrl(item.listUrl) : null
     if (listUrl) result.listUrl = listUrl
     const details = parseDetails(item.details)
     if (details) result.details = details

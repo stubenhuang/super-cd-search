@@ -53,6 +53,7 @@ function PlatformListLinks({ links }: { links: readonly PlatformListLink[] }) {
             className="platform-detail-list-link"
             href={link.url}
             title={link.label}
+            aria-label={`${link.label} ${t('platformDetail.openListPage')}`}
             rel="noopener noreferrer"
             onClick={e => handleExternalLinkClick(e, link.url)}
           >

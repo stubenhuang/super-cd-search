@@ -45,7 +45,7 @@ function externalLinkMeta(raw: unknown): {
     const parsed = new URL(raw)
     return {
       host: parsed.hostname,
-      pathDepth: parsed.pathname.split('/').length - 1,
+      pathDepth: parsed.pathname.split('/').filter(Boolean).length,
       pathLength: parsed.pathname.length,
       protocol: parsed.protocol,
       hasQuery: parsed.search.length > 0
