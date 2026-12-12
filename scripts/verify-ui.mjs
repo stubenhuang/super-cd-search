@@ -48,20 +48,28 @@
  *   2  usage/precondition problem (no build output)
  */
 import { _electron as electron } from 'playwright-core'
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import {
+  REPO_ROOT,
+  PROFILE,
+  ISOLATED_HOME,
+  ARTIFACTS_ROOT,
+  runSettingsHealth,
+  compareHealth,
+  buildChildEnv,
+  buildLaunchArgs,
+  assertArtifactPath,
+  assertIsolatedUserData,
+  describeHealth,
+  manualInterventionHint
+} from './lib/launch-guard.mjs'
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ENTRY = join(REPO_ROOT, 'out', 'main', 'index.js')
-const ARTIFACTS = join(REPO_ROOT, 'artifacts', 'ui')
-const PROFILE = join(REPO_ROOT, 'artifacts', 'ui-profile')
-const ISOLATED_HOME = join(REPO_ROOT, 'artifacts', 'ui-home')
+const ARTIFACTS = join(ARTIFACTS_ROOT, 'ui')
 const CONSOLE_LOG = join(ARTIFACTS, 'console.log')
 const CACHE_FILE = join(PROFILE, 'search-cache.json')
-const HEALTH_CHECK = join(REPO_ROOT, 'scripts', 'check-settings-health.mjs')
 
 /** Catalog number whose query result is seeded into the search cache. */
 const SEEDED_CATALOG = 'SICP-6480'
@@ -80,26 +88,21 @@ const CONSOLE_ERROR_ALLOWLIST = [
 ]
 
 /**
- * Read-only structural snapshot of the user's REAL encrypted settings. The
- * health-check deliberately refuses to judge when SETTINGS_ENCRYPTION_KEY is
- * set, so strip it for the check process (the launched app gets the same
- * stripped environment below). Never print its values, only keys/lengths/hash.
+ * 第 4 条：启动前记录真实配置的 fileSha256 / present / status。
+ * 体检通过公共模块以 `--json` 子进程复用 check-settings-health.mjs；
+ * 只有「无法解密 / 密钥 override / 文件缺失」才中止，关代理等正常配置
+ * 只会 unhealthy，按第 10 条不能单独当损坏判据。绝不回显凭据值。
  */
-function settingsHealth() {
-  const env = { ...process.env }
-  delete env.SETTINGS_ENCRYPTION_KEY
-  try {
-    return JSON.parse(execFileSync(process.execPath, [HEALTH_CHECK, '--json'], {
-      env, encoding: 'utf8', timeout: 15000
-    }))
-  } catch (error) {
-    throw new Error(`真实配置体检失败，已中止冒烟（不要继续启动 Electron）: ${error instanceof Error ? error.message : String(error)}`)
+let healthBefore
+try {
+  const { report, warnings } = runSettingsHealth()
+  healthBefore = report
+  console.log(`${TAG} 启动前真实配置: ${describeHealth(report)}`)
+  if (warnings.length > 0) {
+    console.log(`${TAG} WARN 体检 missingCore（不作为损坏判据）: ${warnings.join(',')}`)
   }
-}
-
-const healthBefore = settingsHealth()
-if (healthBefore.status !== 'healthy') {
-  console.error(`${TAG} 真实配置不健康 (${healthBefore.status})；先按 AGENTS.md 恢复流程处理再跑冒烟`)
+} catch (error) {
+  console.error(`${TAG} 真实配置体检被拒绝，已中止冒烟（不要继续启动 Electron）: ${error instanceof Error ? error.message : String(error)}`)
   process.exit(2)
 }
 
@@ -111,13 +114,7 @@ if (!existsSync(ENTRY)) {
 // Fresh, workspace-local profile every run keeps the check deterministic and
 // guarantees the real userData directory is never read or written. Refuse to
 // wipe anything outside artifacts/ before the recursive delete is even attempted.
-const artifactRoot = resolve(REPO_ROOT, 'artifacts')
-for (const dir of [PROFILE, ISOLATED_HOME]) {
-  const rel = relative(artifactRoot, resolve(dir))
-  if (!rel || rel.startsWith('..')) {
-    throw new Error(`refusing to wipe a path outside ${artifactRoot}: ${dir}`)
-  }
-}
+for (const dir of [PROFILE, ISOLATED_HOME]) assertArtifactPath(dir)
 for (const dir of [PROFILE, ISOLATED_HOME]) {
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
@@ -307,6 +304,12 @@ const logLines = []
 const consoleErrors = []
 const pageErrors = []
 
+/** 第 9 条：隔离自检通过前禁止任何写配置动作。 */
+let writesAllowed = false
+function assertWritesAllowed() {
+  if (!writesAllowed) throw new Error('隔离自检尚未通过，已拒绝写配置动作（AGENTS.md 第 9 条）')
+}
+
 function check(name, ok, detail = '') {
   results.push({ name, ok: Boolean(ok) })
   console.log(`${ok ? '✔' : '✘'} ${name}${detail ? ` — ${detail}` : ''}`)
@@ -381,6 +384,7 @@ async function freePort() {
 
 /** Enable the LAN server on a free loopback port; returns its status. */
 async function enableLan(window, port) {
+  assertWritesAllowed()
   return await window.evaluate(async candidatePort => {
     await window.electronAPI.updateSettings({
       lanEnabled: true,
@@ -391,17 +395,11 @@ async function enableLan(window, port) {
   }, port)
 }
 
-// Electron hosts (e.g. WorkBuddy) export ELECTRON_RUN_AS_NODE=1 for their
-// child processes. Inherited here it makes the smoke-test Electron behave like
-// plain Node and reject Playwright's --remote-debugging-port flag.
-// Hosts may also inject SETTINGS_ENCRYPTION_KEY: inheriting it changes the AES
-// key used to encrypt settings.json. A config written under that override is
-// unreadable by a normally launched app, whose migrateSettingsFile() then
-// preserves the original and lets electron-store reset everything to defaults.
-// Only these two modifications are allowed; never pass a custom key.
-const childEnv = { ...process.env, HOME: ISOLATED_HOME }
-delete childEnv.ELECTRON_RUN_AS_NODE
-delete childEnv.SETTINGS_ENCRYPTION_KEY
+// 第 5 条：childEnv 由公共模块构造（复制 env、删 ELECTRON_RUN_AS_NODE /
+// SETTINGS_ENCRYPTION_KEY、设隔离 HOME；绝不传自定义密钥）。
+// 第 6 条：所有 Chromium switch 都在 app path '.' 之前，隔离唯一有效支点是
+// --user-data-dir；HOME 不改变密钥派生。
+const childEnv = buildChildEnv(process.env, ISOLATED_HOME)
 
 let app = null
 let exitCode = 0
@@ -409,49 +407,31 @@ let exitCode = 0
 try {
   app = await electron.launch({
     cwd: REPO_ROOT,
-    args: [
-      // Chromium switches belong BEFORE the app path. When placed after '.',
-      // Electron can treat them as app arguments and silently fall back to the
-      // real userData directory, which would mix these writes into the user's
-      // encrypted settings.json.
-      `--user-data-dir=${PROFILE}`,
-      '.',
-      // Required under a restricted sandbox, and keeps Chromium's own profile
-      // writes inside the throwaway directory.
-      '--no-sandbox',
-      // Keep rendering alive when the window is occluded, otherwise macOS
-      // screenshots can come back blank.
-      '--disable-backgrounding-occluded-windows',
-      '--disable-renderer-backgrounding'
-    ],
+    args: buildLaunchArgs({ profile: PROFILE, appPath: '.' }),
     env: childEnv,
     timeout: 60000
   })
 
-  // Fail fast before any UI action: if the launched app is not using the
-  // isolated userData directory, abort instead of writing settings/accounts
-  // into the real one. Two independent signals: the main process' own path,
-  // and the settings.json conf writes into the isolated profile on startup.
+  // 第 8 条：探针为空或不匹配一律抛错退出；自检通过前禁止任何写配置动作。
+  // 两个独立信号：主进程自己的 userData 路径，以及隔离目录内生成的 settings.json。
   let smokeUserData = ''
   try {
     smokeUserData = String(await app.evaluate(({ app: electronApp }) =>
       typeof electronApp?.getPath === 'function' ? electronApp.getPath('userData') : ''))
   } catch (err) {
-    logLines.push(`[verify-ui] userData probe failed: ${err instanceof Error ? err.message : String(err)}`)
+    throw new Error(`userData 探针失败，已中止冒烟: ${err instanceof Error ? err.message : String(err)}`)
   }
   const isolatedSettings = join(PROFILE, 'settings.json')
   for (let attempt = 0; attempt < 40 && !existsSync(isolatedSettings); attempt++) {
     await new Promise(done => setTimeout(done, 100))
   }
-  const isolatedSettingsExists = existsSync(isolatedSettings)
-  const pathMatches = !!smokeUserData && resolve(smokeUserData) === resolve(PROFILE)
-  if (!isolatedSettingsExists || (smokeUserData && !pathMatches)) {
-    throw new Error(
-      `冒烟隔离失败：userData=${smokeUserData || '(unknown)'}，隔离配置存在=${isolatedSettingsExists}；已中止以避免写入真实配置`
-    )
-  }
-  check('界面冒烟使用隔离 userData（不读写真实配置）', true,
-    smokeUserData || isolatedSettings)
+  assertIsolatedUserData({
+    probe: smokeUserData,
+    profile: PROFILE,
+    settingsExists: existsSync(isolatedSettings)
+  })
+  writesAllowed = true
+  check('界面冒烟使用隔离 userData（不读写真实配置）', true, smokeUserData)
 
   app.process().stdout?.on('data', data => logLines.push(`[main:out] ${data}`))
   app.process().stderr?.on('data', data => logLines.push(`[main:err] ${data}`))
@@ -613,6 +593,7 @@ try {
     platformOptions.length === 3 && platformOptions.includes('Discogs'),
     JSON.stringify(platformOptions))
   // Add a throwaway account, then verify the edit affordance (alias + URL only).
+  assertWritesAllowed()
   await window.locator('.listing-account-form input').first().fill('冒烟测试账号')
   await window.locator('.listing-account-form > button', { hasText: '添加' }).click()
   const editButton = window.locator('.listing-account-row button', { hasText: '编辑' })
@@ -816,6 +797,7 @@ try {
       !smartSectionText.includes('智能生成'))
 
   await checkOverlayClickKeepsDialog(window, '设置', '.settings-overlay', '.settings-panel')
+  assertWritesAllowed()
   await settingsSave.click()
   await window.waitForTimeout(400)
   check('点击保存后设置弹窗自动关闭', (await window.locator('.settings-overlay').count()) === 0)
@@ -881,6 +863,7 @@ try {
   //       uses the new `llm` shape: API key + selected sites.
   const smartApiConfig = { apiKey: 'smoke-only' }
   const reloadWithSettings = async values => {
+    assertWritesAllowed()
     await window.evaluate(payload => window.electronAPI.updateSettings(payload), values)
     await window.reload()
     await window.waitForSelector('.search-source-trigger', { timeout: 15000 })
@@ -1457,6 +1440,7 @@ try {
     { id: 'mock-taobao', platform: 'taobao', label: '冒烟淘宝(离线)', publishUrl: 'about:blank' }
   ]
 
+  assertWritesAllowed()
   await window.evaluate(async accounts => {
     await window.electronAPI.setListingAccounts(accounts)
   }, mockAccounts)
@@ -1826,26 +1810,36 @@ try {
 } catch (error) {
   check('冒烟脚本执行完成', false, error instanceof Error ? `${error.message}` : String(error))
 } finally {
+  // 第 10 条：先冻结一切写配置动作，在应用仍存活时复跑体检并比对；
+  // 检测点放在 app.close() 之前，「立即停止」才有意义。只比对
+  // fileSha256 / present / decryptable，status 与 missingCore 不作损坏判据。
+  writesAllowed = false
+
+  let healthChanged = false
+  try {
+    const { report: healthAfter } = runSettingsHealth()
+    const verdict = compareHealth(healthBefore, healthAfter)
+    check('真实配置未被冒烟改动', verdict.ok,
+      `before=${healthBefore?.fileSha256 ?? '(none)'} after=${healthAfter?.fileSha256 ?? '(none)'} lost=${verdict.lostPresent.join(',') || '(none)'} hashChanged=${verdict.hashChanged} decryptableLost=${verdict.decryptableLost}`)
+    if (!verdict.ok) {
+      healthChanged = true
+      console.error(`${TAG} 真实配置哈希变化或 present 减少，立即停止一切写配置动作并人工介入`)
+      logLines.push(`[verify-ui] ${manualInterventionHint()}`)
+    }
+  } catch (error) {
+    healthChanged = true
+    check('真实配置未被冒烟改动', false, error instanceof Error ? error.message : String(error))
+    console.error(`${TAG} 复跑体检失败；${manualInterventionHint()}`)
+  }
+
+  // 处置动作第一步就是关闭应用；绝不写回真实 settings.json、不自动还原、
+  // 不删除 settings*.unrecoverable-*。
   if (app) {
     try {
       await app.close()
     } catch {
       logLines.push('[verify-ui] app.close() failed')
     }
-  }
-
-  // A smoke run must never alter the real encrypted config: same hash and
-  // same credential-key set as the pre-launch snapshot.
-  let healthAfter = null
-  try {
-    healthAfter = settingsHealth()
-    check('真实配置未被冒烟改动',
-      healthAfter.status === 'healthy' &&
-        healthAfter.fileSha256 === healthBefore.fileSha256 &&
-        healthBefore.present.every(key => healthAfter.present.includes(key)),
-      `before=${healthBefore.fileSha256} after=${healthAfter.fileSha256} missing=${healthBefore.present.filter(key => !healthAfter.present.includes(key)).join(',')}`)
-  } catch (error) {
-    check('真实配置未被冒烟改动', false, error instanceof Error ? error.message : String(error))
   }
 
   const failed = results.filter(result => !result.ok)
@@ -1857,7 +1851,7 @@ try {
 
   console.log(`${TAG} ${results.length - failed.length} passed / ${failed.length} failed`)
   console.log(`${TAG} artifacts: artifacts/ui/`)
-  exitCode = failed.length > 0 ? 1 : 0
+  exitCode = failed.length > 0 || healthChanged ? 1 : 0
 }
 
 process.exit(exitCode)
