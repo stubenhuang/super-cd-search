@@ -115,12 +115,21 @@ describe('parseMergeCommand', () => {
     ['FOO=bar git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['cd /some/dir && git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['git merge -m "merge message" gate-feature', { kind: 'merge', ref: FEATURE }],
+    ['env GIT_TERMINAL_PROMPT=0 git merge gate-feature', { kind: 'merge', ref: FEATURE }],
+    ['sudo git merge gate-feature', { kind: 'merge', ref: FEATURE }],
+    ['command git merge gate-feature', { kind: 'merge', ref: FEATURE }],
+    ['git merge gate-feature && git worktree remove /tmp/wt', { kind: 'merge', ref: FEATURE }],
+    ['git merge --abort && git merge gate-feature', { kind: 'merge', ref: FEATURE }],
     ['git status', { kind: 'not-merge' }],
     ['git worktree list --porcelain', { kind: 'not-merge' }],
     ['echo "git merge gate-feature"', { kind: 'not-merge' }],
-    ['git merge --abort', { kind: 'maintenance' }],
-    ['git merge --continue', { kind: 'maintenance' }],
-    ['git merge', { kind: 'unresolvable' }]
+    ['git merge --abort', { kind: 'not-merge' }],
+    ['git merge --continue', { kind: 'not-merge' }],
+    ['git merge', { kind: 'unresolvable' }],
+    ['git merge gate-feature other', { kind: 'unresolvable' }],
+    ['git merge stamped && git merge unstamped', { kind: 'unresolvable' }],
+    ['bash -c "git merge gate-feature"', { kind: 'unresolvable' }],
+    ['echo $(git merge gate-feature)', { kind: 'unresolvable' }]
   ])('parses %s', (command, expected) => {
     expect(parseMergeCommand(command as string)).toMatchObject(expected as object)
   })
@@ -178,6 +187,24 @@ describe('ui-verify-stamp helpers', () => {
       repoRoot: featureWorktree
     }).ok).toBe(true)
   })
+
+  it('--invalidate CLI removes a stamp before the build step', () => {
+    const cwd = join(tempRoot, 'cli-root')
+    const artifacts = join(cwd, 'artifacts')
+    mkdirSync(artifacts, { recursive: true })
+    writeStamp(artifacts, goodStamp())
+    expect(existsSync(join(artifacts, STAMP_FILENAME))).toBe(true)
+    const result = spawnSync(process.execPath, [
+      resolve(process.cwd(), 'scripts/lib/ui-verify-stamp.mjs'), '--invalidate'
+    ], { cwd, encoding: 'utf8', timeout: 10000 })
+    expect(result.status).toBe(0)
+    expect(existsSync(join(artifacts, STAMP_FILENAME))).toBe(false)
+  })
+
+  it('npm run verify:ui invalidates the stamp before building', () => {
+    const pkg = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8'))
+    expect(pkg.scripts['verify:ui']).toMatch(/--invalidate.*&&.*npm run build/)
+  })
 })
 
 describe('parseWorktreePorcelain', () => {
@@ -217,6 +244,7 @@ describe('PreToolUse gate (synthetic stdin, no Electron, no real config)', () =>
     const output = verdict(hook(`git merge ${FEATURE}`))
     expect(output?.hookSpecificOutput?.hookEventName).toBe('PreToolUse')
     expect(output?.hookSpecificOutput?.permissionDecision).toBe('deny')
+    expect(output?.hookSpecificOutput?.permissionDecisionReason).toContain('npm run verify:ui')
     expect(output?.systemMessage).toContain('npm run verify:ui')
     expect(output?.systemMessage).toContain(FEATURE)
     expect(output?.systemMessage).toContain('不允许跳过')
@@ -264,9 +292,50 @@ describe('PreToolUse gate (synthetic stdin, no Electron, no real config)', () =>
     expect(result.stderr).not.toMatch(/BLOCKED|fileSha256/)
   })
 
-  it('denies a merge with no resolvable ref', () => {
+  it('denies a merge with no resolvable ref without printing undefined', () => {
     putStamp()
-    expect(verdict(hook('git merge'))?.hookSpecificOutput?.permissionDecision).toBe('deny')
+    const output = verdict(hook('git merge'))
+    expect(output?.hookSpecificOutput?.permissionDecision).toBe('deny')
+    expect(output?.systemMessage).not.toContain('undefined')
+  })
+
+  it('never lets a second merge hide behind a maintenance command or an octopus ref', () => {
+    putStamp()
+    expect(verdict(hook(`git merge ${FEATURE} other`))?.hookSpecificOutput?.permissionDecision).toBe('deny')
+    expect(verdict(hook(`git merge stamped && git merge ${FEATURE}`))?.hookSpecificOutput?.permissionDecision).toBe('deny')
+    // A maintenance command followed by the real merge still checks that merge.
+    expect(verdict(hook(`git merge --abort && git merge ${FEATURE}`))).toBeNull()
+  })
+
+  it.each([
+    'env GIT_TERMINAL_PROMPT=0 git merge gate-feature',
+    'sudo git merge gate-feature'
+  ])('checks wrapped git commands: %s', command => {
+    putStamp()
+    expect(verdict(hook(command))).toBeNull()
+  })
+
+  it('allows a merge issued from a cd outside the main repository', () => {
+    invalidateStamp(stampDir)
+    expect(verdict(hook(`cd ${join(tempRoot, 'worktrees')} && git merge ${FEATURE}`))).toBeNull()
+  })
+
+  it('fails closed when git metadata cannot be read', () => {
+    const input = JSON.stringify({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command: `git merge ${FEATURE}` },
+      cwd: tempRoot
+    })
+    const result = spawnSync(process.execPath, [SCRIPT], {
+      input,
+      encoding: 'utf8',
+      timeout: 10000,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: join(tempRoot, 'not-a-repo') }
+    })
+    const output = JSON.parse(result.stdout)
+    expect(output.hookSpecificOutput.permissionDecision).toBe('deny')
+    expect(output.systemMessage).toContain('无法读取 git 仓库元数据')
   })
 
   it('allows maintenance merge commands', () => {

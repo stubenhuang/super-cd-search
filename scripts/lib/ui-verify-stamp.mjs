@@ -8,6 +8,7 @@
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 export const STAMP_FILENAME = 'ui-verify-stamp.json'
 export const STAMP_SCHEMA = 'ui-smoke-stamp/v1'
@@ -97,4 +98,19 @@ export function validateStamp(stamp, { headSha, branch, repoRoot }) {
     return { ok: false, reason: 'repoRoot 与 worktree 不一致' }
   }
   return { ok: true, reason: '' }
+}
+
+/**
+ * `npm run verify:ui` calls --invalidate BEFORE `npm run build`: a build
+ * failure must not leave the previous run's green stamp usable by the gate.
+ * cwd is the npm script's repository root (main repo or worktree).
+ */
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.includes('--invalidate')) {
+    const file = invalidateStamp(resolve(process.cwd(), 'artifacts'))
+    console.log(`[ui-verify-stamp] invalidated ${file}`)
+  } else {
+    console.error('[ui-verify-stamp] usage: --invalidate')
+    process.exitCode = 2
+  }
 }

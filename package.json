@@ -15,7 +15,7 @@
     "test:coverage": "vitest run --coverage",
     "verify:search-urls": "node scripts/verify-search-urls.mjs",
     "check:settings": "node scripts/check-settings-health.mjs",
-    "verify:ui": "npm run build && node scripts/verify-ui.mjs",
+    "verify:ui": "node scripts/lib/ui-verify-stamp.mjs --invalidate && npm run build && node scripts/verify-ui.mjs",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",

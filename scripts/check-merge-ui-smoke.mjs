@@ -24,6 +24,9 @@ const MERGE_OPTIONS_WITH_VALUE = new Set([
   '-m', '-s', '--strategy', '-X', '--strategy-option', '--into-name'
 ])
 const MAINTENANCE = new Set(['--abort', '--continue', '--quit'])
+const WRAPPERS = new Set(['env', 'command', 'sudo', 'nice', 'time', 'nohup'])
+const SHELL_WRAPPERS = new Set(['bash', 'sh', 'zsh', 'eval'])
+const MERGE_LITERAL = /\bgit\s+merge\b/
 
 /** Lightweight lexer: keeps quoted words together, drops the quotes. */
 export function tokenize(segment) {
@@ -48,38 +51,88 @@ export function tokenize(segment) {
 }
 
 /**
- * { kind: 'not-merge' | 'maintenance' | 'merge' | 'unresolvable', ref?, reason? }
+ * { kind: 'not-merge' | 'merge' | 'unresolvable', ref?, reason?, cd? }
  * 'unresolvable' is a recognised merge we cannot map to a pending HEAD, so the
- * caller must fail closed.
+ * caller must fail closed. Every segment is scanned: a second merge (including
+ * an octopus ref or one hidden behind `git merge --abort && ...`) must not be
+ * able to bypass the gate.
  */
 export function parseMergeCommand(command) {
   if (typeof command !== 'string' || !command.trim()) return { kind: 'not-merge' }
+  // Quoted words are not commands; `echo "git merge x"` must stay harmless.
+  const unquoted = command.replace(/"[^"]*"|'[^']*'/g, ' ')
+  const merges = []
+  let cd = ''
+  let sawMerge = false
+  let sawMaintenance = false
+
   for (const raw of command.split(/&&|\|\||;|\||\n/)) {
     const segment = raw.trim().replace(/&\s*$/, '').trim()
     if (!segment) continue
     let tokens = tokenize(segment)
     while (tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0])) tokens = tokens.slice(1)
+    if (tokens[0] === 'cd' && tokens[1]) {
+      cd = tokens[1]
+      continue
+    }
+    // env VAR=... / command / sudo prefixes before the git executable.
+    while (tokens.length && (WRAPPERS.has(tokens[0]) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[0]))) {
+      tokens = tokens.slice(1)
+    }
     if (!tokens.length) continue
-    // Only segments whose first token is git (or /…/git) are candidates.
+    // Inner commands (`bash -c "…"`, `$(…)`) cannot be parsed safely.
+    if (SHELL_WRAPPERS.has(tokens[0]) || /[`$]/.test(segment)) {
+      if (MERGE_LITERAL.test(unquoted) || MERGE_LITERAL.test(segment)) {
+        return { kind: 'unresolvable', reason: '无法安全解析包装的 git merge 命令', cd }
+      }
+      continue
+    }
     if (!(tokens[0] === 'git' || /\/git$/.test(tokens[0]))) continue
     let i = 1
     while (i < tokens.length && tokens[i].startsWith('-')) {
       i += tokens[i] === '-C' || tokens[i] === '-c' ? 2 : 1
     }
     if (tokens[i] !== 'merge') continue
+    sawMerge = true
     i += 1
-    if (i < tokens.length && MAINTENANCE.has(tokens[i])) return { kind: 'maintenance' }
-    while (i < tokens.length && tokens[i].startsWith('-')) {
-      i += MERGE_OPTIONS_WITH_VALUE.has(tokens[i]) ? 2 : 1
+    if (i < tokens.length && MAINTENANCE.has(tokens[i])) {
+      sawMaintenance = true
+      continue
     }
-    const ref = tokens[i]
-    if (!ref) return { kind: 'unresolvable', reason: 'git merge 未指定待合并分支' }
-    if (ref.startsWith('-') || !REF_RE.test(ref) || ref.includes('..')) {
-      return { kind: 'unresolvable', reason: 'git merge 的 ref 含非法字符' }
+    const refs = []
+    while (i < tokens.length) {
+      if (tokens[i].startsWith('-')) {
+        i += MERGE_OPTIONS_WITH_VALUE.has(tokens[i]) ? 2 : 1
+        continue
+      }
+      refs.push(tokens[i])
+      i += 1
     }
-    return { kind: 'merge', ref }
+    if (refs.length === 0) merges.push({ ref: null, reason: 'git merge 未指定待合并分支' })
+    for (const ref of refs) {
+      if (ref.startsWith('-') || !REF_RE.test(ref) || ref.includes('..')) {
+        merges.push({ ref: null, reason: 'git merge 的 ref 含非法字符' })
+      } else {
+        merges.push({ ref, reason: '' })
+      }
+    }
   }
-  return { kind: 'not-merge' }
+
+  if (merges.length === 0) {
+    if (sawMerge && sawMaintenance) return { kind: 'not-merge', cd }
+    // A literal `git merge` we could not attribute to a git segment is
+    // suspicious; fail closed instead of silently allowing a wrapper bypass.
+    if (MERGE_LITERAL.test(unquoted)) {
+      return { kind: 'unresolvable', reason: '命令含 git merge 但无法解析', cd }
+    }
+    return { kind: 'not-merge', cd }
+  }
+  if (merges.length > 1) {
+    return { kind: 'unresolvable', reason: '一次命令中的多个 git merge 不受支持', cd }
+  }
+  const only = merges[0]
+  if (!only.ref) return { kind: 'unresolvable', reason: only.reason, cd }
+  return { kind: 'merge', ref: only.ref, cd }
 }
 
 /** Parse `git worktree list --porcelain` into { worktree, HEAD, branch }[]. */
@@ -116,32 +169,31 @@ function git(root, args) {
   }).trim()
 }
 
-function instruction({ ref, feature, pendingSha, worktreePath, reason = '缺少有效 UI 冒烟凭证' }) {
+function instruction({
+  ref = '<feature>',
+  feature,
+  pendingSha,
+  worktreePath,
+  reason = '缺少有效 UI 冒烟凭证'
+}) {
+  const label = feature || ref
   const where = worktreePath || `../super-cd-search_wt/${feature || ref}`
   const at = pendingSha ? `@${pendingSha.slice(0, 7)}` : ''
-  return `[合并门禁] ${reason}（${feature || ref}${at}）。请按 AGENTS.md「配置安全」完成人工确认（pgrep / env / 用户 Cmd+Q）后，在 ${where} 运行 npm run verify:ui（只用 mock 数据），全绿生成 artifacts/ui-verify-stamp.json 后重试 git merge ${ref}；不允许跳过。`
+  const retry = ref === '<feature>' ? '重试合并命令' : `重试 git merge ${ref}`
+  return `[合并门禁] ${reason}（${label}${at}）。请按 AGENTS.md「配置安全」完成人工确认（pgrep / env / 用户 Cmd+Q）后，在 ${where} 运行 npm run verify:ui（只用 mock 数据），全绿生成 artifacts/ui-verify-stamp.json 后${retry}；不允许跳过。`
 }
 
 /** { mergeSeen, decision: 'allow' | 'deny', message? } */
 export function evaluate(input, env = process.env) {
   if (input?.tool_name !== 'Bash') return { mergeSeen: false, decision: 'allow' }
   const parsed = parseMergeCommand(input?.tool_input?.command)
-  if (parsed.kind === 'not-merge' || parsed.kind === 'maintenance') {
-    return { mergeSeen: false, decision: 'allow' }
-  }
-  const ref = parsed.ref
+  if (parsed.kind === 'not-merge') return { mergeSeen: false, decision: 'allow' }
+  const ref = parsed.ref ?? '<feature>'
   const context = { ref }
-  if (parsed.kind === 'unresolvable') {
-    return {
-      mergeSeen: true,
-      decision: 'deny',
-      message: instruction({ ...context, reason: parsed.reason })
-    }
-  }
-
   const root = resolve(env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd())
-  // The gate only guards the main repository's main branch; everything else
-  // (worktrees, detached HEADs, other repos) is out of scope.
+
+  // Scope check first: only the main repository's main branch is guarded.
+  // A git failure here fails closed (a missing/hung git must not disable the gate).
   let branchOnHead = ''
   try {
     if (git(root, ['rev-parse', '--show-toplevel']) !== resolve(root)) {
@@ -149,9 +201,23 @@ export function evaluate(input, env = process.env) {
     }
     branchOnHead = git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
   } catch {
-    return { mergeSeen: true, decision: 'allow' }
+    return {
+      mergeSeen: true,
+      decision: 'deny',
+      message: instruction({ ...context, reason: '无法读取 git 仓库元数据，按硬拦截处理' })
+    }
   }
   if (branchOnHead !== 'main') return { mergeSeen: true, decision: 'allow' }
+  if (parsed.cd && resolve(root, parsed.cd) !== resolve(root)) {
+    return { mergeSeen: true, decision: 'allow' }
+  }
+  if (parsed.kind === 'unresolvable') {
+    return {
+      mergeSeen: true,
+      decision: 'deny',
+      message: instruction({ ...context, reason: parsed.reason })
+    }
+  }
 
   let pendingSha
   try {
@@ -255,12 +321,16 @@ export function evaluate(input, env = process.env) {
 
 function denyJson(message) {
   return {
-    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' },
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: message
+    },
     systemMessage: message
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let input = null
   try {
     input = JSON.parse(readFileSync(0, 'utf8').slice(0, 1024 * 1024))

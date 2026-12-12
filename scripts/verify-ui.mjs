@@ -104,6 +104,19 @@ try {
   process.exit(2)
 }
 
+/** 本次冒烟构建并启动的提交；finally 写凭证前必须确认 HEAD 未漂移。 */
+let smokeStart
+try {
+  const gitArgs = { encoding: 'utf8', timeout: 5000 }
+  smokeStart = {
+    headSha: execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD'], gitArgs).trim(),
+    branch: execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', '--abbrev-ref', 'HEAD'], gitArgs).trim()
+  }
+} catch (error) {
+  console.error(`${TAG} 无法读取本次冒烟对应的提交，已中止: ${error instanceof Error ? error.message : String(error)}`)
+  process.exit(2)
+}
+
 /**
  * 第 4 条：启动前记录真实配置的 fileSha256 / present / status。
  * 体检通过公共模块以 `--json` 子进程复用 check-settings-health.mjs；
@@ -1883,23 +1896,30 @@ try {
   try {
     if (exitCode === 0 && mockSeeded && isolatedUserDataOk) {
       const gitArgs = { encoding: 'utf8', timeout: 5000 }
-      const headSha = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD'], gitArgs).trim()
-      const branch = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', '--abbrev-ref', 'HEAD'], gitArgs).trim()
+      const currentHead = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD'], gitArgs).trim()
+      if (currentHead !== smokeStart.headSha) {
+        throw new Error('冒烟期间 HEAD 已变化，本次凭证作废')
+      }
       writeStamp(ARTIFACTS_ROOT, buildStamp({
-        headSha,
-        branch,
+        headSha: smokeStart.headSha,
+        branch: smokeStart.branch,
         repoRoot: REPO_ROOT,
         mockDataOnly: mockSeeded,
         isolatedUserDataOk,
         healthOk: !healthChanged,
         checks: { total: results.length, failed: failed.length }
       }))
-      console.log(`${TAG} 合并门禁凭证已写入 artifacts/${STAMP_FILENAME} (${headSha.slice(0, 7)})`)
+      console.log(`${TAG} 合并门禁凭证已写入 artifacts/${STAMP_FILENAME} (${smokeStart.headSha.slice(0, 7)})`)
     } else {
       invalidateStamp(ARTIFACTS_ROOT)
     }
   } catch (error) {
     exitCode = 1
+    try {
+      invalidateStamp(ARTIFACTS_ROOT)
+    } catch {
+      // 作废失败不掩盖原始错误；顶层下次启动仍会作废。
+    }
     console.error(`${TAG} 冒烟凭证写入失败，按失败处理: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
