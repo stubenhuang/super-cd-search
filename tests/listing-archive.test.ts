@@ -54,6 +54,7 @@ beforeEach(() => {
     { field_name: '编号', is_primary: true, type: 1 },
     { field_name: 'resultsJson', is_primary: false, type: 1 },
     { field_name: '已上架', is_primary: false, type: 7 },
+    { field_name: '数量', is_primary: false, type: 2 },
     { field_name: '最后更新时间', is_primary: false, type: 2 }
   ])
 })
@@ -163,15 +164,15 @@ describe('parseArchiveRecords', () => {
 
   it('reads manual prices and 最后更新时间, sorting by the effective time', () => {
     const rows = parseArchiveRecords([
-      record('A', { '编号': 'A', priceCNY: '88.5', priceUSD: 12, '最后更新时间': '1700000000000' }, 1_600_000_000_000),
-      record('B', { '编号': 'B', priceCNY: [{ text: '99' }], priceUSD: 'bad', '最后更新时间': null }, 1_650_000_000_000),
-      record('C', { '编号': 'C', priceCNY: -1, priceUSD: Number.NaN, '最后更新时间': 'oops' }, 1_500_000_000_000)
+      record('A', { '编号': 'A', priceCNY: '88.5', priceUSD: 12, '数量': 5, '最后更新时间': '1700000000000' }, 1_600_000_000_000),
+      record('B', { '编号': 'B', priceCNY: [{ text: '99' }], priceUSD: 'bad', '数量': [{ text: '7' }], '最后更新时间': null }, 1_650_000_000_000),
+      record('C', { '编号': 'C', priceCNY: -1, priceUSD: Number.NaN, '数量': -1, '最后更新时间': 'oops' }, 1_500_000_000_000)
     ])
     expect(rows.map(row => row.catalogNumber)).toEqual(['C', 'B', 'A'])
     // A's stamped time (1700...) wins over its creation time (1600...).
-    expect(rows[2]).toMatchObject({ priceCNY: 88.5, priceUSD: 12, lastUpdated: 1_700_000_000_000 })
-    expect(rows[1]).toMatchObject({ priceCNY: 99, priceUSD: null, lastUpdated: null })
-    expect(rows[0]).toMatchObject({ priceCNY: null, priceUSD: null, lastUpdated: null })
+    expect(rows[2]).toMatchObject({ priceCNY: 88.5, priceUSD: 12, quantity: 5, lastUpdated: 1_700_000_000_000 })
+    expect(rows[1]).toMatchObject({ priceCNY: 99, priceUSD: null, quantity: 7, lastUpdated: null })
+    expect(rows[0]).toMatchObject({ priceCNY: null, priceUSD: null, quantity: null, lastUpdated: null })
   })
 
   it('restores attachment covers, 品相 and 库存位置 for not_found rows', () => {
@@ -249,6 +250,8 @@ describe('loadListingArchive', () => {
       automaticFields: true,
       fieldNames: expect.arrayContaining(['编号', '已上架', '最后更新时间'])
     }))
+    const fieldNames = mockListRecords.mock.calls[0][1].fieldNames as string[]
+    expect(fieldNames).not.toContain('数量')
   })
 
   it('degrades to an error status when the API fails', async () => {

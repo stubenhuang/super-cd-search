@@ -10,6 +10,7 @@ import {
   FEISHU_PRIMARY_FIELD,
   FEISHU_PRICE_CNY_FIELD,
   FEISHU_PRICE_USD_FIELD,
+  FEISHU_QUANTITY_FIELD,
   FEISHU_RESULTS_FIELD,
   type FeishuRecordFields,
   type FeishuSyncPayload,
@@ -239,9 +240,9 @@ export async function doSync(
         decision = await decideImageValue(imageContext, url, FEISHU_IMAGE_FIELD, imageType)
       }
       const fields = applyImageDecision(base, FEISHU_IMAGE_FIELD, decision)
-      // A hand-created price column may still be text; Feishu rejects a number
+      // A hand-created number column may still be text; Feishu rejects a number
       // there, so downgrade the value rather than failing the whole 入库.
-      for (const name of [FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD]) {
+      for (const name of [FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, FEISHU_QUANTITY_FIELD]) {
         const value = fields[name]
         if (types.get(name) !== FEISHU_FIELD_TYPE_NUMBER && typeof value === 'number') {
           fields[name] = String(value)

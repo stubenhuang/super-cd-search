@@ -23,7 +23,7 @@ export const FEISHU_PRIMARY_FIELD = '编号'
 
 /**
  * Columns written for each catalog number. `coverUrl` holds an image
- * attachment; the price columns are numbers; `resultsJson` is the
+ * attachment; the price and 数量 columns are numbers; `resultsJson` is the
  * machine-readable archive of QueryResult[] used by the listing page and by
  * later searches. Everything else stays multi-line text.
  */
@@ -46,6 +46,7 @@ export const FEISHU_FIELDS = [
   'priceCNY',
   'priceUSD',
   '库存位置',
+  '数量',
   '最后更新时间'
 ] as const
 
@@ -73,6 +74,11 @@ export const FEISHU_PRICE_USD_FIELD = 'priceUSD'
 export const FEISHU_STOCK_LOCATION_FIELD = '库存位置'
 /** Product condition, edited in the 入库 dialog and auto-created on first write. */
 export const FEISHU_CONDITION_FIELD = '品相'
+/**
+ * Item count, edited in the 入库 dialog and auto-created on first write as a
+ * number column (type 2). An absent value leaves the stored cell untouched.
+ */
+export const FEISHU_QUANTITY_FIELD = '数量'
 
 /**
  * Renderer -> main payload for a locally chosen image. The base64 bytes live
@@ -124,7 +130,7 @@ export const LISTING_SUMMARY_FIELDS: readonly string[] = [
 export const LISTING_DETAIL_FIELDS: readonly string[] = [
   ...LISTING_SUMMARY_FIELDS,
   'label', 'format', 'country', 'released', 'genre',
-  FEISHU_CONDITION_FIELD, FEISHU_STOCK_LOCATION_FIELD,
+  FEISHU_CONDITION_FIELD, FEISHU_STOCK_LOCATION_FIELD, FEISHU_QUANTITY_FIELD,
   FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, FEISHU_RESULTS_FIELD
 ]
 
@@ -139,6 +145,7 @@ export function aggregateFieldTypes(): Record<string, number> {
     [FEISHU_IMAGE_FIELD]: FEISHU_FIELD_TYPE_ATTACHMENT,
     [FEISHU_PRICE_CNY_FIELD]: FEISHU_FIELD_TYPE_NUMBER,
     [FEISHU_PRICE_USD_FIELD]: FEISHU_FIELD_TYPE_NUMBER,
+    [FEISHU_QUANTITY_FIELD]: FEISHU_FIELD_TYPE_NUMBER,
     [FEISHU_LAST_UPDATED_FIELD]: FEISHU_FIELD_TYPE_NUMBER
   }
 }
@@ -217,6 +224,8 @@ export interface FeishuManualFields {
   localImage?: FeishuLocalImage | FeishuLocalImageRef | null
   /** 品相; empty/undefined leaves an existing Feishu value untouched. */
   condition?: string
+  /** 数量; undefined/null leaves an existing Feishu value untouched. */
+  quantity?: number | null
   priceCNY: number | null
   priceUSD: number | null
   /** Single-line stock location; undefined leaves an existing value untouched. */
@@ -259,6 +268,7 @@ export interface FeishuRecordSnapshotFields {
   genre?: string
   priceCNY?: number | null
   priceUSD?: number | null
+  quantity?: number | null
   stockLocation?: string
   condition?: string
 }

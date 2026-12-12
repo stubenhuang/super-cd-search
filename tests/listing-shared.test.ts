@@ -6,6 +6,7 @@ import {
   discogsReleaseUrl,
   emptyBrowserState,
   filterArchivedListings,
+  formatListingQuantity,
   formatListingTime,
   isAllowedListingUrl,
   listingMatchesQuery,
@@ -61,6 +62,7 @@ function item(extra: Partial<ArchivedListing> = {}): ArchivedListing {
     createdAt: null,
     priceCNY: 88,
     priceUSD: 12.5,
+    quantity: 3,
     lastUpdated: null,
     listed: false,
     recordId: 'rec-1',
@@ -256,6 +258,10 @@ describe('listing copy helpers', () => {
     // Prices must not leak into the marketplace description.
     expect(detail).not.toContain('参考价格')
     expect(detail).not.toContain('¥70.00')
+    // 数量 is a read-only left-panel row, never part of 复制详情.
+    expect(buildListingDetailText({
+      item: item({ quantity: 9 }), currency: 'CNY', rate: 7
+    })).toEqual(detail)
 
     // 参考价格 now comes from the two manual Feishu columns, not platform rows.
     expect(buildListingReferencePrices(target).map(line => [line.key, line.text])).toEqual([
@@ -264,6 +270,20 @@ describe('listing copy helpers', () => {
     ])
     expect(formatReferencePrice(null, 'CNY')).toBe('—')
     expect(formatReferencePrice(Number.NaN, 'USD')).toBe('—')
+  })
+})
+
+describe('formatListingQuantity', () => {
+  it('shows finite non-negative counts verbatim, including 0', () => {
+    expect(formatListingQuantity(0)).toBe('0')
+    expect(formatListingQuantity(3)).toBe('3')
+    expect(formatListingQuantity(12.5)).toBe('12.5')
+  })
+
+  it('hides missing, malformed and negative legacy cells', () => {
+    for (const value of [null, undefined, NaN, Infinity, -1, '3', { text: '3' }]) {
+      expect(formatListingQuantity(value)).toBeNull()
+    }
   })
 })
 

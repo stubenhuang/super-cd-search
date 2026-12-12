@@ -7,6 +7,7 @@ import {
   FEISHU_PRIMARY_FIELD,
   FEISHU_PRICE_CNY_FIELD,
   FEISHU_PRICE_USD_FIELD,
+  FEISHU_QUANTITY_FIELD,
   FEISHU_RESULTS_FIELD,
   FEISHU_STOCK_LOCATION_FIELD,
   LISTING_SUMMARY_FIELDS,
@@ -100,7 +101,7 @@ function cellNumber(raw: unknown): number | null {
 
 /**
  * Parse one 汇总表 row. Columns written by 入库 (name / artist / the five
- * detail fields / prices / 品相 / 库存位置 / coverUrl attachment) are
+ * detail fields / prices / 数量 / 品相 / 库存位置 / coverUrl attachment) are
  * authoritative for display; resultsJson is the scraper archive used for the
  * platform results and as a fallback for legacy rows written before those
  * columns existed. `includeResults:false` skips that expensive JSON entirely,
@@ -168,6 +169,7 @@ export function parseArchiveRecordCore(
     // 入库-stamped update time. Anything malformed degrades to null.
     priceCNY: cellNumber(fields[FEISHU_PRICE_CNY_FIELD]),
     priceUSD: cellNumber(fields[FEISHU_PRICE_USD_FIELD]),
+    quantity: cellNumber(fields[FEISHU_QUANTITY_FIELD]),
     lastUpdated: cellNumber(fields[FEISHU_LAST_UPDATED_FIELD]),
     listed: parseListedFlag(fields[FEISHU_LISTED_FIELD]),
     recordId: record.record_id || null

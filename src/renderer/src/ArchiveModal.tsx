@@ -22,6 +22,8 @@ import {
   buildInitialForm,
   collectImageCandidates,
   formatArchiveCopyText,
+  isValidPriceInput,
+  isValidQuantityInput,
   toManualFields,
   validateArchiveForm,
   type ArchiveFormValues
@@ -263,7 +265,7 @@ export function ArchiveModal({
     return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [isOpen, onClose, preview, closePreview])
 
-  const setField = useCallback((key: 'name' | 'artist' | 'condition' | 'priceCNY' | 'priceUSD' | 'stockLocation', value: string) => {
+  const setField = useCallback((key: 'name' | 'artist' | 'condition' | 'priceCNY' | 'priceUSD' | 'quantity' | 'stockLocation', value: string) => {
     applyForm(prev => ({
       ...prev,
       [key]: value,
@@ -399,7 +401,11 @@ export function ArchiveModal({
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current) return
     if (!validateArchiveForm(form)) {
-      setError(t('archive.invalidPrice'))
+      setError(t(
+        isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD)
+          ? 'archive.invalidQuantity'
+          : 'archive.invalidPrice'
+      ))
       return
     }
     submittingRef.current = true
@@ -562,6 +568,17 @@ export function ArchiveModal({
                 value={form.priceUSD}
                 onChange={e => setField('priceUSD', e.target.value)}
                 placeholder="0.00"
+              />
+            </label>
+            <label className="archive-field archive-quantity-field">
+              <span>{t('archive.quantity')}</span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={form.quantity}
+                onChange={e => setField('quantity', e.target.value)}
+                placeholder="1"
               />
             </label>
             <label className="archive-field archive-field-wide">

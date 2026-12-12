@@ -38,11 +38,12 @@ function details(partial: Partial<CDDetails> = {}): CDDetails {
 describe('column set and label maps', () => {
   it('uses the Feishu 汇总表 column set and order verbatim', () => {
     expect(SUMMARY_COLUMNS).toEqual(FEISHU_FIELDS)
-    expect(SUMMARY_COLUMNS).toHaveLength(19)
+    expect(SUMMARY_COLUMNS).toHaveLength(20)
   })
 
   it('labels every Feishu column and all four statuses', () => {
     expect(Object.keys(SUMMARY_COLUMN_LABEL_KEYS).sort()).toEqual([...FEISHU_FIELDS].sort())
+    expect(SUMMARY_COLUMN_LABEL_KEYS['数量']).toBe('archive.quantity')
     const statuses: QueryStatus[] = ['found', 'not_found', 'error', 'challenge']
     expect(Object.keys(STATUS_LABEL_KEYS).sort()).toEqual([...statuses].sort())
   })

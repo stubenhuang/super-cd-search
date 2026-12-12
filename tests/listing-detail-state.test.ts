@@ -47,7 +47,7 @@ describe('mergeListingDetail', () => {
     const item = emptyListingDetail(summary())
     expect(item).toMatchObject({
       catalogNumber: 'A-1', results: [], condition: null,
-      priceCNY: null, priceUSD: null
+      priceCNY: null, priceUSD: null, quantity: null
     })
     expect(item.details.label).toBeNull()
   })
@@ -60,5 +60,10 @@ describe('mergeListingDetail', () => {
       listed: true, coverFileToken: 'tok_2', recordId: 'rec-2'
     })
     expect(merged.details).toEqual(base.details)
+  })
+
+  it('keeps 数量 from the full detail row', () => {
+    const base = mergeListingDetail(summary(), null) as ArchivedListing
+    expect(mergeListingDetail(summary(), { ...base, quantity: 9 }).quantity).toBe(9)
   })
 })

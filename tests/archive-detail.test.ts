@@ -65,6 +65,11 @@ describe('readListingDetail', () => {
     expect(first.item).toMatchObject({ catalogNumber: 'A-1', name: 'Name', createdAt: 1000 })
     expect(first.item?.details).toBeDefined()
     expect(first.item?.results).toEqual([])
+    expect(mockFindRecord).toHaveBeenCalledWith(
+      expect.anything(), 'A-1', expect.objectContaining({
+        fieldNames: expect.arrayContaining(['数量']), automaticFields: true
+      })
+    )
     expect(mockFindRecord).toHaveBeenCalledTimes(1)
     expect((await readListingDetail('A-1')).status).toBe('ok')
     expect(mockFindRecord).toHaveBeenCalledTimes(1)

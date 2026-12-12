@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 import type { ArchivedListing } from './electron-api'
 import { DETAIL_KEYS, DETAIL_TEXT_MISSING } from '../../shared/details'
+import { formatListingQuantity } from '../../shared/listing'
 import {
   buildListingCopyValue,
   buildListingDetailText,
@@ -59,6 +60,7 @@ export function ListingDetailDrawer({
     [item]
   )
   const prices = useMemo(() => buildListingReferencePrices(item), [item])
+  const quantityText = formatListingQuantity(item.quantity)
 
   const copy = useCallback(async (text: string) => {
     // Never copy placeholder detail values while the real row is missing.
@@ -161,6 +163,12 @@ export function ListingDetailDrawer({
             {item.stockLocation || DETAIL_TEXT_MISSING}
           </span>
         </button>
+        <div className="listing-detail-field listing-quantity-row">
+          <span>{t('archive.quantity')}</span>
+          <span className={quantityText === null ? 'missing' : ''}>
+            {quantityText ?? DETAIL_TEXT_MISSING}
+          </span>
+        </div>
       </div>
 
       <h4>{t('listing.detail.price')}</h4>

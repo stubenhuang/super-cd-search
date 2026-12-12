@@ -12,6 +12,7 @@ import {
   FEISHU_PRICE_USD_FIELD,
   FEISHU_STOCK_LOCATION_FIELD,
   FEISHU_CONDITION_FIELD,
+  FEISHU_QUANTITY_FIELD,
   FEISHU_LAST_UPDATED_FIELD,
   type FeishuRecordFields,
   type FeishuRecordSnapshot,
@@ -70,13 +71,14 @@ export function toRecordSnapshot(raw: Record<string, unknown> | undefined): Feis
   const text = (key: string): string => parsePrimaryFieldText(raw[key])
   const number = (key: string): number | null => {
     const value = raw[key]
-    if (typeof value === 'number' && Number.isFinite(value)) return value
-    if (typeof value === 'string' && value.trim().length > 0) {
-      const parsed = Number(value.trim())
-      if (Number.isFinite(parsed)) return parsed
-    }
-    return null
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null
+    // A legacy text column arrives as segments or an array of strings instead.
+    const text = typeof value === 'string' ? value : parsePrimaryFieldText(value)
+    if (text.trim().length === 0) return null
+    const parsed = Number(text.trim())
+    return Number.isFinite(parsed) ? parsed : null
   }
+  const quantity = number(FEISHU_QUANTITY_FIELD)
   const fields: FeishuRecordSnapshotFields = {
     name: text('name'),
     artist: text('artist'),
@@ -87,6 +89,7 @@ export function toRecordSnapshot(raw: Record<string, unknown> | undefined): Feis
     genre: text('genre'),
     priceCNY: number(FEISHU_PRICE_CNY_FIELD),
     priceUSD: number(FEISHU_PRICE_USD_FIELD),
+    quantity: quantity !== null && quantity >= 0 ? quantity : null,
     stockLocation: text(FEISHU_STOCK_LOCATION_FIELD),
     condition: text(FEISHU_CONDITION_FIELD)
   }
@@ -161,6 +164,7 @@ export function buildFeishuFields(
   if (manual) {
     putNumberField(fields, FEISHU_PRICE_CNY_FIELD, manual.priceCNY)
     putNumberField(fields, FEISHU_PRICE_USD_FIELD, manual.priceUSD)
+    putNumberField(fields, FEISHU_QUANTITY_FIELD, manual.quantity)
     // Optional: the dialog only sends these when the user (or a default
     // location) actually changed them, so untouched Feishu values survive.
     putField(fields, FEISHU_STOCK_LOCATION_FIELD, manual.stockLocation)

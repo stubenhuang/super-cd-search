@@ -378,6 +378,7 @@ describe('syncToFeishu image decisions', () => {
           coverUrl: 17,
           priceCNY: 2,
           priceUSD: 2,
+          '数量': 2,
           [FEISHU_LISTED_FIELD]: FEISHU_FIELD_TYPE_CHECKBOX
         })
       })
@@ -401,7 +402,7 @@ describe('syncToFeishu image decisions', () => {
   })
 })
 
-describe('manual 入库 price columns', () => {
+describe('manual 入库 number columns', () => {
   const manual = {
     name: 'Edited',
     artist: 'Artist',
@@ -409,28 +410,42 @@ describe('manual 入库 price columns', () => {
     coverUrl: null,
     priceCNY: 88.5,
     priceUSD: 12.25,
+    quantity: 3,
     stockLocation: 'A-1'
   }
 
   it('writes numbers into number columns and the stock text as-is', async () => {
     setSetting('feishu', CONFIG)
-    mockEnsureFields.mockResolvedValue(new Map([['priceCNY', 2], ['priceUSD', 2], ['coverUrl', 17]]))
+    mockEnsureFields.mockResolvedValue(new Map([['priceCNY', 2], ['priceUSD', 2], ['数量', 2], ['coverUrl', 17]]))
     const result = await syncToFeishu({ rows: [{ ...oneRow('A'), manual }] })
     expect(result.status).toBe('ok')
     const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, unknown>>
     expect(created[0].priceCNY).toBe(88.5)
     expect(created[0].priceUSD).toBe(12.25)
+    expect(created[0]['数量']).toBe(3)
     expect(created[0]['库存位置']).toBe('A-1')
   })
 
   it('downgrades a number to text when a legacy column is still text', async () => {
     setSetting('feishu', CONFIG)
-    mockEnsureFields.mockResolvedValue(new Map([['priceCNY', 1], ['priceUSD', 2]]))
+    mockEnsureFields.mockResolvedValue(new Map([['priceCNY', 1], ['priceUSD', 2], ['数量', 1]]))
     const result = await syncToFeishu({ rows: [{ ...oneRow('A'), manual }] })
     expect(result.status).toBe('ok')
     const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, unknown>>
     expect(created[0].priceCNY).toBe('88.5')
     expect(created[0].priceUSD).toBe(12.25)
+    expect(created[0]['数量']).toBe('3')
+  })
+
+  it('does not write 数量 when the dialog left it empty', async () => {
+    setSetting('feishu', CONFIG)
+    mockEnsureFields.mockResolvedValue(new Map([['数量', 2]]))
+    const result = await syncToFeishu({
+      rows: [{ ...oneRow('A'), manual: { ...manual, quantity: undefined } }]
+    })
+    expect(result.status).toBe('ok')
+    const created = mockBatchCreate.mock.calls[0][1] as Array<Record<string, unknown>>
+    expect(created[0]).not.toHaveProperty('数量')
   })
 })
 

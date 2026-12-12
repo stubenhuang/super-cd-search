@@ -41,6 +41,7 @@ export const SUMMARY_COLUMN_LABEL_KEYS: Record<FeishuFieldName, TranslationKey> 
   priceCNY: 'summary.priceCNY',
   priceUSD: 'summary.priceUSD',
   '库存位置': 'summary.stockLocation',
+  '数量': 'archive.quantity',
   '最后更新时间': 'listing.time.title'
 }
 
