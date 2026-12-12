@@ -1,6 +1,7 @@
 import type { Platform, QueryResult, RawItem, RawItemValue } from '../../shared/types'
 import { DISCOGS_WEB_ORIGIN, PLATFORMS } from '../../shared/platforms'
 import { platformTableImageColumn } from '../../shared/feishu'
+import { isOpenableExternalUrl, isSafeExternalUrl } from '../../shared/url-safety'
 import type { TranslationKey } from './i18n'
 
 /**
@@ -13,8 +14,6 @@ export const DEFAULT_DETAIL_ROWS = 8
 export const MAX_DETAIL_ROWS = 50
 export const DETAIL_ROWS_CHUNK = MAX_DETAIL_ROWS - DEFAULT_DETAIL_ROWS
 
-/** External-link protocols accepted by the main process (src/main/security/urls.ts). */
-const SAFE_PROTOCOLS = new Set(['http:', 'https:'])
 const ISO_CURRENCY = /^[A-Za-z]{3}$/
 
 /**
@@ -114,17 +113,12 @@ export function detailColumns(platform: Platform): readonly DetailColumn[] {
 }
 
 /**
- * Whether a raw value is an absolute http(s) URL that can be handed to
- * `openExternal` (mirrors `isSafeExternalUrl` in src/main/security/urls.ts).
- * Relative paths such as Discogs `uri` values are deliberately rejected.
+ * Whether a raw value is an absolute http(s) URL (shared with the main
+ * process's external-link guard in src/shared/url-safety.ts). Relative paths
+ * such as Discogs `uri` values are deliberately rejected.
  */
 export function isSafeLink(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 4096) return false
-  try {
-    return SAFE_PROTOCOLS.has(new URL(value).protocol)
-  } catch {
-    return false
-  }
+  return isSafeExternalUrl(value)
 }
 
 /** Human-readable cell text for a scalar raw value. */
@@ -151,7 +145,7 @@ export function firstRawValue(item: RawItem, keys?: readonly string[]): RawItemV
 
 export function detailImageUrl(item: RawItem, col: DetailColumn): string | null {
   const value = firstRawValue(item, col.keys)
-  return isSafeLink(value) ? value : null
+  return isOpenableExternalUrl(value) ? value : null
 }
 
 function numericPrice(value: RawItemValue | null): number | null {
@@ -194,13 +188,14 @@ export function resolveDetailLink(value: unknown, origin?: string): string | nul
   if (isSafeLink(value)) {
     try {
       const url = new URL(value)
+      if (url.username || url.password) return null
       if (origin) {
-        if (url.hostname.toLowerCase() !== new URL(origin).hostname.toLowerCase()) return null
         // Discogs links always use https, even if an old cache row says http.
         if (url.protocol === 'http:') url.protocol = 'https:'
+        if (url.origin !== new URL(origin).origin) return null
       }
       // Return the canonical href so the anchor and openExternal agree.
-      return isSafeLink(url.href) ? url.href : null
+      return isOpenableExternalUrl(url.href) ? url.href : null
     } catch {
       return null
     }
@@ -210,7 +205,7 @@ export function resolveDetailLink(value: unknown, origin?: string): string | nul
   try {
     const resolved = new URL(value, origin)
     if (resolved.origin !== origin) return null
-    return isSafeLink(resolved.href) ? resolved.href : null
+    return isOpenableExternalUrl(resolved.href) ? resolved.href : null
   } catch {
     return null
   }

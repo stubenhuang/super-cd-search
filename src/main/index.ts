@@ -22,7 +22,7 @@ import { registerLanIpc } from './ipc/lan'
 import { applyLanServer, closeLanServer } from './lan'
 import { initCachePersistence, flushCacheToDisk } from './queries/cache'
 import { prewarmExchangeRates } from './currency'
-import { isAllowedRendererNavigation, isOpenableExternalUrl, isSafeExternalUrl } from './security/urls'
+import { isAllowedRendererNavigation, isOpenableExternalUrl } from './security/urls'
 import { TITLE_BAR_OVERLAY_COLORS, TITLE_BAR_OVERLAY_HEIGHT } from '../shared/theme'
 import { LEGACY_SMART_SEARCH_SITES } from '../shared/smart-search'
 import { errorMessage } from '../shared/utils'
@@ -72,11 +72,11 @@ function createWindow() {
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (isAllowedRendererNavigation(url, VITE_DEV_SERVER_URL)) return
     event.preventDefault()
-    if (isSafeExternalUrl(url)) void shell.openExternal(url)
+    if (isOpenableExternalUrl(url)) void shell.openExternal(url)
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isSafeExternalUrl(url)) void shell.openExternal(url)
+    if (isOpenableExternalUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
 

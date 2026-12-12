@@ -232,10 +232,11 @@ describe('detailImageUrl', () => {
     expect(detailImageUrl({ cover_image: 'http://img.discogs.com/a.jpg' }, image)).toBe('http://img.discogs.com/a.jpg')
   })
 
-  it('rejects empty, relative, unsafe and over-long values', () => {
+  it('rejects empty, relative, unsafe, private and over-long values', () => {
     expect(detailImageUrl({ cover_image: '' }, image)).toBeNull()
     expect(detailImageUrl({ cover_image: '/a.jpg' }, image)).toBeNull()
     expect(detailImageUrl({ cover_image: 'javascript:alert(1)' }, image)).toBeNull()
+    expect(detailImageUrl({ cover_image: 'http://192.168.1.4/a.jpg' }, image)).toBeNull()
     expect(detailImageUrl({ cover_image: `https://example.com/${'x'.repeat(4096)}` }, image)).toBeNull()
     expect(detailImageUrl({}, image)).toBeNull()
   })
@@ -301,6 +302,13 @@ describe('resolveDetailLink / detailLink', () => {
   it('rejects protocol-relative, foreign, unsafe and malformed values', () => {
     expect(resolveDetailLink('//evil.com/x', origin)).toBeNull()
     expect(resolveDetailLink('https://evil.com/x', origin)).toBeNull()
+    expect(resolveDetailLink('https://www.discogs.com:8443/release/1', origin)).toBeNull()
+    // The default http port is normalized away before the protocol upgrade.
+    expect(resolveDetailLink('http://www.discogs.com:80/release/1', origin))
+      .toBe('https://www.discogs.com/release/1')
+    expect(resolveDetailLink('https://user:pw@www.discogs.com/release/1', origin)).toBeNull()
+    expect(resolveDetailLink('http://192.168.1.4:8080/admin')).toBeNull()
+    expect(resolveDetailLink('https://user:pw@shop.example/x')).toBeNull()
     expect(resolveDetailLink('javascript:alert(1)', origin)).toBeNull()
     expect(resolveDetailLink('/a b', origin)).toBeNull()
     expect(resolveDetailLink('/a\\b', origin)).toBeNull()
