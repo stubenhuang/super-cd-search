@@ -5,6 +5,8 @@
 - 主仓库停在 `main`（无 `master`）。新需求一律在 worktree 开发。
 - 新建：`git worktree add ../super-cd-search_wt/<feature> -b <feature>`；worktree 无 `node_modules` 时先软链，否则 `pretest` / `pretypecheck` 的 wasm 生成会失败。
 - 在 worktree 内开发、提交、验证（`npm run typecheck` / `npm test`，两者独立，CI 不代跑），再合并回 `main`。
+- 合并回 `main` 前调用 `code-review` skill 审查改动：显式指定分支与深度（如 `/code-review <feature> --max-findings default`），以 `AGENTS.md` 为约定清单（本仓库无 `CLAUDE.md`，skill 不会自动检查它）；勿用裸调用，默认 base `origin/HEAD` 可能滞后于本地 `main` 而审查到空 diff。
+- 修复审查发现的问题后重跑 `npm run typecheck` / `npm test` 并对最终 HEAD 复审，确认审查、验证与待合并的是同一个提交，再合并。
 - 收尾：`git worktree remove ../super-cd-search_wt/<feature>`；用 `git worktree list` 查看。
 - 此路径与 `EnterWorktree` 默认的 `.claude/worktrees/` 不同；用该工具时须显式指定路径。
 - 主仓库未提交改动保持原样，不动。
