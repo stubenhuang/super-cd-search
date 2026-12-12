@@ -17,12 +17,17 @@ function Clean {
 
 switch ($Command.ToLower()) {
     "fresh" {
+        node scripts/check-dev-launch.mjs before
+        if ($LASTEXITCODE -ne 0) { Error "配置安全守卫未通过，已取消启动" }
+        Write-Host "[WARN] 守卫检查通过 ≠ 隔离生效：dev 路径 --user-data-dir 不生效，启动前请人工确认（docs/dev-launch-safety.md）"
         Clean
         Info "Building app..."
         npm run build
         if ($LASTEXITCODE -ne 0) { Error "Build failed" }
         Info "Starting dev server..."
         npm run dev
+        node scripts/check-dev-launch.mjs after
+        if ($LASTEXITCODE -ne 0) { Error "真实配置发生变化，已停止；按 AGENTS.md 恢复流程人工介入" }
     }
     "win" {
         Clean

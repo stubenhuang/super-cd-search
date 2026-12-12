@@ -14,6 +14,12 @@ PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_DIR"
 
 cmd_fresh() {
+  info "配置安全守卫（只读检查）..."
+  if ! node scripts/check-dev-launch.mjs before; then
+    error "配置安全守卫未通过，已取消启动"
+  fi
+  warn "守卫检查通过 ≠ 隔离生效：dev 路径 --user-data-dir 不生效，启动前请人工确认（docs/dev-launch-safety.md）"
+
   info "Cleaning build artifacts..."
   rm -rf out/ release/
 
@@ -23,7 +29,16 @@ cmd_fresh() {
   info "Starting dev server..."
   # 强制应用 DEBUG 日志：第一个 -- 是 npm 的参数分隔符，第二个 -- 让 electron-vite
   # 把后续参数透传给 Electron 主进程的 process.argv（cliLogLevel 读取）。
+  # 守卫只做启动前后比对；dev 编排下隔离参数不生效，详见 docs/dev-launch-safety.md。
+  set +e
   npm run dev -- -- --log-level=debug
+  dev_status=$?
+  set -e
+
+  if ! node scripts/check-dev-launch.mjs after; then
+    error "真实配置发生变化，已停止；按 AGENTS.md 恢复流程人工介入"
+  fi
+  return "$dev_status"
 }
 
 cmd_mac() {
