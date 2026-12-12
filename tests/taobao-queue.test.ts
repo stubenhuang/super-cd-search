@@ -288,3 +288,127 @@ describe('phase-one barrier', () => {
     q.endPhaseOne()
   })
 })
+
+describe('batch circuit', () => {
+  it('rejects pending jobs and short-circuits new ones after a skip', async () => {
+    const q = await freshQueue()
+    let release: () => void = () => {}
+    const first = q.enqueueTaobaoJob(() => new Promise<string>(resolve => { release = () => resolve('first') }))
+    const run = vi.fn(async () => 'second')
+    const second = q.enqueueTaobaoJob(run, undefined, 'CAT-2')
+    const rejection = expect(second).rejects.toMatchObject({
+      name: 'TaobaoChallengeError', message: '已跳过淘宝验证'
+    })
+    await flush()
+
+    q.blockTaobaoQueue('cancelled', '已跳过淘宝验证')
+    expect(q.isTaobaoQueueBlocked()).toBe(true)
+    expect(q.taobaoQueueState()).toEqual({ pending: 0, active: true, paused: false, phaseOne: 0 })
+    await rejection
+    expect(run).not.toHaveBeenCalled()
+    await expect(q.enqueueTaobaoJob(async () => 'third'))
+      .rejects.toMatchObject({ name: 'TaobaoChallengeError', message: '已跳过淘宝验证' })
+
+    // finalize() always resumes; the circuit must still hold the remaining jobs.
+    q.resumeTaobaoQueue()
+    expect(q.isTaobaoQueueBlocked()).toBe(true)
+    release()
+    expect(await first).toBe('first')
+  })
+
+  it('rejects a job waiting in the prologue when the circuit trips', async () => {
+    const q = await freshQueue()
+    q.pauseTaobaoQueue()
+    const run = vi.fn(async () => 'never')
+    const job = q.enqueueTaobaoJob(run)
+    await flush()
+
+    q.blockTaobaoQueue('timeout', '等待淘宝验证超时，本次搜索跳过')
+    q.resumeTaobaoQueue()
+
+    await expect(job).rejects.toMatchObject({
+      name: 'TaobaoChallengeError', message: '等待淘宝验证超时，本次搜索跳过'
+    })
+    expect(run).not.toHaveBeenCalled()
+    expect(q.taobaoQueueState()).toEqual({ pending: 0, active: false, paused: false, phaseOne: 0 })
+  })
+
+  it('only a fresh batch resets the circuit', async () => {
+    const q = await freshQueue()
+    q.blockTaobaoQueue('cancelled')
+    expect(q.isTaobaoQueueBlocked()).toBe(true)
+    q.drainTaobaoQueue('batch-end')
+    expect(q.isTaobaoQueueBlocked()).toBe(true)
+
+    q.beginTaobaoBatch()
+    expect(q.isTaobaoQueueBlocked()).toBe(false)
+    await expect(q.enqueueTaobaoJob(async () => 'next')).resolves.toBe('next')
+    expect(q.taobaoQueueState()).toEqual({ pending: 0, active: false, paused: false, phaseOne: 0 })
+  })
+
+  it('keeps the first skip message on repeated blocks', async () => {
+    const q = await freshQueue()
+    q.blockTaobaoQueue('cancelled', '已跳过淘宝验证')
+    q.blockTaobaoQueue('timeout', '等待淘宝验证超时')
+    expect(mockLogger.info).toHaveBeenCalledWith('taobao.queue', 'queue blocked for batch', {
+      reason: 'cancelled', count: 0
+    })
+    expect(mockLogger.info).toHaveBeenCalledTimes(1)
+    await expect(q.enqueueTaobaoJob(async () => 'next'))
+      .rejects.toMatchObject({ message: '已跳过淘宝验证' })
+  })
+
+  it('exposes the active catalog only while its job runs', async () => {
+    const q = await freshQueue()
+    let seen: string | null = 'unset'
+    let release: () => void = () => {}
+    const first = q.enqueueTaobaoJob(
+      () => new Promise<string>(resolve => { release = () => resolve('first') }),
+      undefined, 'CAT-1'
+    )
+    const second = q.enqueueTaobaoJob(async () => {
+      seen = q.currentTaobaoCatalog()
+      return 'second'
+    }, undefined, 'CAT-2')
+    await flush()
+    expect(q.currentTaobaoCatalog()).toBe('CAT-1')
+
+    release()
+    expect(await first).toBe('first')
+    expect(await second).toBe('second')
+    expect(seen).toBe('CAT-2')
+    expect(q.currentTaobaoCatalog()).toBeNull()
+  })
+
+  it('releases a phase-one prologue job promptly when the circuit trips', async () => {
+    const q = await freshQueue()
+    q.beginPhaseOne()
+    const run = vi.fn(async () => 'never')
+    const job = q.enqueueTaobaoJob(run)
+    await flush()
+    expect(q.taobaoQueueState()).toMatchObject({ active: true, phaseOne: 1 })
+
+    q.blockTaobaoQueue('cancelled', '已跳过淘宝验证')
+    q.resumeTaobaoQueue()
+    await expect(job).rejects.toMatchObject({ name: 'TaobaoChallengeError' })
+    expect(run).not.toHaveBeenCalled()
+    q.endPhaseOne()
+  })
+
+  it('advances the batch generation and clears the stale catalog', async () => {
+    const q = await freshQueue()
+    const before = q.taobaoBatchId()
+    let release: () => void = () => {}
+    const job = q.enqueueTaobaoJob(
+      () => new Promise<string>(resolve => { release = () => resolve('first') }),
+      undefined, 'CAT-1'
+    )
+    await flush()
+
+    q.beginTaobaoBatch()
+    expect(q.taobaoBatchId()).toBe(before + 1)
+    expect(q.currentTaobaoCatalog()).toBeNull()
+    release()
+    expect(await job).toBe('first')
+  })
+})

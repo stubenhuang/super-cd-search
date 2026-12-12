@@ -106,6 +106,7 @@ describe('queryTaobao happy path', () => {
     expect(result.rawItems).toHaveLength(2)
     expect(mockEnqueueTaobaoJob).toHaveBeenCalledTimes(1)
     expect(mockEnqueueTaobaoJob.mock.calls[0][1]).toBe(controller.signal)
+    expect(mockEnqueueTaobaoJob.mock.calls[0][2]).toBe('CAT-1')
     expect(mockRunTaobaoSearch).toHaveBeenCalledWith(
       expect.objectContaining({
         catalogNumber: 'CAT-1',
@@ -153,6 +154,17 @@ describe('queryTaobao error mapping and cache policy', () => {
     expect(retry).toEqual(found)
     expect(mockRunTaobaoSearch).toHaveBeenCalledTimes(2)
     expect(getCachedQueryResult('taobao', 'CAT-3', SHARED_CACHE_CONTEXT)).toEqual(found)
+  })
+
+  it('maps a batch-skip challenge without starting the local session chain', async () => {
+    mockEnqueueTaobaoJob.mockRejectedValueOnce(new TaobaoChallengeError('已跳过淘宝验证'))
+
+    const result = await queryTaobao('CAT-9', textResults)
+
+    expect(result).toMatchObject({ platform: 'taobao', status: 'challenge', error: '已跳过淘宝验证' })
+    expect(getCachedQueryResult('taobao', 'CAT-9', SHARED_CACHE_CONTEXT)).toBeNull()
+    expect(mockRunTaobaoSearch).not.toHaveBeenCalled()
+    expect(mockLogger.debug).not.toHaveBeenCalledWith('queries.taobao', 'pailitao chain start', expect.anything())
   })
 
   it('maps a TimeoutError to a Chinese retryable error', async () => {

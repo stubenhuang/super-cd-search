@@ -31,12 +31,15 @@
  *                                               union columns, one row per site)
  *   artifacts/ui/shot-10-listing-workspace.png  上架工作区（mock 归档数据）
  *   artifacts/ui/console.log         main-process + renderer console output
+ *   artifacts/ui-verify-stamp.json  success receipt for the pre-merge gate
  *
  * Everything runs against a throwaway profile inside `artifacts/`, so the
  * user's real app data (settings, logs, login session) is never touched. The
  * launched app must confirm its userData path is that profile; otherwise the
  * run aborts before any UI action, so a stray switch can never reset real
- * (encrypted) settings to defaults.
+ * (encrypted) settings to defaults. Test input is mock only (seeded cache,
+ * placeholder settings, IPC stubs); the read-only health check is a probe for
+ * accidental config changes, not test input.
  *
  * Usage:
  *   npm run verify:ui
@@ -48,9 +51,11 @@
  *   2  usage/precondition problem (no build output)
  */
 import { _electron as electron } from 'playwright-core'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { RUN_FILENAME, STAMP_FILENAME, buildStamp, dirtyLines, invalidateStamp, writeStamp } from './lib/ui-verify-stamp.mjs'
 import {
   REPO_ROOT,
   PROFILE,
@@ -88,6 +93,41 @@ const CONSOLE_ERROR_ALLOWLIST = [
 ]
 
 /**
+ * 合并门禁凭证只在本次冒烟全绿时写出。顶层先作废旧凭证：下面两处
+ * process.exit(2) 与中途被 kill 都在 try/finally 之前，只在 finally 作废
+ * 会让上一轮的绿色凭证继续生效。
+ */
+try {
+  invalidateStamp(ARTIFACTS_ROOT)
+} catch (error) {
+  console.error(`${TAG} 无法作废旧冒烟凭证，已中止: ${error instanceof Error ? error.message : String(error)}`)
+  process.exit(2)
+}
+
+/** 本次冒烟构建并启动的提交；finally 写凭证前必须确认 HEAD 未漂移。 */
+let smokeStart
+try {
+  const gitArgs = { encoding: 'utf8', timeout: 5000 }
+  const headSha = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD'], gitArgs).trim()
+  const branch = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', '--abbrev-ref', 'HEAD'], gitArgs).trim()
+  // `npm run verify:ui` 在 build 前记录 HEAD；直接 `node scripts/verify-ui.mjs`
+  // 没有该标记时回退到当前 HEAD，保持原有用法可用。
+  const markerPath = join(ARTIFACTS_ROOT, RUN_FILENAME)
+  if (existsSync(markerPath)) {
+    const marker = JSON.parse(readFileSync(markerPath, 'utf8'))
+    if (marker.headSha !== headSha) {
+      throw new Error(`build 前 HEAD=${String(marker.headSha).slice(0, 7)} 与当前 HEAD=${headSha.slice(0, 7)} 不一致，请重跑 npm run verify:ui`)
+    }
+    smokeStart = { headSha: marker.headSha, branch: marker.branch || branch }
+  } else {
+    smokeStart = { headSha, branch }
+  }
+} catch (error) {
+  console.error(`${TAG} 无法读取本次冒烟对应的提交，已中止: ${error instanceof Error ? error.message : String(error)}`)
+  process.exit(2)
+}
+
+/**
  * 第 4 条：启动前记录真实配置的 fileSha256 / present / status。
  * 体检通过公共模块以 `--json` 子进程复用 check-settings-health.mjs；
  * 只有「无法解密 / 密钥 override / 文件缺失」才中止，关代理等正常配置
@@ -119,6 +159,9 @@ for (const dir of [PROFILE, ISOLATED_HOME]) {
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
 }
+// Old screenshots must not be mistaken for this run's artifacts.
+assertArtifactPath(ARTIFACTS)
+rmSync(ARTIFACTS, { recursive: true, force: true })
 mkdirSync(ARTIFACTS, { recursive: true })
 
 /**
@@ -164,6 +207,8 @@ function seedQueryCache() {
     priceMedianCNY: 170,
     priceAvgCNY: 170
   }))
+  // mockDataOnly 的实质依据：种子缓存只能写入隔离 profile 内。
+  assertArtifactPath(CACHE_FILE)
   writeFileSync(
     CACHE_FILE,
     JSON.stringify({
@@ -297,7 +342,10 @@ function seedQueryCache() {
   console.log(`${TAG} seeded query cache entries ${key}, ${ebayKey}, ${smartKey}, ${taobaoKey}`)
 }
 
+/** 只用 mock 数据：seedQueryCache() 成功即表示测试输入不含真实 userData。 */
+let mockSeeded = false
 seedQueryCache()
+mockSeeded = true
 
 const results = []
 const logLines = []
@@ -306,6 +354,7 @@ const pageErrors = []
 
 /** 第 9 条：隔离自检通过前禁止任何写配置动作。 */
 let writesAllowed = false
+let isolatedUserDataOk = false
 function assertWritesAllowed() {
   if (!writesAllowed) throw new Error('隔离自检尚未通过，已拒绝写配置动作（AGENTS.md 第 9 条）')
 }
@@ -431,6 +480,7 @@ try {
     settingsExists: existsSync(isolatedSettings)
   })
   writesAllowed = true
+  isolatedUserDataOk = true
   check('界面冒烟使用隔离 userData（不读写真实配置）', true, smokeUserData)
 
   app.process().stdout?.on('data', data => logLines.push(`[main:out] ${data}`))
@@ -1852,6 +1902,7 @@ try {
       await app.close()
     } catch {
       logLines.push('[verify-ui] app.close() failed')
+      check('冒烟应用正常关闭', false, 'app.close() 抛错，残留 Electron 进程可能影响下次冒烟')
     }
   }
 
@@ -1865,6 +1916,44 @@ try {
   console.log(`${TAG} ${results.length - failed.length} passed / ${failed.length} failed`)
   console.log(`${TAG} artifacts: artifacts/ui/`)
   exitCode = failed.length > 0 || healthChanged ? 1 : 0
+
+  // 合并门禁凭证：只在全绿时写。写失败必须把退出码改成 1，否则会出现
+  // 「退出 0 但没有凭证」的假成功；凭证不含任何真实配置结构或凭据值。
+  try {
+    if (exitCode === 0 && mockSeeded && isolatedUserDataOk) {
+      const gitArgs = { encoding: 'utf8', timeout: 5000 }
+      const currentHead = execFileSync('git', ['-C', REPO_ROOT, 'rev-parse', 'HEAD'], gitArgs).trim()
+      if (currentHead !== smokeStart.headSha) {
+        throw new Error('冒烟期间 HEAD 已变化，本次凭证作废')
+      }
+      // 工作树不干净时，合并进 main 的提交并不等于刚冒烟过的代码。
+      if (dirtyLines(execFileSync('git', ['-C', REPO_ROOT, 'status', '--porcelain'], gitArgs)).length > 0) {
+        throw new Error('worktree 有未提交改动，本次凭证作废')
+      }
+      writeStamp(ARTIFACTS_ROOT, buildStamp({
+        headSha: smokeStart.headSha,
+        branch: smokeStart.branch,
+        repoRoot: REPO_ROOT,
+        mockDataOnly: mockSeeded,
+        isolatedUserDataOk,
+        healthOk: !healthChanged,
+        checks: { total: results.length, failed: failed.length }
+      }))
+      console.log(`${TAG} 合并门禁凭证已写入 artifacts/${STAMP_FILENAME} (${smokeStart.headSha.slice(0, 7)})`)
+      // 直接 `node scripts/verify-ui.mjs` 不应复用上次的 build 前标记。
+      rmSync(join(ARTIFACTS_ROOT, RUN_FILENAME), { force: true })
+    } else {
+      invalidateStamp(ARTIFACTS_ROOT)
+    }
+  } catch (error) {
+    exitCode = 1
+    try {
+      invalidateStamp(ARTIFACTS_ROOT)
+    } catch {
+      // 作废失败不掩盖原始错误；顶层下次启动仍会作废。
+    }
+    console.error(`${TAG} 冒烟凭证写入失败，按失败处理: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 process.exit(exitCode)

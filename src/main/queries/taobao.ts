@@ -34,14 +34,18 @@ export function queryTaobao(
     },
     run: async (runSignal) => {
       const ctx = buildTaobaoSearchContext(catalogNumber, textResults)
-      logger.debug('queries.taobao', 'pailitao chain start', {
-        catalogNumber,
-        hasCover: !!ctx.preferredCoverUrl,
-        hasAnchor: ctx.internationalPriceUsd !== null,
-        textResults: textResults.length
-      })
       // Cache hits never occupy the serial queue; the view itself is global.
-      return enqueueTaobaoJob(() => runTaobaoSearch(ctx, runSignal), runSignal)
+      // Logging inside the job keeps a circuit-skipped catalog out of the logs.
+      // The catalog number lets the risk dialog show which lookup is waiting.
+      return enqueueTaobaoJob(() => {
+        logger.debug('queries.taobao', 'pailitao chain start', {
+          catalogNumber,
+          hasCover: !!ctx.preferredCoverUrl,
+          hasAnchor: ctx.internationalPriceUsd !== null,
+          textResults: textResults.length
+        })
+        return runTaobaoSearch(ctx, runSignal)
+      }, runSignal, catalogNumber)
     }
   })
 }

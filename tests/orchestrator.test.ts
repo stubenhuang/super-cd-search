@@ -3,6 +3,7 @@ import { BrowserWindow } from 'electron'
 import type { Platform } from '../src/shared/types'
 import { MAX_SEARCH_INPUT_CATALOGS } from '../src/shared/search'
 import { PLATFORMS } from '../src/shared/platforms'
+import { blockTaobaoQueue, isTaobaoQueueBlocked, beginTaobaoBatch } from '../src/main/taobao-search/queue'
 
 /** Explicit platform list so these tests don't depend on the default picker selection. */
 const ALL_TEXT_PLATFORMS: Platform[] = [
@@ -124,6 +125,24 @@ describe('executeBatchQuery', () => {
     const results = await executeBatchQuery(['X-1'], ['discogs', 'ebay'])
     expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay'])
     expect(mockQuerySmartSearch).not.toHaveBeenCalled()
+  })
+
+  it('resets a Taobao batch circuit only for a fresh Taobao-enabled batch', async () => {
+    blockTaobaoQueue('cancelled', '已跳过淘宝验证')
+    expect(isTaobaoQueueBlocked()).toBe(true)
+
+    cancelBatchQuery()
+    expect(isTaobaoQueueBlocked()).toBe(true)
+
+    await executeBatchQuery(['X-1'], ['discogs'])
+    expect(isTaobaoQueueBlocked()).toBe(true)
+    expect(mockQueryTaobao).not.toHaveBeenCalled()
+
+    await executeBatchQuery(['X-1'], ['discogs', 'taobao'])
+    expect(isTaobaoQueueBlocked()).toBe(false)
+    expect(mockQueryDiscogs).toHaveBeenCalledTimes(2)
+    expect(mockQueryTaobao).toHaveBeenCalledTimes(1)
+    beginTaobaoBatch()
   })
 
   it('throws when no platforms are selected', async () => {
