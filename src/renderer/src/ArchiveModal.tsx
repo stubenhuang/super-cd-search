@@ -176,7 +176,7 @@ export function ArchiveModal({
   const editedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   /** Chromium reports bad number-input text as an empty value, not as invalid. */
-  const [quantityBadInput, setQuantityBadInput] = useState(false)
+  const quantityBadInputRef = useRef<HTMLInputElement | null>(null)
   const [copied, setCopied] = useState(false)
   const [conditionHistory, setConditionHistory] = useState<ConditionHistoryEntry[]>([])
   const [imageError, setImageError] = useState<string | null>(null)
@@ -402,12 +402,13 @@ export function ArchiveModal({
 
   const handleSubmit = useCallback(async () => {
     if (submittingRef.current) return
-    if (quantityBadInput || !validateArchiveForm(form)) {
-      setError(t(
-        quantityBadInput || (isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD))
-          ? 'archive.invalidQuantity'
-          : 'archive.invalidPrice'
-      ))
+    const priceValid = isValidPriceInput(form.priceCNY) && isValidPriceInput(form.priceUSD)
+    // Read validity at submit time: onChange is suppressed when Chromium maps
+    // bad number text to the same empty value as an untouched input.
+    const badQuantity = quantityBadInputRef.current?.validity.badInput === true
+    const quantityValid = !badQuantity && isValidQuantityInput(form.quantity)
+    if (!validateArchiveForm(form) || !priceValid || !quantityValid) {
+      setError(t(priceValid ? 'archive.invalidQuantity' : 'archive.invalidPrice'))
       return
     }
     submittingRef.current = true
@@ -578,11 +579,9 @@ export function ArchiveModal({
                 type="number"
                 min="1"
                 step="1"
+                ref={quantityBadInputRef}
                 value={form.quantity}
-                onChange={e => {
-                  setQuantityBadInput(e.target.validity.badInput)
-                  setField('quantity', e.target.value)
-                }}
+                onChange={e => setField('quantity', e.target.value)}
                 placeholder={t('archive.quantityHint')}
               />
             </label>

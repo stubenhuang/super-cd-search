@@ -1236,6 +1236,14 @@ try {
     (await quantityInput.count()) === 1 &&
       (await quantityInput.getAttribute('step')) === '1' &&
       (await quantityInput.getAttribute('min')) === '1')
+  await quantityInput.fill('1.5')
+  await window.locator('.archive-modal .archive-confirm-btn').click()
+  const quantityErrors = await window.locator('.archive-modal .archive-error').allInnerTexts()
+  check('非法数量阻止入库并给出提示',
+    quantityErrors.some(text => text.includes('数量')) &&
+      (await window.locator('.archive-modal').count()) === 1,
+    JSON.stringify(quantityErrors))
+  await quantityInput.fill('2')
   check('入库弹窗提供本地图片上传与剪贴板粘贴按钮',
     (await window.locator('.archive-modal .archive-upload-button').count()) === 2 &&
       (await window.locator('.archive-modal .archive-paste-button').count()) === 1)

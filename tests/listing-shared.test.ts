@@ -297,9 +297,14 @@ describe('parseNumericCell', () => {
 
   it('degrades empty, malformed and negative cells to null', () => {
     for (const value of [null, undefined, '', 'bad', -1, NaN, Infinity,
-      [{ text: '-2' }], ['bad', { text: '4' }]]) {
+      [{ text: '-2' }], ['', { text: 'bad' }]]) {
       expect(parseNumericCell(value)).toBeNull()
     }
+  })
+
+  it('falls back to the first numeric segment of a mixed rich-text cell', () => {
+    expect(parseNumericCell([{ text: '88' }, { text: '元' }])).toBe(88)
+    expect(parseNumericCell(['bad', { text: '4' }])).toBe(4)
   })
 })
 

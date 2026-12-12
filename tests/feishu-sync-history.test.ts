@@ -162,6 +162,11 @@ describe('problem text and local failures', () => {
     expect(syncProblemText(frame({ taskId: 'b', status: 'error', result: { status: 'error', created: 0, updated: 0, failed: 1, message: 'inner' } }))).toBe('inner')
     expect(syncProblemText(frame({ taskId: 'c', status: 'error' }))).toBe('')
     expect(syncProblemText(frame({ taskId: 'd', status: 'skipped' }))).toBe('')
+    expect(syncProblemText(frame({
+      taskId: 'e', status: 'ok', message: '已跳过写入：数量',
+      result: { status: 'ok', created: 1, updated: 0, failed: 0 }
+    }))).toBe('已跳过写入：数量')
+    expect(syncProblemText(frame({ taskId: 'f', status: 'ok' }))).toBe('')
   })
 
   it('builds a terminal, timestamped error frame for an IPC failure', () => {

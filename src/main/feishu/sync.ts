@@ -222,6 +222,7 @@ export async function doSync(
 
     const creates: FeishuRecordFields[] = []
     const updates: Array<{ record_id: string; fields: FeishuRecordFields }> = []
+    const skippedFields = new Set<string>()
     report('cover', 65)
     let covered = 0
     for (const row of list) {
@@ -250,23 +251,23 @@ export async function doSync(
       }
       const fields = applyImageDecision(base, FEISHU_IMAGE_FIELD, decision)
       // A hand-created number column may still be text; Feishu rejects a number
-      // there, so write a string instead (the long-standing price behaviour).
-      // A formula/select column cannot accept an optional 数量 / 更新时间 at
-      // all: drop just that cell and warn, so one hand-made column cannot fail
-      // the batch while the user is told nothing was written.
-      const optionalNumberFields = [FEISHU_QUANTITY_FIELD, FEISHU_LAST_UPDATED_FIELD]
+      // there, so write a string instead. Any other column type (formula, select,
+      // …) cannot accept these values at all: drop just those cells and report
+      // their names back to the renderer instead of failing the whole batch.
       for (const name of [
-        FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD, ...optionalNumberFields
+        FEISHU_PRICE_CNY_FIELD, FEISHU_PRICE_USD_FIELD,
+        FEISHU_QUANTITY_FIELD, FEISHU_LAST_UPDATED_FIELD
       ]) {
         const value = fields[name]
         if (typeof value !== 'number') continue
         const type = types.get(name)
-        if (type === FEISHU_FIELD_TYPE_NUMBER) continue
-        if (type !== FEISHU_FIELD_TYPE_TEXT && optionalNumberFields.includes(name)) {
-          delete fields[name]
-          logger.warn('feishu', 'skipped non-writable column', { field: name, type })
-        } else {
+        // No type means ensureFields had nothing to report; keep the number as-is.
+        if (type === undefined || type === FEISHU_FIELD_TYPE_NUMBER) continue
+        if (type === FEISHU_FIELD_TYPE_TEXT) {
           fields[name] = String(value)
+        } else {
+          delete fields[name]
+          skippedFields.add(name)
         }
       }
       const recordId = ids.get(row.catalogNumber)
@@ -296,6 +297,11 @@ export async function doSync(
     const failed = Math.max(0, list.length - created - updated)
     logger.debug('feishu', 'sync completed', { total: list.length, created, updated, failed })
     report('done', 100)
+    if (skippedFields.size > 0) {
+      const message = `以下列类型不支持，已跳过写入：${[...skippedFields].join('、')}`
+      logger.warn('feishu', 'skipped non-writable columns', { fields: [...skippedFields] })
+      return { status: 'ok', created, updated, failed, message }
+    }
     return { status: 'ok', created, updated, failed }
   } catch (err) {
     const message = errorMessage(err)

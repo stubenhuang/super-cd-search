@@ -31,6 +31,7 @@ function statusText(progress: FeishuSyncProgress, t: (key: TranslationKey, param
 
 function problemText(progress: FeishuSyncProgress, t: (key: TranslationKey, params?: Record<string, string | number>) => string): string | null {
   if (progress.status === 'skipped') return t('archive.unconfigured')
+  if (progress.status === 'ok') return syncProblemText(progress) || null
   if (progress.status !== 'error') return null
   return syncProblemText(progress) || t('archive.failed')
 }

@@ -176,9 +176,23 @@ export function parseNumericCell(raw: unknown): number | null {
     }).join('').trim()
   } else return null
   if (!text) return null
-  const parsed = Number(text)
+  const joined = Number(text)
   // A negative price, count or ms epoch is never an app-written value.
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
+  if (Number.isFinite(joined) && joined >= 0) return joined
+  // Rich-text cells sometimes mix a number with a unit/label segment; fall back
+  // to the first usable scalar segment (the old archive-list behaviour).
+  if (Array.isArray(raw)) {
+    for (const segment of raw) {
+      const value = segment && typeof segment === 'object'
+        ? (segment as Record<string, unknown>).text
+        : segment
+      if (typeof value !== 'number' && typeof value !== 'string') continue
+      if (typeof value === 'string' && !value.trim()) continue
+      const parsed = Number(typeof value === 'string' ? value.trim() : value)
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed
+    }
+  }
+  return null
 }
 
 /**

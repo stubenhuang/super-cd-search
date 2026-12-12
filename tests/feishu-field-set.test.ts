@@ -65,4 +65,17 @@ describe('field-set snapshot', () => {
     expect(archiveFieldSetKey()).toBe('')
     expect(resetArchiveFieldSetIfStale(new Set(['数量']))).toBe(false)
   })
+
+  it('ignores an in-flight listFields result after a reset', async () => {
+    let resolveFields!: (value: unknown) => void
+    mockListFields.mockReturnValue(new Promise(resolve => { resolveFields = resolve }))
+    const pending = getArchiveFieldSet(CONFIG)
+    resetArchiveFieldSet()
+    resolveFields(fields('编号', 'name'))
+    await pending
+    expect(archiveFieldSetKey()).toBe('')
+    mockListFields.mockResolvedValue(fields('编号', 'name', '数量'))
+    const fresh = await getArchiveFieldSet(CONFIG)
+    expect(fresh.names.has('数量')).toBe(true)
+  })
 })

@@ -110,9 +110,9 @@ export function formatSyncTime(timestamp: number): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
-/** Error text for a failed frame; skipped frames carry no server message. */
+/** Error text for a failed frame, or a warning note on a successful one. */
 export function syncProblemText(progress: FeishuSyncProgress): string {
-  if (progress.status !== 'error') return ''
+  if (progress.status === 'skipped') return ''
   return progress.message || progress.result?.message || ''
 }
 
