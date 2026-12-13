@@ -130,6 +130,7 @@ describe('executeBatchQuery', () => {
   })
 
   it('resets a Taobao batch circuit only for a fresh Taobao-enabled batch', async () => {
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' })
     blockTaobaoQueue('cancelled', '已跳过淘宝验证')
     expect(isTaobaoQueueBlocked()).toBe(true)
 
@@ -298,25 +299,28 @@ describe('executeBatchQuery', () => {
     expect(results[0].results.find(r => r.platform === 'taobao')?.status).toBe('found')
   })
 
-  it('still calls Taobao with text results when no cover is available', async () => {
+  it('short-circuits both image channels with an uncached not_found when no chain cover exists', async () => {
     const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu'])
 
-    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [found('discogs')], expect.anything())
+    expect(mockQueryTaobao).not.toHaveBeenCalled()
     expect(mockQueryXianyu).not.toHaveBeenCalled()
     expect(mockDownloadImage).not.toHaveBeenCalled()
-    // Only the image actor is short-circuited; Taobao handles cover selection itself.
     expect(results[0].results.find(r => r.platform === 'xianyu'))
       .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
-    expect(results[0].results.find(r => r.platform === 'taobao')?.status).toBe('found')
+    // The placeholder comes from the orchestrator's wrapper, so it is never
+    // cached under taobao-pailitao-v4 and a later covered search can retry.
+    expect(results[0].results.find(r => r.platform === 'taobao'))
+      .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行拍立淘图搜' })
   })
 
-  it('does not short-circuit Taobao when no image platform is enabled', async () => {
+  it('keeps the no-cover short-circuit when no image platform is enabled', async () => {
     const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao'])
 
-    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [found('discogs')], expect.anything())
+    expect(mockQueryTaobao).not.toHaveBeenCalled()
     expect(mockDownloadImage).not.toHaveBeenCalled()
     expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'taobao'])
-    expect(results[0].results.find(r => r.platform === 'taobao')).toMatchObject({ status: 'found' })
+    expect(results[0].results.find(r => r.platform === 'taobao'))
+      .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行拍立淘图搜' })
   })
 
   it('waits for the phase-two dispatch to settle before starting Taobao', async () => {
@@ -356,6 +360,7 @@ describe('executeBatchQuery', () => {
   })
 
   it('passes every phase-one result to Taobao, including error placeholders', async () => {
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' })
     mockQueryEbay.mockRejectedValue(new Error('eBay is down'))
 
     await executeBatchQuery(['X-1'], ['discogs', 'ebay', 'taobao'])
@@ -380,8 +385,11 @@ describe('executeBatchQuery', () => {
     expect(mockDownloadImage).not.toHaveBeenCalled()
     expect(results[0].results.find(r => r.platform === 'xianyu'))
       .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
-    expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [{ ...found('discogs'), coverUrl }], expect.anything())
-    expect(results[0].results.find(r => r.platform === 'taobao')?.status).toBe('found')
+    // The private URL is rejected by resolveTaobaoCover too: no cached Taobao
+    // not_found may stick around for this catalog.
+    expect(mockQueryTaobao).not.toHaveBeenCalled()
+    expect(results[0].results.find(r => r.platform === 'taobao'))
+      .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行拍立淘图搜' })
   })
 
   it('keeps the default platform set free of opt-in sources', async () => {
@@ -434,9 +442,11 @@ describe('executeBatchQuery', () => {
 
       expect(mockDownloadImage).not.toHaveBeenCalled()
       expect(mockQueryXianyu).not.toHaveBeenCalled()
-      expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [found('discogs')], expect.anything())
+      expect(mockQueryTaobao).not.toHaveBeenCalled()
       expect(results[0].results.find(r => r.platform === 'xianyu'))
         .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
+      expect(results[0].results.find(r => r.platform === 'taobao'))
+        .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行拍立淘图搜' })
       expect(results[0].results.map(r => r.platform))
         .toEqual(['discogs', 'smartSearch', 'xianyu', 'taobao'])
     })
@@ -452,6 +462,20 @@ describe('executeBatchQuery', () => {
         .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
       expect(payloads().some(p => p.platform === 'xianyu' && p.event === 'query:result')).toBe(true)
       expect(payloads().some(p => p.event === 'query:progress' && p.platform === 'xianyu' && p.status === 'not_found')).toBe(true)
+    })
+
+    it('does not cache a no-cover Taobao result when only the independent pass found a cover', async () => {
+      mockQuerySmartSearch.mockResolvedValue({
+        ...found('smartSearch'), coverUrl: 'https://cdjapan.co.jp/smart.jpg'
+      })
+
+      const results = await executeBatchQuery(['X-1'], ['smartSearch', 'taobao'])
+
+      expect(mockQueryTaobao).not.toHaveBeenCalled()
+      expect(results[0].results.map(r => r.platform)).toEqual(['smartSearch', 'taobao'])
+      expect(results[0].results.find(r => r.platform === 'taobao'))
+        .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行拍立淘图搜' })
+      expect(payloads().some(p => p.event === 'query:result' && p.platform === 'taobao')).toBe(true)
     })
 
     it('runs phase two without waiting for the pass, but keeps Taobao behind it', async () => {

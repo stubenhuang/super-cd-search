@@ -4,7 +4,7 @@ import { querySmartSearch } from '../queries/smart-search'
 import { queryXianyu } from '../queries/xianyu'
 import { queryTaobao } from '../queries/taobao'
 import { notFound, queryError } from '../queries/types'
-import { normalizeCatalogNumber } from '../../shared/utils'
+import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
 import { PLATFORMS, IMAGE_PLATFORMS, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
 import { filterAllowedPlatforms, type GateSettings } from '../../shared/search-sources'
 import { QueryEvents } from '../../shared/events'
@@ -15,6 +15,7 @@ import { broadcastToWindows } from '../window-broadcast'
 import { loadArchivedFoundResults } from '../feishu/archived'
 import { getSetting } from '../settings'
 import { beginPhaseOne, beginTaobaoBatch, drainTaobaoQueue, endPhaseOne } from '../taobao-search/queue'
+import { resolveTaobaoCover } from '../taobao-search/context'
 import { onTaobaoBatchEnd, onTaobaoBatchStart } from '../taobao-search/risk'
 import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
 import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
@@ -279,7 +280,10 @@ async function queryAllPlatforms(
       // A failed download is equivalent to the documented null return: the
       // short-circuit path runs and this catalog still completes.
       const downloaded = needBase64 && coverUrl
-        ? await downloadImage(coverUrl, 1000).catch(() => null)
+        ? await downloadImage(coverUrl, 1000).catch(err => {
+          logger.warn('orchestrator', 'cover download failed', { catalogNumber, error: errorMessage(err) })
+          return null
+        })
         : null
       if (signal.aborted) {
         logger.debug('orchestrator', 'query aborted while downloading cover', { catalogNumber, durationMs: Date.now() - catalogStartedAt })
@@ -331,12 +335,24 @@ async function queryAllPlatforms(
     // results. Archived results still skip it.
     if (enabledPlatforms.includes('taobao') && !signal.aborted) {
       await independentPromise
+      // The pass may have settled from an abort: never emit CANCELLED for a
+      // Taobao channel that never started.
+      if (signal.aborted) {
+        throw new Error('Aborted')
+      }
+      // runTaobaoSearch would short-circuit with an uncached by-design not_found,
+      // but queries/runner.ts caches every non-error result for a day. Emit that
+      // placeholder here instead, so a later search with a chain cover retries
+      // 拍立淘. This is the same cover check buildTaobaoSearchContext uses.
+      const hasChainCover = resolveTaobaoCover(textResults) !== null
       const taobao = await runPlatformQuery(
         catalogNumber,
         signal,
         'taobao',
         queryOrArchived(catalogNumber, 'taobao', archived,
-          () => queryTaobao(catalogNumber, textResults, signal))
+          hasChainCover
+            ? () => queryTaobao(catalogNumber, textResults, signal)
+            : () => Promise.resolve({ ...notFound('taobao'), error: '无可用封面图，无法执行拍立淘图搜' }))
       )
       phaseTwoResults.push(taobao)
     }
