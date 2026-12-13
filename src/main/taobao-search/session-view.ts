@@ -108,7 +108,7 @@ function historyIndex(wc: WebContents): number | null {
   try {
     const nav = (wc as unknown as { navigationHistory?: { getActiveIndex?: () => number } }).navigationHistory
     const index = nav?.getActiveIndex?.()
-    return typeof index === 'number' ? index : null
+    return typeof index === 'number' && Number.isInteger(index) && index >= 0 ? index : null
   } catch {
     return null
   }

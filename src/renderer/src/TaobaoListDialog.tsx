@@ -49,7 +49,7 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
         // An older main process still resolves the legacy boolean shape.
         const raw: unknown = result
         if (raw === 'ok' || raw === true) { setBackHint(null); return }
-        const key = typeof raw === 'string' && raw !== 'ok' && raw in BACK_HINTS
+        const key = typeof raw === 'string' && Object.hasOwn(BACK_HINTS, raw)
           ? BACK_HINTS[raw as Exclude<TaobaoListBackResult, 'ok'>]
           : raw === false ? 'taobaoList.backNoHistory' : 'taobaoList.backFailed'
         setBackHint(t(key))
@@ -62,7 +62,7 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
       .finally(() => { backPending.current = false })
       .catch(() => {})
   }, [catalogNumber, t])
-  useEffect(() => { backPending.current = false; setBackHint(null) }, [catalogNumber])
+  useEffect(() => setBackHint(null), [catalogNumber])
   useEscapeKey(true, close)
 
   useEffect(() => {

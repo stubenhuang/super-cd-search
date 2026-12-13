@@ -1932,14 +1932,20 @@ try {
   // Wait out the previous invoke's dedupe ref before clicking again.
   await window.waitForTimeout(150)
   await window.locator('.taobao-list-back').click()
-  const thirdBackSeen = await app.evaluate(async () => {
-    for (let i = 0; i < 60; i += 1) {
+  let thirdBackSeen = await app.evaluate(async () => {
+    for (let i = 0; i < 20; i += 1) {
       if ((globalThis.__nativeViewCalls ?? []).filter(call => call.channel === 'back').length >= 3) return true
       await new Promise(resolve => setTimeout(resolve, 50))
     }
     return false
   })
-  if (!thirdBackSeen) await window.locator('.taobao-list-back').click()
+  for (let attempt = 0; attempt < 5 && !thirdBackSeen; attempt += 1) {
+    await window.waitForTimeout(150)
+    await window.locator('.taobao-list-back').click()
+    thirdBackSeen = await app.evaluate(() =>
+      (globalThis.__nativeViewCalls ?? []).filter(call => call.channel === 'back').length >= 3)
+  }
+  check('后退恢复后顶部条提示消失', thirdBackSeen)
   await window.waitForSelector('.taobao-list-back-hint', { state: 'hidden', timeout: 5000 })
   await window.locator('.taobao-list-close').click()
   await window.waitForSelector('.taobao-list-overlay', { state: 'hidden', timeout: 5000 })
