@@ -1,5 +1,5 @@
 import type { QueryResult } from '../../shared/types'
-import { TAOBAO_CACHE_CONTEXT, TAOBAO_LIMITS } from '../../shared/taobao-search'
+import { TAOBAO_CACHE_CONTEXT, TAOBAO_LIMITS, TAOBAO_NO_COVER_ERROR } from '../../shared/taobao-search'
 import { withTimeout } from '../browser/abort'
 import { notFound } from '../queries/types'
 import { itemsToQueryResult } from './clean'
@@ -9,9 +9,6 @@ import { createRiskGuard, TaobaoChallengeError, waitForRiskRecovery } from './ri
 import { getTaobaoSession } from './session-view'
 
 export { TAOBAO_CACHE_CONTEXT }
-
-/** Context-dependent no-match: never cache, because a later chain may supply a cover. */
-export const TAOBAO_NO_COVER_ERROR = '无可用封面图，无法执行拍立淘图搜'
 
 /**
  * Full local 拍立淘 chain: hidden session -> cover injection -> CDP JSON ->

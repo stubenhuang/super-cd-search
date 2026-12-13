@@ -33,7 +33,7 @@ describe('taobao search constants', () => {
   it('pins the partition, IPC channel, cache context and page/URL tables', () => {
     expect(TAOBAO_SEARCH_PARTITION).toBe('persist:taobao-search')
     expect(TAOBAO_RISK_CHANNEL).toBe('taobao:risk')
-    expect(TAOBAO_CACHE_CONTEXT).toBe('taobao-pailitao-v4')
+    expect(TAOBAO_CACHE_CONTEXT).toBe('taobao-pailitao-v5')
     expect(TAOBAO_MAX_RESULT_ITEMS).toBe(5)
     expect(TAOBAO_CANDIDATE_ITEMS).toBe(20)
     expect(TAOBAO_CANDIDATE_ITEMS).toBeGreaterThan(TAOBAO_MAX_RESULT_ITEMS)

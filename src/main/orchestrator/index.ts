@@ -240,7 +240,13 @@ async function queryAllPlatforms(
   // never depends on them. Taobao still waits for the pass to settle before its
   // local session starts, as it did when smart search was a phase-one channel.
   const independentPromise = enabledIndependent.length > 0
-    ? runIndependentPass(catalogNumber, signal, enabledIndependent, archived)
+    ? runIndependentPass(catalogNumber, signal, enabledIndependent, archived).catch(err => {
+      logger.warn('orchestrator', 'independent search pass failed', {
+        catalogNumber, error: errorMessage(err)
+      })
+      return enabledIndependent.map(({ name }) =>
+        queryError(name, err instanceof Error ? err.message : 'Unknown error'))
+    })
     : Promise.resolve([])
 
   // Any early exit (abort / unexpected failure) must still settle the pass:
