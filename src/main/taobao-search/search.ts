@@ -10,6 +10,9 @@ import { getTaobaoSession } from './session-view'
 
 export { TAOBAO_CACHE_CONTEXT }
 
+/** Context-dependent no-match: never cache, because a later chain may supply a cover. */
+export const TAOBAO_NO_COVER_ERROR = '无可用封面图，无法执行拍立淘图搜'
+
 /**
  * Full local 拍立淘 chain: hidden session -> cover injection -> CDP JSON ->
  * CD-specific cleaning -> USD price bounds. One wall-clock ceiling covers every
@@ -26,7 +29,7 @@ export async function runTaobaoSearch(
   // No cover means no upload and no paid/risky request: do not even create the
   // hidden view, so an empty run cannot trigger a login dialog.
   if (!ctx.preferredCoverUrl) {
-    return { ...notFound('taobao'), error: '无可用封面图，无法执行拍立淘图搜' }
+    return { ...notFound('taobao'), error: TAOBAO_NO_COVER_ERROR }
   }
   const session = getTaobaoSession()
   await session.ensureReady(signal)
@@ -52,7 +55,7 @@ export async function runTaobaoSearch(
     }
     guard.dispose()
     if (rows === null) {
-      return { ...notFound('taobao'), error: '无可用封面图，无法执行拍立淘图搜' }
+      return { ...notFound('taobao'), error: TAOBAO_NO_COVER_ERROR }
     }
     // Snapshot the successful attempt's result page before the async price
     // conversion. The session records it from did-navigate / new-tab handling;

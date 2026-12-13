@@ -15,7 +15,6 @@ import { broadcastToWindows } from '../window-broadcast'
 import { loadArchivedFoundResults } from '../feishu/archived'
 import { getSetting } from '../settings'
 import { beginPhaseOne, beginTaobaoBatch, drainTaobaoQueue, endPhaseOne } from '../taobao-search/queue'
-import { resolveTaobaoCover } from '../taobao-search/context'
 import { onTaobaoBatchEnd, onTaobaoBatchStart } from '../taobao-search/risk'
 import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
 import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
@@ -165,11 +164,13 @@ function settledResults(
 }
 
 /**
- * Independent search pass: launched alongside the chain's phase one, but its
- * results never enter textResults and the chain never waits for them. Its own
- * phase-one barrier window keeps the Taobao serial queue waiting for this
- * Chrome-pool work exactly as it did when smart search was a phase-one channel.
- * Never rejects: allSettled contains the wrapper's 'Aborted' throws.
+ * Independent search pass: launched alongside the chain's phase one. Its
+ * results never enter textResults (so cover resolution / phase two / Taobao
+ * context never consume them), but catalog completion, cancellation and the
+ * Taobao startup gate do await the pass. Its own phase-one barrier window keeps
+ * the Taobao serial queue waiting for this Chrome-pool work exactly as it did
+ * when smart search was a phase-one channel. Never rejects: allSettled contains
+ * the wrapper's 'Aborted' throws.
  */
 async function runIndependentPass(
   catalogNumber: string,
@@ -340,19 +341,16 @@ async function queryAllPlatforms(
       if (signal.aborted) {
         throw new Error('Aborted')
       }
-      // runTaobaoSearch would short-circuit with an uncached by-design not_found,
-      // but queries/runner.ts caches every non-error result for a day. Emit that
-      // placeholder here instead, so a later search with a chain cover retries
-      // 拍立淘. This is the same cover check buildTaobaoSearchContext uses.
-      const hasChainCover = resolveTaobaoCover(textResults) !== null
+      // The chain's text results are the only Taobao context input. A missing
+      // cover is handled inside queryTaobao (uncached placeholder), so a warm
+      // cache hit is still reused and one malformed raw item cannot drop the
+      // whole catalog.
       const taobao = await runPlatformQuery(
         catalogNumber,
         signal,
         'taobao',
         queryOrArchived(catalogNumber, 'taobao', archived,
-          hasChainCover
-            ? () => queryTaobao(catalogNumber, textResults, signal)
-            : () => Promise.resolve({ ...notFound('taobao'), error: '无可用封面图，无法执行拍立淘图搜' }))
+          () => queryTaobao(catalogNumber, textResults, signal))
       )
       phaseTwoResults.push(taobao)
     }

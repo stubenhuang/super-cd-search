@@ -5,7 +5,7 @@ import { isTimeoutError } from '../browser/abort'
 import { logger } from '../logger'
 import { buildTaobaoSearchContext } from '../taobao-search/context'
 import { TaobaoChallengeError } from '../taobao-search/risk'
-import { TAOBAO_CACHE_CONTEXT, runTaobaoSearch } from '../taobao-search/search'
+import { TAOBAO_CACHE_CONTEXT, TAOBAO_NO_COVER_ERROR, runTaobaoSearch } from '../taobao-search/search'
 import { enqueueTaobaoJob, beginPhaseOne, endPhaseOne, waitForPhaseOneIdle } from '../taobao-search/queue'
 
 export { beginPhaseOne, endPhaseOne, waitForPhaseOneIdle }
@@ -25,6 +25,9 @@ export function queryTaobao(
     tag: 'queries.taobao',
     // Busts the retired Lens/keyword-era cache entries.
     cacheContext: TAOBAO_CACHE_CONTEXT,
+    // A missing cover is a property of the current chain, not a durable answer:
+    // caching it would hide a later 拍立淘 run once a chain cover appears.
+    shouldCache: result => !(result.status === 'not_found' && result.error === TAOBAO_NO_COVER_ERROR),
     mapError: (err) => {
       if (err instanceof TaobaoChallengeError) {
         return { ...queryError('taobao', err.message), status: 'challenge' }

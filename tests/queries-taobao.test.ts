@@ -25,6 +25,7 @@ const {
 
 vi.mock('../src/main/taobao-search/search', () => ({
   TAOBAO_CACHE_CONTEXT: 'taobao-pailitao-v4',
+  TAOBAO_NO_COVER_ERROR: '无可用封面图，无法执行拍立淘图搜',
   runTaobaoSearch: mockRunTaobaoSearch
 }))
 vi.mock('../src/main/taobao-search/queue', () => ({
@@ -44,7 +45,7 @@ vi.mock('../src/main/taobao-search/risk', () => ({
 vi.mock('../src/main/logger', () => ({ logger: mockLogger }))
 
 import { queryTaobao, beginPhaseOne, endPhaseOne, waitForPhaseOneIdle } from '../src/main/queries/taobao'
-import { TAOBAO_CACHE_CONTEXT } from '../src/main/taobao-search/search'
+import { TAOBAO_CACHE_CONTEXT, TAOBAO_NO_COVER_ERROR } from '../src/main/taobao-search/search'
 import { TAOBAO_CACHE_CONTEXT as SHARED_CACHE_CONTEXT } from '../src/shared/taobao-search'
 import { TaobaoChallengeError } from '../src/main/taobao-search/risk'
 import { getCachedQueryResult, cacheQueryResult, clearAllCaches } from '../src/main/queries/cache'
@@ -137,6 +138,33 @@ describe('queryTaobao happy path', () => {
     expect(beginPhaseOne).toBe(mockBeginPhaseOne)
     expect(endPhaseOne).toBe(mockEndPhaseOne)
     expect(waitForPhaseOneIdle).toBe(mockWaitForPhaseOneIdle)
+  })
+
+  it('does not cache a no-cover placeholder, but still serves a warm found cache', async () => {
+    const noCover: QueryResult = {
+      platform: 'taobao', name: null, artist: null, priceMin: null, priceMax: null,
+      coverUrl: null, link: null, status: 'not_found', error: TAOBAO_NO_COVER_ERROR
+    }
+    mockRunTaobaoSearch.mockResolvedValueOnce(noCover)
+
+    expect(await queryTaobao('CAT-10', [])).toEqual(noCover)
+    expect(getCachedQueryResult('taobao', 'CAT-10', SHARED_CACHE_CONTEXT)).toBeNull()
+
+    cacheQueryResult('CAT-10', found, SHARED_CACHE_CONTEXT)
+    expect(await queryTaobao('CAT-10', [])).toEqual(found)
+    expect(mockRunTaobaoSearch).toHaveBeenCalledTimes(1)
+    expect(mockEnqueueTaobaoJob).toHaveBeenCalledTimes(1)
+  })
+
+  it('contains a malformed raw item as a Taobao error instead of failing the catalog', async () => {
+    const badChain = [{ ...textResults[1], rawItems: [null] }] as unknown as QueryResult[]
+
+    const result = await queryTaobao('CAT-11', badChain)
+
+    expect(result.platform).toBe('taobao')
+    expect(result.status).toBe('error')
+    expect(getCachedQueryResult('taobao', 'CAT-11', SHARED_CACHE_CONTEXT)).toBeNull()
+    expect(mockEnqueueTaobaoJob).not.toHaveBeenCalled()
   })
 })
 
