@@ -80,7 +80,7 @@ export async function runImageStage(
     if (!confirmed) logger.warn('taobao.image', 'image search confirm button not found', {
       catalogNumber: ctx.catalogNumber
     })
-    else session.armCapture()
+    else session.armCapture(ctx.catalogNumber)
   }, signal)
   logger.debug('taobao.image', 'image stage finished', {
     catalogNumber: ctx.catalogNumber,

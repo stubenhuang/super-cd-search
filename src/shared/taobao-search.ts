@@ -9,6 +9,8 @@
 
 export const TAOBAO_SEARCH_PARTITION = 'persist:taobao-search'
 export const TAOBAO_RISK_CHANNEL = 'taobao:risk'
+/** Ask the renderer to close the in-app 列表页 view before a new 拍立淘 job reuses it. */
+export const TAOBAO_LIST_CLOSE_CHANNEL = 'taobao:list:close-view'
 /** Busts retired cache shapes, incl. results without the captured listUrl. */
 export const TAOBAO_CACHE_CONTEXT = 'taobao-pailitao-v4'
 /** Only the first 拍立淘 result rows, in page order, ever reach the app. */
@@ -51,6 +53,15 @@ export function isTaobaoSessionUrl(raw: unknown): raw is string {
   } catch {
     return false
   }
+}
+
+/** Pages the in-app list view may show: a navigated result page or the SPA entry. */
+export function isTaobaoListViewUrl(raw: unknown): raw is string {
+  if (!isTaobaoSessionUrl(raw)) return false
+  const parsed = new URL(raw)
+  if (parsed.hostname.toLowerCase().startsWith('login.')) return false
+  if (isTaobaoResultPageUrl(raw)) return true
+  return parsed.hostname === 's.taobao.com' && parsed.pathname === '/'
 }
 
 /**

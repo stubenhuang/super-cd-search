@@ -4,7 +4,7 @@ import {
   TAOBAO_CONFIRM_SELECTORS,
   TAOBAO_SEARCH_PARTITION,
   TAOBAO_UPLOAD_SELECTORS,
-  isTaobaoSessionUrl,
+  isTaobaoListViewUrl,
   isTaobaoResultPageUrl,
   isUsableTaobaoBounds,
   type TaobaoViewBounds
@@ -15,7 +15,6 @@ import { withTimeout } from '../browser/abort'
 import { errorMessage } from '../../shared/utils'
 import { logger } from '../logger'
 import { cdp, debuggerOf, ensureAttached, INJECT_FILE_FUNCTION } from './cdp'
-import { currentTaobaoCatalog } from './queue'
 import { createNetworkCapture, type CaptureOutcome, type CaptureRequest, type NetworkCapture } from './capture'
 import { registerRiskViewAdapter, reportNormalTaobaoResponse, reportTaobaoRisk } from './risk'
 
@@ -43,7 +42,7 @@ export interface TaobaoSession {
   refreshCapture(): Promise<boolean>
   injectFile(image: InjectionImage, signal?: AbortSignal): Promise<boolean>
   /** Accept result rows only after the 拍立淘 submit click. */
-  armCapture(): void
+  armCapture(catalogNumber: string): void
   /**
    * 拍立淘 is a SPA: it usually renders results in place on the image-search
    * entry page without navigating. Mark that page as this attempt's result
@@ -69,6 +68,7 @@ interface SessionState {
   ready: boolean
   resultPageUrl: string | null
   resultPageCatalog: string | null
+  armedCatalog: string | null
   /** Only navigations after the 拍立淘 submit click may be result pages. */
   armed: boolean
 }
@@ -151,12 +151,12 @@ function createState(): SessionState {
   const capture = createNetworkCapture(wc, 'taobao.capture')
   capture.onRisk = (kind, meta) => reportTaobaoRisk(kind, { url: meta.url })
   capture.onNormalResponse = () => reportNormalTaobaoResponse()
-  const current: SessionState = { view, wc, capture, ready: false, resultPageUrl: null, resultPageCatalog: null, armed: false }
+  const current: SessionState = { view, wc, capture, ready: false, resultPageUrl: null, resultPageCatalog: null, armedCatalog: null, armed: false }
 
   const recordResultPage = (url: string) => {
     if (!current.armed || !isResultPageUrl(url)) return
     current.resultPageUrl = url
-    current.resultPageCatalog = currentTaobaoCatalog()
+    current.resultPageCatalog = current.armedCatalog
     logger.debug(TAG, '拍立淘 result page captured', { host: hostOf(url) })
   }
 
@@ -206,6 +206,7 @@ export async function navigateSession(
   if (url === TAOBAO_IMAGE_SEARCH_URL) {
     current.resultPageUrl = null
     current.resultPageCatalog = null
+    current.armedCatalog = null
     current.armed = false
   }
   await withTimeout(async () => {
@@ -252,18 +253,21 @@ export function getTaobaoSession(): TaobaoSession {
       current.capture.capture(req, work, signal),
     refreshCapture: () => current.capture.refresh(),
     injectFile: (image, signal) => injectFile(current, image, signal),
-    armCapture: () => {
+    armCapture: (catalogNumber: string) => {
       current.armed = true
+      current.armedCatalog = catalogNumber
       current.capture.arm()
     },
     markResultPage: (catalogNumber: string) => {
-      // A navigated result page wins over the SPA's current URL: loadURL is
-      // fire-and-forget and wc.getURL() can still be the entry page at settle.
-      if (!current.armed || current.resultPageUrl) return
+      if (!current.armed) return
+      // wc.getURL() is authoritative: a result URL recorded from a new-tab
+      // handler can be stale if that fire-and-forget loadURL failed/redirected.
       const url = current.wc.getURL()
-      if (!isTaobaoSessionUrl(url) || isLoginUrl(url) ||
-          new URL(url).hostname.toLowerCase().startsWith('login.') ||
-          /\/security|\/api\/|\/member/i.test(new URL(url).pathname)) return
+      if (!isTaobaoListViewUrl(url)) {
+        current.resultPageUrl = null
+        current.resultPageCatalog = null
+        return
+      }
       current.resultPageUrl = url
       current.resultPageCatalog = catalogNumber
       logger.debug(TAG, '拍立淘 result page marked', { host: hostOf(url) })

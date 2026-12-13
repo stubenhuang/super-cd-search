@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import {
   TAOBAO_RISK_CHANNEL,
-  isTaobaoSessionUrl,
+  isTaobaoListViewUrl,
   isUsableTaobaoBounds
 } from '../../shared/taobao-search'
 import {
@@ -65,11 +65,10 @@ export function registerTaobaoSearchIpc(): void {
     const session = getTaobaoSession()
     const url = session.getUrl()
     const captured = session.getResultPageUrl()
-    const loginHop = isTaobaoSessionUrl(url) && new URL(url).hostname.toLowerCase().startsWith('login.')
-    if (!captured || session.getResultPageCatalog() !== catalogNumber ||
-        !isTaobaoSessionUrl(url) || loginHop) {
-      logger.warn('taobao.list', 'no result page in the local session',
-        { hasPage: !!url, hasCaptured: !!captured })
+    const catalogMatches = session.getResultPageCatalog() === catalogNumber
+    if (!captured || !catalogMatches || !isTaobaoListViewUrl(url)) {
+      logger.warn('taobao.list', 'list page unavailable',
+        { hasCaptured: !!captured, catalogMatches, urlSafe: isTaobaoListViewUrl(url) })
       return false
     }
     session.setVisibleRect(bounds)

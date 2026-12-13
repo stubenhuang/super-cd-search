@@ -295,7 +295,8 @@ export function taobaoListFallbackItems(results: readonly QueryResult[]): readon
   const titleCol = columns.find(col => col.kind === 'title')
   const priceCol = columns.find(col => col.kind === 'price')
   const linkCol = columns.find(col => col.kind === 'link')
-  const rows = results.find(result => result.platform === 'taobao')?.rawItems ?? []
+  const rows = results.find(result => result.platform === 'taobao' &&
+    result.rawItems && result.rawItems.length > 0)?.rawItems ?? []
   return rows.slice(0, MAX_DETAIL_ROWS).map(row => ({
     title: titleCol ? formatRawValue(firstRawValue(row, titleCol.keys)) : '—',
     price: priceCol ? detailPrice(row, priceCol) : '—',

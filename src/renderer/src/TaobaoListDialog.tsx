@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent } from '../../shared/taobao-search'
+import { TAOBAO_LIST_CLOSE_CHANNEL, TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent } from '../../shared/taobao-search'
 import { useEscapeKey } from './hooks/useEscapeKey'
 import { useI18n } from './i18n'
 import './TaobaoListDialog.css'
@@ -53,7 +53,7 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
       window.removeEventListener('resize', show)
       void window.electronAPI.hideTaobaoListPage().catch(() => {})
     }
-  }, [onUnavailable])
+  }, [catalogNumber, onUnavailable])
 
   // A verification dialog owns the same view; step aside so its QR code is visible.
   useEffect(() => {
@@ -65,7 +65,8 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
       if (next && typeof next === 'object' && 'phase' in next &&
           RISK_PHASES.includes((next as TaobaoRiskEvent).phase)) close()
     })
-    return () => unsubscribe()
+    const unsubscribeJob = window.electronAPI.receive(TAOBAO_LIST_CLOSE_CHANNEL, () => close())
+    return () => { unsubscribe(); unsubscribeJob() }
   }, [close])
 
   return (

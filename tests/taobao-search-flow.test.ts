@@ -108,6 +108,7 @@ describe('runTaobaoSearch', () => {
     const result = await runTaobaoSearch(ctx)
     expect(mocks.ensureReady).toHaveBeenCalledTimes(1)
     expect(mocks.markResultPage).toHaveBeenCalledWith('UICD-6234')
+    expect(mocks.armCapture).toHaveBeenCalledWith('UICD-6234')
     expect(mocks.navigate).toHaveBeenCalledTimes(1)
     expect(mocks.injectFile).toHaveBeenCalledTimes(1)
     expect(mocks.itemsToQueryResult).toHaveBeenCalledWith(

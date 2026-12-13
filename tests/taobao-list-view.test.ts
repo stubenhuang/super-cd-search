@@ -3,7 +3,8 @@ import { ipcMain } from 'electron'
 import {
   TAOBAO_IMAGE_SEARCH_URL,
   isTaobaoResultPageUrl,
-  isTaobaoSessionUrl
+  isTaobaoSessionUrl,
+  isTaobaoListViewUrl
 } from '../src/shared/taobao-search'
 import { ebaySearchUrl } from '../src/shared/search-page-urls'
 import { registerTaobaoSearchIpc } from '../src/main/ipc/taobao-search'
@@ -52,6 +53,16 @@ describe('拍立淘 result page URL', () => {
       'https://login.taobao.com/member/login.jhtml', 'https://item.taobao.com/item.htm?id=1',
       'https://s.taobao.com/api/search', 'https://s.taobao.com/#/search?q=cover'
     ]) expect(isTaobaoResultPageUrl(value)).toBe(false)
+  })
+
+  it('allows only a result page or the SPA entry page in the list view', () => {
+    expect(isTaobaoListViewUrl(TAOBAO_IMAGE_SEARCH_URL)).toBe(true)
+    expect(isTaobaoListViewUrl(RESULT_URL)).toBe(true)
+    for (const value of [
+      'https://item.taobao.com/item.htm?id=1', 'https://login.taobao.com/member/login.jhtml',
+      'https://s.taobao.com/security/x', 'https://www.taobao.com/', 'https://example.com/search',
+      'https://s.taobao.com/#/search', null, 42
+    ]) expect(isTaobaoListViewUrl(value)).toBe(false)
   })
 
   it('accepts the image-search entry page as a session page (SPA results)', () => {
@@ -114,6 +125,8 @@ describe('taobao:list IPC handlers', () => {
     mockGetUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
     expect(invoke('taobao:list:show', 'SICP-6480', null)).toBe(false)
     expect(invoke('taobao:list:show', 'SICP-6480', { x: 1, y: 2, width: 0, height: 10 })).toBe(false)
+    mockGetUrl.mockReturnValue('https://item.taobao.com/item.htm?id=1')
+    expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
     expect(mockSetVisibleRect).not.toHaveBeenCalled()
   })
 

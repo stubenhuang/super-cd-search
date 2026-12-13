@@ -543,6 +543,9 @@ describe('offline 淘宝 list fallback', () => {
       { title: '拍立淘 2', price: '170 CNY', link: null }
     ])
     expect(taobaoListFallbackItems([result('taobao')])).toEqual([])
+    // An archived/not_found taobao row must not hide the live rows behind it.
+    expect(taobaoListFallbackItems([result('taobao'), result('taobao', rows)]).map(i => i.title))
+      .toEqual(['拍立淘 1', '拍立淘 2'])
   })
 
   it('caps rows at MAX_DETAIL_ROWS', () => {

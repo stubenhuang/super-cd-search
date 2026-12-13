@@ -1,4 +1,4 @@
-import { memo, useCallback, useState } from 'react'
+import { memo, useCallback, useEffect, useState } from 'react'
 import type { MouseEvent } from 'react'
 import type { Platform, QueryResult, RawItem, SmartSearchSite } from '../../shared/types'
 import { platformLabel } from '../../shared/platforms'
@@ -259,6 +259,12 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
   const fallbackVisible = fallbackOpen && effectivePlatform === 'taobao'
   // Stable identities keep the dialog's bounds effect from re-arming on every
   // progress-driven parent render.
+  // A progress-driven tab change must not leave a stale overlay behind or
+  // let a previously closed one reappear on its own.
+  useEffect(() => {
+    setNativeViewOpen(false)
+    setFallbackOpen(false)
+  }, [effectivePlatform])
   const closeNativeView = useCallback(() => setNativeViewOpen(false), [])
   const closeFallback = useCallback(() => setFallbackOpen(false), [])
   const onUnavailable = useCallback(() => {
