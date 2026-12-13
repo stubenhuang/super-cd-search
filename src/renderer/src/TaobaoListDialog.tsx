@@ -13,7 +13,7 @@ interface TaobaoListDialogProps {
 const RISK_PHASES = ['login', 'challenge', 'verifying']
 const BACK_HINTS: Record<Exclude<TaobaoListBackResult, 'ok'>, TranslationKey> = {
   busy: 'taobaoList.backBusy',
-  invalid: 'taobaoList.backWrongCatalog',
+  invalid: 'taobaoList.backRestart',
   wrongCatalog: 'taobaoList.backWrongCatalog',
   noHistory: 'taobaoList.backNoHistory'
 }
@@ -62,7 +62,7 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
       .finally(() => { backPending.current = false })
       .catch(() => {})
   }, [catalogNumber, t])
-  useEffect(() => setBackHint(null), [catalogNumber])
+  useEffect(() => { backPending.current = false; setBackHint(null) }, [catalogNumber])
   useEscapeKey(true, close)
 
   useEffect(() => {

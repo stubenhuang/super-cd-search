@@ -62,6 +62,8 @@ export interface TaobaoSession {
   getUrl(): string
   /** Result page of the last successful 拍立淘 attempt, or null before it lands. */
   getResultPageUrl(): string | null
+  /** History index of that result page, used as a floor for back steps. */
+  getResultPageIndex(): number | null
   /** Catalog whose result page the shared view is currently parked on. */
   getResultPageCatalog(): string | null
   /** One browser-style back step on the shared view; never replays a URL. */
@@ -76,6 +78,7 @@ interface SessionState {
   ready: boolean
   resultPageUrl: string | null
   resultPageCatalog: string | null
+  resultPageIndex: number | null
   /** Non-null only while the list-page dialog owns the on-screen rect. */
   shownBounds: TaobaoViewBounds | null
   armedCatalog: string | null
@@ -98,6 +101,17 @@ function isSearchUrlAllowed(raw: string): boolean {
   if (!isAllowedListingUrl(raw)) return false
   const host = hostOf(raw)
   return ALLOWED_HOSTS.some(allowed => host === allowed || host.endsWith(`.${allowed}`))
+}
+
+/** Index of the live history entry; null when the API/shape is unavailable. */
+function historyIndex(wc: WebContents): number | null {
+  try {
+    const nav = (wc as unknown as { navigationHistory?: { getActiveIndex?: () => number } }).navigationHistory
+    const index = nav?.getActiveIndex?.()
+    return typeof index === 'number' ? index : null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -163,13 +177,14 @@ function createState(): SessionState {
   capture.onNormalResponse = () => reportNormalTaobaoResponse()
   const current: SessionState = {
     view, wc, capture, ready: false, resultPageUrl: null, resultPageCatalog: null,
-    shownBounds: null, armedCatalog: null, armed: false
+    resultPageIndex: null, shownBounds: null, armedCatalog: null, armed: false
   }
 
-  const recordResultPage = (url: string) => {
+  const recordResultPage = (url: string, index: number | null = null) => {
     if (!current.armed || !isResultPageUrl(url)) return
     current.resultPageUrl = url
     current.resultPageCatalog = current.armedCatalog
+    current.resultPageIndex = index
     logger.debug(TAG, '拍立淘 result page captured', { host: hostOf(url) })
   }
 
@@ -188,7 +203,7 @@ function createState(): SessionState {
     void capture.refresh().catch(() => {})
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
     else reportNormalTaobaoResponse()
-    recordResultPage(url)
+    recordResultPage(url, historyIndex(wc))
   })
   wc.on('did-redirect-navigation', (_event: unknown, url: string) => {
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
@@ -219,6 +234,7 @@ export async function navigateSession(
   if (url === TAOBAO_IMAGE_SEARCH_URL) {
     current.resultPageUrl = null
     current.resultPageCatalog = null
+    current.resultPageIndex = null
     current.armedCatalog = null
     current.armed = false
     // The close-dialog broadcast is fire-and-forget: drop the list view's
@@ -245,13 +261,18 @@ export async function navigateSession(
  * destination URL is checked against the navigation allowlist: extra URL
  * heuristics silently refuse on pages whose URL never changed.
  */
-export function goBackInHistory(wc: WebContents): boolean {
+export function goBackInHistory(wc: WebContents, resultPageIndex: number | null = null): boolean {
   try {
     const url = wc.getURL()
     if (!isSearchUrlAllowed(url)) {
       logger.debug(TAG, 'list view back refused', { host: hostOf(url) })
       return false
     }
+    // Already on the captured result entry: stepping back would leave the
+    // results for the upload page, with no forward control in the dialog.
+    // A detail click (full navigation or SPA pushState) raises the index.
+    const activeIndex = historyIndex(wc)
+    if (activeIndex !== null && resultPageIndex !== null && activeIndex <= resultPageIndex) return false
     const modern = (wc as unknown as {
       navigationHistory?: {
         canGoBack?: () => boolean
@@ -337,10 +358,12 @@ export function getTaobaoSession(): TaobaoSession {
       if (!isTaobaoListViewUrl(url)) {
         current.resultPageUrl = null
         current.resultPageCatalog = null
+        current.resultPageIndex = null
         return
       }
       current.resultPageUrl = url
       current.resultPageCatalog = catalogNumber
+      current.resultPageIndex = historyIndex(current.wc)
       logger.debug(TAG, '拍立淘 result page marked', { host: hostOf(url) })
     },
     disarmCapture: () => {
@@ -358,7 +381,8 @@ export function getTaobaoSession(): TaobaoSession {
     getUrl: () => current.wc.getURL(),
     getResultPageUrl: () => current.resultPageUrl,
     getResultPageCatalog: () => current.resultPageCatalog,
-    goBack: () => goBackInHistory(current.wc),
+    getResultPageIndex: () => current.resultPageIndex,
+    goBack: () => goBackInHistory(current.wc, current.resultPageIndex),
     dispose: () => dispose()
   }
 }

@@ -97,6 +97,21 @@ describe('拍立淘 view one-step back', () => {
     expect(metadataFreeGoBack).toHaveBeenCalledTimes(1)
   })
 
+  it('only steps back when the live history entry is past the captured result page', () => {
+    const atResult = fakeWc(ITEM_URL, {
+      canGoBack: () => true, goBack: vi.fn(), getActiveIndex: () => 2,
+      getAllEntries: () => [{ url: 'https://s.taobao.com/' }, { url: ITEM_URL }]
+    })
+    expect(goBackInHistory(atResult, 2)).toBe(false)
+    const pastResult = fakeWc(ITEM_URL, {
+      canGoBack: () => true, goBack: vi.fn(), getActiveIndex: () => 3,
+      getAllEntries: () => [{ url: 'https://s.taobao.com/' }, { url: ITEM_URL }]
+    })
+    expect(goBackInHistory(pastResult, 2)).toBe(true)
+    // Without index metadata the browser-like back still works.
+    expect(goBackInHistory(fakeWc(ITEM_URL, { canGoBack: () => true, goBack: vi.fn() }), 2)).toBe(true)
+  })
+
   it('only steps back from a page the view itself is allowed to visit', () => {
     for (const url of [
       ITEM_URL, 'https://s.taobao.com/search?q=cover', 'https://s.taobao.com/#/item/1',
@@ -142,6 +157,7 @@ describe('拍立淘 view ownership on a new job', () => {
       capture: { invalidate: vi.fn() },
       resultPageUrl: ITEM_URL,
       resultPageCatalog: 'SICP-6480',
+      resultPageIndex: 3,
       shownBounds,
       armedCatalog: 'SICP-6480',
       armed: true
@@ -155,6 +171,7 @@ describe('拍立淘 view ownership on a new job', () => {
     expect(state.shownBounds).toBeNull()
     expect(state.resultPageUrl).toBeNull()
     expect(state.resultPageCatalog).toBeNull()
+    expect(state.resultPageIndex).toBeNull()
     expect(setBounds).toHaveBeenCalledWith({ x: -2400, y: -2400, width: 800, height: 600 })
   })
 

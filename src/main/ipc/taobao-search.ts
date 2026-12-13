@@ -105,7 +105,7 @@ export function registerTaobaoSearchIpc(): void {
     const ok = session.goBack()
     const result: TaobaoListBackResult = ok ? 'ok' : 'noHistory'
     if (ok) logger.debug('taobao.list', 'list page back one step')
-    else logger.warn('taobao.list', 'list page back refused',
+    else logger.debug('taobao.list', 'list page back refused',
       { result, shown: session.isListViewShown(), hasCaptured: !!session.getResultPageUrl() })
     return result
   })
