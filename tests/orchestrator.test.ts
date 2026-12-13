@@ -3,9 +3,11 @@ import { BrowserWindow } from 'electron'
 import type { Platform } from '../src/shared/types'
 import { MAX_SEARCH_INPUT_CATALOGS } from '../src/shared/search'
 import { PLATFORMS } from '../src/shared/platforms'
-import { blockTaobaoQueue, isTaobaoQueueBlocked, beginTaobaoBatch } from '../src/main/taobao-search/queue'
+import {
+  blockTaobaoQueue, isTaobaoQueueBlocked, beginTaobaoBatch, taobaoQueueState
+} from '../src/main/taobao-search/queue'
 
-/** Explicit platform list so these tests don't depend on the default picker selection. */
+/** Canonical order of the chain's text platforms plus the independent channel. */
 const ALL_TEXT_PLATFORMS: Platform[] = [
   'discogs', 'ebay', 'smartSearch'
 ]
@@ -149,7 +151,7 @@ describe('executeBatchQuery', () => {
     await expect(executeBatchQuery(['X-1'], [])).rejects.toThrow('No platforms selected')
   })
 
-  it('runs platforms concurrently within a catalog and keeps canonical order', async () => {
+  it('runs chain platforms concurrently, then the independent pass, and keeps canonical order', async () => {
     const called: string[] = []
     mockQueryDiscogs.mockImplementation(async () => {
       await new Promise(resolve => setTimeout(resolve, 50))
@@ -161,8 +163,9 @@ describe('executeBatchQuery', () => {
 
     const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
 
-    // Fast platforms must not wait for the slow one.
-    expect(called).toEqual(['ebay', 'smartSearch', 'discogs'])
+    // Fast chain platforms must not wait for the slow one; smart search is a
+    // separate pass that starts only after the chain's phase one has settled.
+    expect(called).toEqual(['ebay', 'discogs', 'smartSearch'])
     expect(results[0].results.map(r => r.platform)).toEqual(ALL_TEXT_PLATFORMS)
   })
 
@@ -333,6 +336,10 @@ describe('executeBatchQuery', () => {
 
     expect(results[0].results.map(r => r.platform)).toEqual(PLATFORMS)
     expect(results[0].results.find(r => r.platform === 'taobao')?.name).toBe('Taobao Listing')
+    // The independent smart-search result is not part of the chain's text results.
+    expect(mockQueryTaobao).toHaveBeenCalledWith(
+      'X-1', [{ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' }, found('ebay')], expect.anything()
+    )
   })
 
   it('passes every phase-one result to Taobao, including error placeholders', async () => {
@@ -397,6 +404,121 @@ describe('executeBatchQuery', () => {
     resolveDiscogs(found('discogs'))
     await promise
     expect(isBatchQueryRunning()).toBe(false)
+  })
+
+  describe('independent smart-search pass', () => {
+    const payloads = () => sendMock.mock.calls.map(([, payload]) => payload as Record<string, unknown>)
+
+    it('never feeds the independent result into phase two or Taobao', async () => {
+      mockQuerySmartSearch.mockResolvedValue({
+        ...found('smartSearch'),
+        name: 'Smart Album',
+        priceMin: 999,
+        coverUrl: 'https://cdjapan.co.jp/smart.jpg'
+      })
+
+      const results = await executeBatchQuery(['X-1'], ['discogs', 'smartSearch', 'xianyu', 'taobao'])
+
+      expect(mockDownloadImage).not.toHaveBeenCalled()
+      expect(mockQueryXianyu).not.toHaveBeenCalled()
+      expect(mockQueryTaobao).toHaveBeenCalledWith('X-1', [found('discogs')], expect.anything())
+      expect(results[0].results.find(r => r.platform === 'xianyu'))
+        .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
+      expect(results[0].results.map(r => r.platform))
+        .toEqual(['discogs', 'smartSearch', 'xianyu', 'taobao'])
+    })
+
+    it('runs the whole chain before starting the independent pass', async () => {
+      const calls: string[] = []
+      mockQueryDiscogs.mockImplementation(async () => {
+        calls.push('discogs')
+        return { ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' }
+      })
+      mockQueryXianyu.mockImplementation(async () => { calls.push('xianyu'); return found('xianyu') })
+      mockQueryTaobao.mockImplementation(async () => { calls.push('taobao'); return found('taobao') })
+      mockQuerySmartSearch.mockImplementation(async () => { calls.push('smartSearch'); return found('smartSearch') })
+
+      const results = await executeBatchQuery(['X-1'], ['discogs', 'smartSearch', 'xianyu', 'taobao'])
+
+      expect(calls.indexOf('smartSearch')).toBeGreaterThan(calls.indexOf('xianyu'))
+      expect(calls.indexOf('smartSearch')).toBeGreaterThan(calls.indexOf('taobao'))
+      expect(results[0].results.map(r => r.platform))
+        .toEqual(['discogs', 'smartSearch', 'xianyu', 'taobao'])
+    })
+
+    it('holds the phase-one barrier until the independent pass settles, then completes once', async () => {
+      let resolveSmart: (value: unknown) => void = () => {}
+      mockQuerySmartSearch.mockImplementation(() => new Promise(resolve => { resolveSmart = resolve }))
+
+      const promise = executeBatchQuery(['X-1'], ['discogs', 'smartSearch'])
+      await vi.waitFor(() => expect(mockQuerySmartSearch).toHaveBeenCalled())
+      expect(taobaoQueueState().phaseOne).toBe(1)
+      expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(0)
+
+      resolveSmart(found('smartSearch'))
+      const results = await promise
+
+      expect(taobaoQueueState().phaseOne).toBe(0)
+      expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'smartSearch'])
+      const smartResult = payloads().findIndex(p => p.event === 'query:result' && p.platform === 'smartSearch')
+      const complete = payloads().findIndex(p => p.event === 'query:complete')
+      expect(smartResult).toBeGreaterThanOrEqual(0)
+      expect(smartResult).toBeLessThan(complete)
+      expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(1)
+    })
+
+    it('contains an independent-pass error without breaking the chain results', async () => {
+      mockQuerySmartSearch.mockRejectedValue(new Error('Smart search timed out'))
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(results[0].results).toHaveLength(3)
+      expect(results[0].results.find(r => r.platform === 'smartSearch'))
+        .toMatchObject({ status: 'error', error: 'Smart search timed out' })
+      expect(results[0].results.find(r => r.platform === 'discogs')?.status).toBe('found')
+      expect(payloads().some(p => p.event === 'query:result' && p.platform === 'smartSearch')).toBe(true)
+    })
+
+    it('reuses an archived smart result through the same progress/result events', async () => {
+      mockLoadArchivedFoundResults.mockResolvedValue(new Map([
+        ['X-1', new Map([['smartSearch', { ...found('smartSearch'), name: 'Archived Smart' }]])]
+      ]))
+
+      const results = await executeBatchQuery(['X-1'], ALL_TEXT_PLATFORMS)
+
+      expect(mockQuerySmartSearch).not.toHaveBeenCalled()
+      expect(results[0].results.find(r => r.platform === 'smartSearch')?.name).toBe('Archived Smart')
+      expect(payloads().some(p => p.platform === 'smartSearch' && p.status === 'complete')).toBe(true)
+      expect(payloads().some(p => p.platform === 'smartSearch' && p.event === 'query:result')).toBe(true)
+    })
+
+    it('runs a batch whose only channel is the independent pass', async () => {
+      const results = await executeBatchQuery(['X-1'], ['smartSearch'])
+
+      expect(results[0].results.map(r => r.platform)).toEqual(['smartSearch'])
+      expect(results[0].results[0].status).toBe('found')
+      expect(payloads().some(p => p.platform === 'smartSearch' && p.status === 'loading')).toBe(true)
+      expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(1)
+    })
+
+    it('cancels an in-flight independent pass without leaking the barrier or COMPLETE', async () => {
+      let resolveSmart: (value: unknown) => void = () => {}
+      mockQuerySmartSearch.mockImplementation(() => new Promise(resolve => { resolveSmart = resolve }))
+
+      const promise = executeBatchQuery(['X-1'], ['smartSearch'])
+      await vi.waitFor(() => expect(mockQuerySmartSearch).toHaveBeenCalled())
+      expect(taobaoQueueState().phaseOne).toBe(1)
+
+      cancelBatchQuery()
+      resolveSmart(found('smartSearch'))
+      const results = await promise
+
+      expect(results).toEqual([])
+      expect(taobaoQueueState().phaseOne).toBe(0)
+      expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(0)
+      expect(payloads().some(p => p.event === 'query:cancelled' && p.platform === 'smartSearch')).toBe(true)
+      expect(payloads().some(p => p.event === 'query:batch-cancelled')).toBe(true)
+    })
   })
 
   describe('Feishu archive reuse', () => {
