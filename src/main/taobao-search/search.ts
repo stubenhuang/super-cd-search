@@ -1,5 +1,5 @@
 import type { QueryResult } from '../../shared/types'
-import { TAOBAO_CACHE_CONTEXT, TAOBAO_LIMITS } from '../../shared/taobao-search'
+import { TAOBAO_CACHE_CONTEXT, TAOBAO_LIMITS, TAOBAO_NO_COVER_ERROR } from '../../shared/taobao-search'
 import { withTimeout } from '../browser/abort'
 import { notFound } from '../queries/types'
 import { itemsToQueryResult } from './clean'
@@ -26,7 +26,7 @@ export async function runTaobaoSearch(
   // No cover means no upload and no paid/risky request: do not even create the
   // hidden view, so an empty run cannot trigger a login dialog.
   if (!ctx.preferredCoverUrl) {
-    return { ...notFound('taobao'), error: '无可用封面图，无法执行拍立淘图搜' }
+    return { ...notFound('taobao'), error: TAOBAO_NO_COVER_ERROR }
   }
   const session = getTaobaoSession()
   await session.ensureReady(signal)
@@ -54,7 +54,7 @@ export async function runTaobaoSearch(
     guard.dispose()
     if (rows === null) {
       session.disarmCapture()
-      return { ...notFound('taobao'), error: '无可用封面图，无法执行拍立淘图搜' }
+      return { ...notFound('taobao'), error: TAOBAO_NO_COVER_ERROR }
     }
     // Snapshot the successful attempt's result page before the async price
     // conversion. The session records it from did-navigate / new-tab handling;

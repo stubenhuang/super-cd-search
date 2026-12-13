@@ -82,6 +82,19 @@ describe('runPlatformQuery', () => {
     expect(result.error).toBe('Unknown error')
   })
 
+  it('lets a platform veto the cache write without changing the returned result', async () => {
+    const cached = found('taobao')
+    const result = await runPlatformQuery('X-1', undefined, {
+      platform: 'taobao',
+      tag: 'queries.taobao',
+      shouldCache: () => false,
+      run: async () => cached
+    })
+
+    expect(result).toBe(cached)
+    expect(mockCacheQueryResult).not.toHaveBeenCalled()
+  })
+
   it('uses the custom error mapper when one is given', async () => {
     const custom = found('ebay')
     const result = await runPlatformQuery('X-1', undefined, {

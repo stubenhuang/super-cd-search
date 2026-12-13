@@ -33,6 +33,8 @@ export interface PlatformQueryConfig {
   run: (signal?: AbortSignal) => Promise<QueryResult>
   /** Default error mapping: `queryError(platform, message|'Unknown error')`. */
   mapError?: (err: unknown) => QueryResult
+  /** Return false to skip the cache write (e.g. a context-dependent not_found). */
+  shouldCache?: (result: QueryResult) => boolean
 }
 
 function defaultErrorMapper(platform: Platform) {
@@ -44,7 +46,7 @@ export async function runPlatformQuery(
   signal: AbortSignal | undefined,
   config: PlatformQueryConfig
 ): Promise<QueryResult> {
-  const { platform, tag, cacheContext, run, mapError } = config
+  const { platform, tag, cacheContext, run, mapError, shouldCache } = config
 
   throwIfAborted(signal)
   logger.debug(tag, 'query start', { catalogNumber })
@@ -64,6 +66,6 @@ export async function runPlatformQuery(
   }
 
   throwIfAborted(signal)
-  cacheQueryResult(catalogNumber, result, cacheContext)
+  if (shouldCache?.(result) ?? true) cacheQueryResult(catalogNumber, result, cacheContext)
   return result
 }

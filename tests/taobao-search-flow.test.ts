@@ -96,7 +96,7 @@ describe('runTaobaoSearch', () => {
   })
 
   it('exports a fixed cache context that isolates the retired Lens cache', () => {
-    expect(TAOBAO_CACHE_CONTEXT).toBe('taobao-pailitao-v4')
+    expect(TAOBAO_CACHE_CONTEXT).toBe('taobao-pailitao-v5')
   })
 
   it('returns not_found without creating the hidden view when no cover exists', async () => {

@@ -11,8 +11,10 @@ export const TAOBAO_SEARCH_PARTITION = 'persist:taobao-search'
 export const TAOBAO_RISK_CHANNEL = 'taobao:risk'
 /** Ask the renderer to close the in-app 列表页 view before a new 拍立淘 job reuses it. */
 export const TAOBAO_LIST_CLOSE_CHANNEL = 'taobao:list:close-view'
-/** Busts retired cache shapes, incl. results without the captured listUrl. */
-export const TAOBAO_CACHE_CONTEXT = 'taobao-pailitao-v4'
+/** Busts retired cache shapes, incl. results without the captured listUrl and cached no-cover placeholders. */
+export const TAOBAO_CACHE_CONTEXT = 'taobao-pailitao-v5'
+/** Context-dependent no-match: never cache, because a later chain may supply a cover. */
+export const TAOBAO_NO_COVER_ERROR = '无可用封面图，无法执行拍立淘图搜'
 /** Only the first 拍立淘 result rows, in page order, ever reach the app. */
 export const TAOBAO_MAX_RESULT_ITEMS = 5
 /**
