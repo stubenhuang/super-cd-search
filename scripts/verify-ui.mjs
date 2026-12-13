@@ -257,7 +257,15 @@ function seedQueryCache() {
             priceMax: 175.00,
             coverUrl: 'https://i.ebayimg.com/smoke/SICP-6480-2.jpg',
             link: '',
-            status: 'found'
+            status: 'found',
+            // Two real Browse-API rows prove the eBay list page has products.
+            // imageUrl stays null so the 入库 dialog keeps its two candidates.
+            rawItems: [
+              { title: 'Animals (2018 Remix) eBay 1', priceValue: '175.00', priceCurrency: 'USD',
+                imageUrl: null, itemWebUrl: 'https://www.ebay.com/itm/648000000001' },
+              { title: 'Animals (2018 Remix) eBay 2', priceValue: '180.00', priceCurrency: 'USD',
+                imageUrl: null, itemWebUrl: 'https://www.ebay.com/itm/648000000002' }
+            ]
           },
           fetchedAt: Date.now()
         },
@@ -1855,11 +1863,25 @@ try {
   await taobaoTab.click()
   const taobaoListLinks = await window.locator('.platform-detail-list-links a').evaluateAll(
     els => els.map(el => ({ href: el.getAttribute('href'), text: el.textContent || '' })))
-  check('淘宝列表页使用本次图搜结果页 URL',
+  check('淘宝列表页使用本次图搜结果页 URL（点击后在应用内展示同源商品）',
     taobaoListLinks.length === 1 &&
       taobaoListLinks[0].href === 'https://s.taobao.com/search?q=smoke-pailitao' &&
-      taobaoListLinks[0].text === '打开列表页',
+      taobaoListLinks[0].text === '打开列表页' &&
+      (await window.locator('.platform-detail-list-links a[data-in-app="true"]').count()) === 1,
     JSON.stringify(taobaoListLinks.map(link => (link.href || '').split('?')[0])))
+  await window.locator('.platform-detail-list-links a[data-in-app="true"]').click()
+  await window.waitForSelector('.platform-list-overlay', { state: 'visible', timeout: 5000 })
+  const taobaoListRowText = await window.locator('.platform-list-rows').innerText()
+  check('淘宝列表页商品与本次拍立淘结果一致（5 条同源商品）',
+    (await window.locator('.platform-list-row').count()) === 5 &&
+      taobaoListRowText.includes('拍立淘 1') && taobaoListRowText.includes('拍立淘 5') &&
+      taobaoListRowText.includes('168 CNY') &&
+      (await window.locator('.platform-list-platform-link').count()) === 1,
+    taobaoListRowText.slice(0, 120))
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-7c-platform-list-taobao.png') })
+  checkScreenshot('淘宝列表页同源商品', join(ARTIFACTS, 'shot-7c-platform-list-taobao.png'))
+  await window.locator('.platform-list-close').click()
+  await window.waitForSelector('.platform-list-overlay', { state: 'hidden', timeout: 5000 })
   const taobaoColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
   const taobaoTableText = await window.locator('.platform-detail-table').innerText()
   check('淘宝明细恰好 5 行且只显示四列',
@@ -1883,6 +1905,27 @@ try {
   await window.screenshot({ path: join(ARTIFACTS, 'shot-7b-platform-detail-taobao.png') })
   checkScreenshot('淘宝明细商品图', join(ARTIFACTS, 'shot-7b-platform-detail-taobao.png'))
   await reloadWithSettings({ searchPlatforms: ['discogs', 'ebay', 'smartSearch'] })
+
+  // 10c. eBay 的列表页必须有商品：点击后展示 Browse API 返回的那两条，
+  //      并且每条都能打开对应的商品页；平台搜索页只作为次要链接保留。
+  await window.locator('.left-panel .catalog-input').fill(SEEDED_CATALOG)
+  await window.locator('.search-button').click()
+  await window.waitForSelector('.result-card', { timeout: 30000 })
+  await window.locator('.platform-detail-tab', { hasText: 'eBay' }).click()
+  check('eBay 列表页链接在应用内打开',
+    (await window.locator('.platform-detail-list-links a[data-in-app="true"]').count()) === 1)
+  await window.locator('.platform-detail-list-links a[data-in-app="true"]').click()
+  await window.waitForSelector('.platform-list-overlay', { state: 'visible', timeout: 5000 })
+  const ebayListRowText = await window.locator('.platform-list-rows').innerText()
+  check('eBay 列表页有商品且逐条可打开商品页',
+    (await window.locator('.platform-list-row').count()) === 2 &&
+      ebayListRowText.includes('Animals (2018 Remix) eBay 1') &&
+      ebayListRowText.includes('Animals (2018 Remix) eBay 2') &&
+      ebayListRowText.includes('175 USD') &&
+      (await window.locator('.platform-list-row-link').count()) === 2,
+    ebayListRowText.slice(0, 120))
+  await window.locator('.platform-list-close').click()
+  await window.waitForSelector('.platform-list-overlay', { state: 'hidden', timeout: 5000 })
 
   // 11. No renderer-side errors across every step above.
   check('渲染进程无 console.error', consoleErrors.length === 0, consoleErrors.join(' | '))

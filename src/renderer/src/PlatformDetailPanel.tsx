@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react'
 import type { Platform, QueryResult, RawItem, SmartSearchSite } from '../../shared/types'
 import { platformLabel } from '../../shared/platforms'
 import { errorMessage } from '../../shared/utils'
+import { PlatformListDialog } from './PlatformListDialog'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import {
@@ -17,6 +18,7 @@ import {
   formatRawValue,
   getPlatformTabs,
   nextDetailRowLimit,
+  platformListItems,
   platformListLinks
 } from './platformDetail'
 import type { DetailColumn, PlatformListLink } from './platformDetail'
@@ -31,8 +33,7 @@ interface PlatformDetailPanelProps {
 }
 
 /** Shared by detail-table links and the list-page links above the table. */
-function handleExternalLinkClick(e: MouseEvent<HTMLAnchorElement>, url: string): void {
-  e.preventDefault()
+function openExternalLink(url: string): void {
   window.electronAPI.openExternal(url).catch(err => {
     window.electronAPI.log('warn', 'platformDetail.externalLink', 'failed to open external link', {
       error: errorMessage(err)
@@ -40,7 +41,17 @@ function handleExternalLinkClick(e: MouseEvent<HTMLAnchorElement>, url: string):
   })
 }
 
-function PlatformListLinks({ links }: { links: readonly PlatformListLink[] }) {
+function handleExternalLinkClick(e: MouseEvent<HTMLAnchorElement>, url: string): void {
+  e.preventDefault()
+  openExternalLink(url)
+}
+
+interface PlatformListLinksProps {
+  links: readonly PlatformListLink[]
+  onInAppOpen: (link: PlatformListLink) => void
+}
+
+function PlatformListLinks({ links, onInAppOpen }: PlatformListLinksProps) {
   const { t } = useI18n()
   if (links.length === 0) return null
   return (
@@ -55,7 +66,20 @@ function PlatformListLinks({ links }: { links: readonly PlatformListLink[] }) {
             title={link.label}
             aria-label={`${link.label} ${t('platformDetail.openListPage')}`}
             rel="noopener noreferrer"
-            onClick={e => handleExternalLinkClick(e, link.url)}
+            {...(link.inApp ? { 'data-in-app': 'true' } : {})}
+            onClick={e => {
+              e.preventDefault()
+              if (link.inApp) onInAppOpen(link)
+              else handleExternalLinkClick(e, link.url)
+            }}
+            {...(link.inApp ? {
+              onAuxClick: (e: MouseEvent<HTMLAnchorElement>) => {
+                if (e.button === 1) {
+                  e.preventDefault()
+                  onInAppOpen(link)
+                }
+              }
+            } : {})}
           >
             {t('platformDetail.openListPage')}
           </a>
@@ -218,6 +242,7 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
   const { t } = useI18n()
   const tabs = getPlatformTabs(results)
   const [activePlatform, setActivePlatform] = useState<Platform | null>(null)
+  const [activeListLink, setActiveListLink] = useState<PlatformListLink | null>(null)
   // Derive every render so progress-driven tab-set changes can never leave a
   // stale or empty selection (no effect-based syncing).
   const effectivePlatform = activePlatform && tabs.includes(activePlatform) ? activePlatform : (tabs[0] ?? null)
@@ -245,7 +270,10 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
                   aria-controls={`${id}-panel`}
                   tabIndex={0}
                   className={`platform-detail-tab ${selected ? 'active' : ''}`}
-                  onClick={() => setActivePlatform(platform)}
+                  onClick={() => {
+                    setActivePlatform(platform)
+                    setActiveListLink(null)
+                  }}
                 >
                   {platformLabel(platform)}
                 </button>
@@ -254,6 +282,7 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
           </div>
           <PlatformListLinks
             links={platformListLinks(effectivePlatform, catalogNumber, results, smartSearchSites)}
+            onInAppOpen={setActiveListLink}
           />
           <PlatformTable
             key={`${effectivePlatform}:${activeItems.length}:${String(activeItems[0]?.title ?? activeItems[0]?.name ?? '')}`}
@@ -262,6 +291,16 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
             panelId={id}
           />
         </>
+      )}
+      {activeListLink && effectivePlatform && (
+        <PlatformListDialog
+          platform={effectivePlatform}
+          catalogNumber={catalogNumber}
+          items={platformListItems(effectivePlatform, results)}
+          link={activeListLink}
+          onClose={() => setActiveListLink(null)}
+          onOpenExternal={openExternalLink}
+        />
       )}
     </section>
   )

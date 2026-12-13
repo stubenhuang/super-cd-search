@@ -309,6 +309,11 @@ export const zh = {
   'platformDetail.expandRows': '再显示 {count} 条',
   'platformDetail.collapseRows': '收起',
   'platformDetail.maxRows': '最多显示 {max} 条，还有 {count} 条未显示',
+  'platformList.title': '{platform} 本次搜索结果',
+  'platformList.count': '共 {count} 条，与明细表格同源',
+  'platformList.openPlatform': '在平台搜索页查看',
+  'platformList.close': '关闭',
+  'platformList.empty': '本次搜索没有可显示的商品',
 
   // 上架页
   'tab.listing': '上架',

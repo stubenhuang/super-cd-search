@@ -42,14 +42,20 @@ export function getPlatformTabs(results: readonly QueryResult[]): Platform[] {
 export interface PlatformListLink {
   readonly id: string
   readonly label: string
+  /** Platform search page, kept as a secondary "view on platform" link. */
   readonly url: string
+  /**
+   * eBay's web search and the captured 拍立淘 page cannot be reproduced in the
+   * system browser (region/login/session-token dependent), so these two open
+   * the in-app list built from this channel's actual result rows instead.
+   */
+  readonly inApp?: boolean
 }
 
 /**
- * List/search-page jump links for the active platform tab. Derived from the
- * catalog number and settings, except Taobao: it prefers the captured 拍立淘
- * result page and falls back to the image-search entry page. Xianyu has no
- * web list page (Apify image search), so it has no links at all.
+ * List-page jump links for the active platform tab. Discogs and 智能搜索 open
+ * their keyword search pages; eBay and 淘宝 open an in-app list of the exact
+ * items returned by that channel's search. Xianyu has no web list page.
  */
 export function platformListLinks(
   platform: Platform,
@@ -63,7 +69,7 @@ export function platformListLinks(
       links.push({ id: 'discogs', label: PLATFORM_LABELS.discogs, url: discogsSearchUrl(catalogNumber) })
       break
     case 'ebay':
-      links.push({ id: 'ebay', label: PLATFORM_LABELS.ebay, url: ebaySearchUrl(catalogNumber) })
+      links.push({ id: 'ebay', label: PLATFORM_LABELS.ebay, url: ebaySearchUrl(catalogNumber), inApp: true })
       break
     case 'smartSearch':
       for (const site of SMART_SEARCH_SITES) {
@@ -83,7 +89,7 @@ export function platformListLinks(
           break
         }
       }
-      links.push({ id: 'taobao', label: PLATFORM_LABELS.taobao, url })
+      links.push({ id: 'taobao', label: PLATFORM_LABELS.taobao, url, inApp: true })
       break
     }
     case 'xianyu':
@@ -275,6 +281,52 @@ export function resolveDetailLink(value: unknown, origin?: string): string | nul
 
 export function detailLink(item: RawItem, col: DetailColumn): string | null {
   return resolveDetailLink(firstRawValue(item, col.keys), col.origin)
+}
+
+export interface PlatformListItem {
+  readonly title: string
+  readonly price: string
+  readonly imageUrl: string | null
+  /** Absolute product URL; null when the scraper did not provide one. */
+  readonly link: string | null
+}
+
+/**
+ * The exact products this channel's search returned, projected through the
+ * same four-column rules as the detail table. Unlike a platform search page,
+ * this list needs no login state, session token, region or second query, so it
+ * always shows the items behind the result card. Duplicates from merged live /
+ * archived rows collapse by link (or title when no link exists).
+ */
+export function platformListItems(
+  platform: Platform,
+  results: readonly QueryResult[]
+): readonly PlatformListItem[] {
+  const columns = detailColumns(platform)
+  const titleCol = columns.find(col => col.kind === 'title')
+  const priceCol = columns.find(col => col.kind === 'price')
+  const imageCol = columns.find(col => col.kind === 'image')
+  const linkCol = columns.find(col => col.kind === 'link')
+  const seen = new Set<string>()
+  const items: PlatformListItem[] = []
+  for (const result of results) {
+    if (result.platform !== platform) continue
+    for (const row of result.rawItems ?? []) {
+      const link = linkCol ? detailLink(row, linkCol) : null
+      const title = titleCol ? formatRawValue(firstRawValue(row, titleCol.keys)) : '—'
+      const key = link ?? title
+      if (seen.has(key)) continue
+      seen.add(key)
+      items.push({
+        title,
+        price: priceCol ? detailPrice(row, priceCol) : '—',
+        imageUrl: imageCol ? detailImageUrl(row, imageCol) : null,
+        link
+      })
+      if (items.length >= MAX_DETAIL_ROWS) return items
+    }
+  }
+  return items
 }
 
 /** Truncate a raw-item list to a bounded prefix and report the hidden count. */
