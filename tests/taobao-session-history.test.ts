@@ -6,8 +6,6 @@ import { TAOBAO_IMAGE_SEARCH_URL } from '../src/shared/taobao-search'
 interface FakeNav {
   canGoBack?: () => boolean
   goBack?: () => void
-  getActiveIndex?: () => number
-  getAllEntries?: () => { url: string }[]
 }
 
 /** Structural WebContents stub: only the history APIs and getURL are needed. */
@@ -56,33 +54,11 @@ describe('拍立淘 view one-step back', () => {
     expect(goBack).toHaveBeenCalledTimes(2)
   })
 
-  it('validates the one history entry it is about to restore', () => {
-    const withTarget = (targetUrl: string) => {
-      const goBack = vi.fn()
-      return {
-        goBack,
-        wc: fakeWc(ITEM_URL, {
-          canGoBack: () => true,
-          goBack,
-          getActiveIndex: () => 2,
-          getAllEntries: () => [
-            { url: 'https://s.taobao.com/' },
-            { url: targetUrl },
-            { url: ITEM_URL }
-          ]
-        })
-      }
-    }
-    const allowed = withTarget('https://s.taobao.com/search?q=cover')
-    expect(goBackInHistory(allowed.wc)).toBe(true)
-    expect(allowed.goBack).toHaveBeenCalledTimes(1)
-    const unsafe = withTarget('https://passport.taobao.com/member/login.jhtml')
-    expect(goBackInHistory(unsafe.wc)).toBe(false)
-    expect(unsafe.goBack).not.toHaveBeenCalled()
-    // No history metadata available: stay with the canGoBack guard alone.
-    const metadataFreeGoBack = vi.fn()
-    expect(goBackInHistory(fakeWc(ITEM_URL, { canGoBack: () => true, goBack: metadataFreeGoBack }))).toBe(true)
-    expect(metadataFreeGoBack).toHaveBeenCalledTimes(1)
+  it('does not consult history metadata, so SPA in-place details can go back', () => {
+    const goBack = vi.fn()
+    const wc = fakeWc('https://s.taobao.com/', { canGoBack: () => true, goBack })
+    expect(goBackInHistory(wc)).toBe(true)
+    expect(goBack).toHaveBeenCalledTimes(1)
   })
 
   it('only steps back from a page the view itself is allowed to visit', () => {

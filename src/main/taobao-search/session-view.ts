@@ -239,10 +239,10 @@ export async function navigateSession(
 
 /**
  * One browser-style back step in the shared view. 拍立淘 often renders its
- * results in place on the entry page, so replaying the captured URL would lose
- * them: history restores the exact entry (and its SPA state) instead. The
- * current page and the one destination entry are checked against the same
- * allowlist as `will-navigate`, which does not fire for history steps.
+ * results in place on the entry page (and its item details in place too), so
+ * replaying the captured URL would lose them: history restores the exact
+ * entry, including same-document SPA steps. Keep the gate minimal — extra URL
+ * heuristics silently refuse on pages whose URL never changed.
  */
 export function goBackInHistory(wc: WebContents): boolean {
   try {
@@ -252,24 +252,10 @@ export function goBackInHistory(wc: WebContents): boolean {
       return false
     }
     const modern = (wc as unknown as {
-      navigationHistory?: {
-        canGoBack?: () => boolean
-        goBack?: () => void
-        getActiveIndex?: () => number
-        getAllEntries?: () => { url: string }[]
-      }
+      navigationHistory?: { canGoBack?: () => boolean; goBack?: () => void }
     }).navigationHistory
     const legacy = wc as unknown as { canGoBack?: () => boolean; goBack?: () => void }
     if (modern && typeof modern.canGoBack === 'function' && typeof modern.goBack === 'function') {
-      // Electron does not fire `will-navigate` for a history step, so validate
-      // the one entry we are about to restore (a redirect may be ungated).
-      const entries = typeof modern.getAllEntries === 'function' ? modern.getAllEntries() : null
-      const index = typeof modern.getActiveIndex === 'function' ? modern.getActiveIndex() : null
-      const target = entries && typeof index === 'number' ? entries[index - 1] : null
-      if (target && !isSearchUrlAllowed(target.url)) {
-        logger.debug(TAG, 'list view back refused', { host: hostOf(target.url) })
-        return false
-      }
       if (modern.canGoBack() !== true) return false
       modern.goBack()
     } else {

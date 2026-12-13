@@ -944,6 +944,7 @@ try {
     if (!ipcMain || typeof ipcMain.handle !== 'function') return false
     globalThis.__nativeViewCalls = []
     globalThis.__nativeViewFail = false
+    globalThis.__nativeViewBackResult = 'ok'
     for (const channel of ['taobao:list:show', 'taobao:list:hide', 'taobao:list:back']) ipcMain.removeHandler(channel)
     ipcMain.handle('taobao:list:show', (_event, catalogNumber, bounds) => {
       globalThis.__nativeViewCalls.push({ channel: 'show', catalogNumber, bounds })
@@ -955,7 +956,7 @@ try {
     })
     ipcMain.handle('taobao:list:back', (_event, catalogNumber) => {
       globalThis.__nativeViewCalls.push({ channel: 'back', catalogNumber })
-      return true
+      return globalThis.__nativeViewBackResult
     })
     return true
   })
@@ -1906,7 +1907,7 @@ try {
   checkScreenshot('淘宝列表页内置浏览器视图', join(ARTIFACTS, 'shot-7c-platform-list-taobao.png'))
   check('淘宝列表页顶部条提供返回列表页按钮',
     (await window.locator('.taobao-list-bar .taobao-list-back').count()) === 1 &&
-      (await window.locator('.taobao-list-back').innerText()) === '返回列表页')
+      (await window.locator('.taobao-list-back').innerText()).includes('返回列表页'))
   await window.locator('.taobao-list-back').click()
   // The button fires an invoke and forgets it; wait for the main-process stub.
   await app.evaluate(async () => {
@@ -1921,6 +1922,15 @@ try {
       callsAfterBack.filter(call => call.channel === 'back').length === 1 &&
       callsAfterBack.some(call => call.channel === 'back' && call.catalogNumber === SEEDED_CATALOG),
     JSON.stringify(callsAfterBack.map(c => c.channel)))
+  // A refused back step must explain itself instead of looking like a dead button.
+  await app.evaluate(() => { globalThis.__nativeViewBackResult = 'noHistory' })
+  await window.locator('.taobao-list-back').click()
+  await window.waitForSelector('.taobao-list-back-hint', { state: 'visible', timeout: 5000 })
+  check('后退被拒时顶部条给出可后退记录提示',
+    (await window.locator('.taobao-list-back-hint').innerText()).includes('当前没有可后退的记录'))
+  await app.evaluate(() => { globalThis.__nativeViewBackResult = 'ok' })
+  await window.locator('.taobao-list-back').click()
+  await window.waitForSelector('.taobao-list-back-hint', { state: 'hidden', timeout: 5000 })
   await window.locator('.taobao-list-close').click()
   await window.waitForSelector('.taobao-list-overlay', { state: 'hidden', timeout: 5000 })
   const callsAfterClose = await app.evaluate(() => globalThis.__nativeViewCalls ?? [])

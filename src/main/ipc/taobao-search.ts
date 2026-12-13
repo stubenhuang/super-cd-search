@@ -2,7 +2,8 @@ import { ipcMain } from 'electron'
 import {
   TAOBAO_RISK_CHANNEL,
   isTaobaoListViewUrl,
-  isUsableTaobaoBounds
+  isUsableTaobaoBounds,
+  type TaobaoListBackResult
 } from '../../shared/taobao-search'
 import {
   cancelTaobaoRisk,
@@ -91,25 +92,20 @@ export function registerTaobaoSearchIpc(): void {
     return true
   })
   /**
-   * Step the shared view back one history entry so a clicked item page can
-   * return to the 拍立淘 result page. Never replays the captured URL: the
-   * results are often SPA state on the image-search entry page.
+   * Browser-style one-step back for the shared view, so a clicked item page (or
+   * an in-place SPA detail) can return to the 拍立淘 result page. Never replays
+   * the captured URL: the results are often SPA state on the entry page.
+   * The return value is a reason the renderer can show when nothing happens.
    */
-  ipcMain.handle('taobao:list:back', (_event, catalogNumber: unknown): boolean => {
-    if (typeof catalogNumber !== 'string' || catalogNumber.length > 200 || taobaoSessionBusy()) return false
+  ipcMain.handle('taobao:list:back', (_event, catalogNumber: unknown): TaobaoListBackResult => {
+    if (typeof catalogNumber !== 'string' || catalogNumber.length > 200) return 'invalid'
+    if (taobaoSessionBusy()) return 'busy'
     const session = getTaobaoSession()
-    const captured = session.getResultPageUrl()
-    const catalogMatches = session.getResultPageCatalog() === catalogNumber
-    const onResultPage = !!captured && session.getUrl() === captured
-    if (!session.isListViewShown() || !captured || !catalogMatches ||
-        !isTaobaoListViewUrl(captured) || onResultPage) {
-      logger.debug('taobao.list', 'list page back refused',
-        { shown: session.isListViewShown(), hasCaptured: !!captured, catalogMatches,
-          capturedSafe: isTaobaoListViewUrl(captured), onResultPage })
-      return false
-    }
+    if (session.getResultPageCatalog() !== catalogNumber) return 'wrongCatalog'
     const ok = session.goBack()
-    logger.debug('taobao.list', ok ? 'list page back one step' : 'list page has no back entry', { ok })
-    return ok
+    const result: TaobaoListBackResult = ok ? 'ok' : 'noHistory'
+    if (ok) logger.debug('taobao.list', 'list page back one step')
+    else logger.warn('taobao.list', 'list page back refused', { result })
+    return result
   })
 }

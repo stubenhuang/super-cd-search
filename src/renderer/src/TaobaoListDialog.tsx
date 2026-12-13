@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef } from 'react'
-import { TAOBAO_LIST_CLOSE_CHANNEL, TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent } from '../../shared/taobao-search'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { TAOBAO_LIST_CLOSE_CHANNEL, TAOBAO_RISK_CHANNEL, type TaobaoListBackResult, type TaobaoRiskEvent } from '../../shared/taobao-search'
 import { useEscapeKey } from './hooks/useEscapeKey'
-import { useI18n } from './i18n'
+import { useI18n, type TranslationKey } from './i18n'
 import './TaobaoListDialog.css'
 
 interface TaobaoListDialogProps {
@@ -11,6 +11,12 @@ interface TaobaoListDialogProps {
 }
 
 const RISK_PHASES = ['login', 'challenge', 'verifying']
+const BACK_HINTS: Record<Exclude<TaobaoListBackResult, 'ok'>, TranslationKey> = {
+  busy: 'taobaoList.backBusy',
+  invalid: 'taobaoList.backWrongCatalog',
+  wrongCatalog: 'taobaoList.backWrongCatalog',
+  noHistory: 'taobaoList.backNoHistory'
+}
 
 /**
  * The 拍立淘 search runs in a hidden WebContentsView on the local session
@@ -20,6 +26,7 @@ const RISK_PHASES = ['login', 'challenge', 'verifying']
  */
 export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: TaobaoListDialogProps) {
   const { t } = useI18n()
+  const [backHint, setBackHint] = useState<string | null>(null)
   const slotRef = useRef<HTMLDivElement | null>(null)
   const close = useCallback(() => {
     void window.electronAPI.hideTaobaoListPage().catch(() => {})
@@ -30,12 +37,25 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
     // The invoke resolves before `did-navigate` lands; dedupe concurrent clicks
     // so a rapid double click cannot start two history steps at once.
     if (backPending.current) return
+    const api = window.electronAPI
+    // A stale preload (app not restarted) has no bridge method yet.
+    if (typeof api.backTaobaoListPage !== 'function') {
+      setBackHint(t('taobaoList.backRestart'))
+      return
+    }
     backPending.current = true
-    void window.electronAPI.backTaobaoListPage(catalogNumber)
-      .catch(() => { window.electronAPI.log('warn', 'taobao.list', 'list view back failed') })
+    void api.backTaobaoListPage(catalogNumber)
+      .then(result => {
+        setBackHint(result === 'ok' ? null : t(BACK_HINTS[result]))
+        if (result !== 'ok') api.log('warn', 'taobao.list', 'list view back refused', { result })
+      })
+      .catch(() => {
+        setBackHint(t('taobaoList.backNoHistory'))
+        api.log('warn', 'taobao.list', 'list view back failed')
+      })
       .finally(() => { backPending.current = false })
       .catch(() => {})
-  }, [catalogNumber])
+  }, [catalogNumber, t])
   useEscapeKey(true, close)
 
   useEffect(() => {
@@ -86,6 +106,7 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
         <strong className="taobao-list-title">{t('taobaoList.title')}</strong>
         <span className="taobao-list-catalog">{catalogNumber}</span>
         <span className="taobao-list-hint">{t('taobaoList.hint')}</span>
+        {backHint && <span className="taobao-list-back-hint" role="status">{backHint}</span>}
         <button type="button" className="taobao-list-back" title="每次后退一页" onClick={goBack}>
           {t('taobaoList.back')}
         </button>

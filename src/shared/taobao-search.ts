@@ -11,6 +11,8 @@ export const TAOBAO_SEARCH_PARTITION = 'persist:taobao-search'
 export const TAOBAO_RISK_CHANNEL = 'taobao:risk'
 /** Ask the renderer to close the in-app 列表页 view before a new 拍立淘 job reuses it. */
 export const TAOBAO_LIST_CLOSE_CHANNEL = 'taobao:list:close-view'
+/** Why the in-app list view could not take one browser-style back step. */
+export type TaobaoListBackResult = 'ok' | 'busy' | 'invalid' | 'wrongCatalog' | 'noHistory'
 /** Busts retired cache shapes, incl. results without the captured listUrl and cached no-cover placeholders. */
 export const TAOBAO_CACHE_CONTEXT = 'taobao-pailitao-v5'
 /** Context-dependent no-match: never cache, because a later chain may supply a cover. */

@@ -35,7 +35,7 @@ import type {
   FeishuSyncResult,
   FeishuTestResult
 } from '../../shared/feishu'
-import type { TaobaoRiskEvent, TaobaoViewBounds } from '../../shared/taobao-search'
+import type { TaobaoListBackResult, TaobaoRiskEvent, TaobaoViewBounds } from '../../shared/taobao-search'
 
 export type {
   UpdateState,
@@ -154,7 +154,7 @@ export interface IElectronAPI {
   cancelTaobaoRisk: (reason?: 'cancel' | 'timeout') => Promise<boolean>
   getTaobaoRiskState: () => Promise<TaobaoRiskEvent>
   showTaobaoListPage: (catalogNumber: string, bounds: TaobaoViewBounds) => Promise<boolean>
-  backTaobaoListPage: (catalogNumber: string) => Promise<boolean>
+  backTaobaoListPage: (catalogNumber: string) => Promise<TaobaoListBackResult>
   hideTaobaoListPage: () => Promise<boolean>
 }
 

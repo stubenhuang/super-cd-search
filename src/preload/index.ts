@@ -22,7 +22,7 @@ import type {
   ListingActionResult
 } from '../shared/listing'
 import { LISTING_COVER_PROGRESS_CHANNEL, LISTING_ARCHIVE_INVALIDATED_CHANNEL } from '../shared/listing'
-import { TAOBAO_LIST_CLOSE_CHANNEL, TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
+import { TAOBAO_LIST_CLOSE_CHANNEL, TAOBAO_RISK_CHANNEL, type TaobaoListBackResult, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
 import { QueryEvents } from '../shared/events'
 
 const validReceiveChannels = [
@@ -155,8 +155,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Show the 拍立淘 result page view inside the list-page dialog slot. */
   showTaobaoListPage: (catalogNumber: string, bounds: TaobaoViewBounds): Promise<boolean> =>
     ipcRenderer.invoke('taobao:list:show', catalogNumber, bounds),
-  /** Step the shared 拍立淘 view back one entry (no URL replay). */
-  backTaobaoListPage: (catalogNumber: string): Promise<boolean> =>
+  /** Step the shared 拍立淘 view back one entry; the result explains refusals. */
+  backTaobaoListPage: (catalogNumber: string): Promise<TaobaoListBackResult> =>
     ipcRenderer.invoke('taobao:list:back', catalogNumber),
   hideTaobaoListPage: (): Promise<boolean> =>
     ipcRenderer.invoke('taobao:list:hide')

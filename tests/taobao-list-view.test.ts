@@ -216,64 +216,55 @@ describe('taobao:list:back IPC handler', () => {
   })
 
   it('steps back exactly one entry without touching bounds or replaying a URL', () => {
-    expect(invoke('SICP-6480')).toBe(true)
-    expect(invoke('SICP-6480')).toBe(true)
+    expect(invoke('SICP-6480')).toBe('ok')
+    expect(invoke('SICP-6480')).toBe('ok')
     expect(mockGoBack).toHaveBeenCalledTimes(2)
     expect(mockGoBack).toHaveBeenCalledWith()
     expect(mockSetVisibleRect).not.toHaveBeenCalled()
     expect(mockHideView).not.toHaveBeenCalled()
   })
 
-  it('refuses when already on the captured result page or without a captured list URL', () => {
+  it('does not block an in-place SPA detail whose URL never changed', () => {
     mockGetUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
-    expect(invoke('SICP-6480')).toBe(false)
-    mockGetUrl.mockReturnValue(ITEM_URL)
+    mockIsListViewShown.mockReturnValue(false)
     mockGetResultPageUrl.mockReturnValue(null)
-    expect(invoke('SICP-6480')).toBe(false)
-    mockGetResultPageUrl.mockReturnValue(ITEM_URL)
-    expect(invoke('SICP-6480')).toBe(false)
-    expect(mockGoBack).not.toHaveBeenCalled()
+    expect(invoke('SICP-6480')).toBe('ok')
+    expect(mockGoBack).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses stale or invalid catalog payloads', () => {
-    expect(invoke()).toBe(false)
-    expect(invoke(42)).toBe(false)
-    expect(invoke('x'.repeat(201))).toBe(false)
-    expect(invoke('OTHER-CATALOG')).toBe(false)
+  it('reports stale or invalid catalog payloads', () => {
+    expect(invoke()).toBe('invalid')
+    expect(invoke(42)).toBe('invalid')
+    expect(invoke('x'.repeat(201))).toBe('invalid')
+    expect(invoke('OTHER-CATALOG')).toBe('wrongCatalog')
     expect(mockGoBack).not.toHaveBeenCalled()
-    expect(invoke('SICP-6480')).toBe(true)
+    expect(invoke('SICP-6480')).toBe('ok')
   })
 
-  it('refuses while a job or verification dialog owns the view', () => {
+  it('reports busy jobs and verification phases', () => {
     for (const queue of [
       { pending: 0, active: true, paused: false, phaseOne: 0 },
       { pending: 1, active: false, paused: false, phaseOne: 0 },
       { pending: 0, active: false, paused: true, phaseOne: 0 }
     ]) {
       mockQueueState.mockReturnValue(queue)
-      expect(invoke('SICP-6480')).toBe(false)
+      expect(invoke('SICP-6480')).toBe('busy')
     }
     mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
     for (const phase of ['login', 'challenge', 'verifying']) {
       mockRiskState.mockReturnValue({ phase, reason: 'login', catalogNumber: null })
-      expect(invoke('SICP-6480')).toBe(false)
+      expect(invoke('SICP-6480')).toBe('busy')
     }
     expect(mockGoBack).not.toHaveBeenCalled()
     // Text-source phase one does not own the 拍立淘 view.
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
     mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 3 })
-    expect(invoke('SICP-6480')).toBe(true)
+    expect(invoke('SICP-6480')).toBe('ok')
   })
 
-  it('propagates a missing history entry', () => {
+  it('reports a missing history entry', () => {
     mockGoBack.mockReturnValue(false)
-    expect(invoke('SICP-6480')).toBe(false)
+    expect(invoke('SICP-6480')).toBe('noHistory')
     expect(mockGoBack).toHaveBeenCalledTimes(1)
-  })
-
-  it('refuses when the list dialog no longer owns the visible view', () => {
-    mockIsListViewShown.mockReturnValue(false)
-    expect(invoke('SICP-6480')).toBe(false)
-    expect(mockGoBack).not.toHaveBeenCalled()
   })
 })
