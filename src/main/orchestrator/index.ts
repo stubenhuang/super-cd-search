@@ -147,7 +147,7 @@ function queryOrArchived(
 
 /**
  * Map allSettled outcomes back to results: a rejection (including 'Aborted')
- * becomes a per-platform error so no failure escapes as a batch-level rejection.
+ * becomes a per-platform error so one channel's failure never escapes this step.
  */
 function settledResults(
   entries: ReadonlyArray<{ name: Platform }>,
@@ -161,6 +161,45 @@ function settledResults(
       : 'Unknown error'
     return queryError(name, message)
   })
+}
+
+/**
+ * Independent search pass: launched alongside the chain's phase one, but its
+ * results never enter textResults and the chain never waits for them. Its own
+ * phase-one barrier window keeps the Taobao serial queue waiting for this
+ * Chrome-pool work exactly as it did when smart search was a phase-one channel.
+ * Never rejects: allSettled contains the wrapper's 'Aborted' throws.
+ */
+async function runIndependentPass(
+  catalogNumber: string,
+  signal: AbortSignal,
+  entries: ReadonlyArray<{ name: Platform; query: () => Promise<QueryResult> }>,
+  archived: Map<Platform, QueryResult>
+): Promise<QueryResult[]> {
+  const startedAt = Date.now()
+  logger.debug('orchestrator', 'independent search pass start', {
+    catalogNumber, platforms: entries.map(p => p.name)
+  })
+  beginPhaseOne()
+  let settled: PromiseSettledResult<QueryResult>[]
+  try {
+    settled = await Promise.allSettled(
+      entries.map(({ name, query }) =>
+        runPlatformQuery(catalogNumber, signal, name, queryOrArchived(catalogNumber, name, archived, query))
+      )
+    )
+  } finally {
+    endPhaseOne()
+  }
+  const results = settledResults(entries, settled)
+  if (!signal.aborted) {
+    logger.debug('orchestrator', 'independent search pass complete', {
+      catalogNumber,
+      durationMs: Date.now() - startedAt,
+      statuses: results.map(r => `${r.platform}:${r.status}`)
+    })
+  }
+  return results
 }
 
 async function queryAllPlatforms(
@@ -194,9 +233,17 @@ async function queryAllPlatforms(
   const enabledIndependent = independentRegistry.filter(p => enabledPlatforms.includes(p.name))
   const enabledImages = IMAGE_PLATFORMS.filter(p => enabledPlatforms.includes(p))
 
+  // The independent pass starts alongside phase one (single batch, same abort
+  // signal), but is only awaited at the final merge: phase two never depends on
+  // its result and never waits for it to finish beyond the existing soft queue
+  // barrier. This keeps smart search from being serialized behind the Taobao
+  // queue / verification dialog.
+  const independentPromise = enabledIndependent.length > 0
+    ? runIndependentPass(catalogNumber, signal, enabledIndependent, archived)
+    : Promise.resolve([])
+
   // Phase one: the chain's official-API channels run concurrently, bounded by
-  // the per-domain throttles. The smart-search channel is no longer a phase-one
-  // prerequisite; it runs as an independent pass once this chain has settled.
+  // the per-domain throttles. Smart search is no longer a phase-one channel.
   beginPhaseOne()
   let settled: PromiseSettledResult<QueryResult>[]
   try {
@@ -241,17 +288,23 @@ async function queryAllPlatforms(
         entries.push({ name, query: () => Promise.resolve(hit) })
         continue
       }
+      // Every placeholder goes through the same wrapper as a real query, so a
+      // short-circuited channel still emits progress/result instead of hanging
+      // in the progress grid until the whole batch returns.
+      const shortCircuit = (error: string) => {
+        entries.push({ name, query: () => Promise.resolve({ ...notFound(name), error }) })
+      }
       if (!coverUrl) {
-        phaseTwoResults.push({ ...notFound(name), error: '无可用封面图，无法执行以图搜物' })
+        shortCircuit('无可用封面图，无法执行以图搜物')
         continue
       }
       if (NEEDS_COVER_BASE64.includes(name) && !imageBase64) {
-        phaseTwoResults.push({ ...notFound(name), error: '封面图下载失败，无法执行以图搜物' })
+        shortCircuit('封面图下载失败，无法执行以图搜物')
         continue
       }
       const query = PHASE_TWO_QUERIES[name]
       if (!query) {
-        phaseTwoResults.push({ ...notFound(name), error: '未实现的图搜渠道' })
+        shortCircuit('未实现的图搜渠道')
         continue
       }
       const url = coverUrl
@@ -279,35 +332,9 @@ async function queryAllPlatforms(
     phaseTwoResults.push(taobao)
   }
 
-  // Independent pass: smart search is its own search type, so it starts only
-  // after this catalog's whole chain has settled and its result never enters
-  // textResults. Still counted in the queue barrier because it drives the
-  // Chrome pool: other catalogs' Taobao jobs must keep waiting for it (the
-  // queue's waitForPhaseOneIdle has a bounded grace period).
-  let independentResults: QueryResult[] = []
-  if (enabledIndependent.length > 0 && !signal.aborted) {
-    const independentStartedAt = Date.now()
-    logger.debug('orchestrator', 'independent search pass start', {
-      catalogNumber, platforms: enabledIndependent.map(p => p.name)
-    })
-    beginPhaseOne()
-    let independentSettled: PromiseSettledResult<QueryResult>[]
-    try {
-      independentSettled = await Promise.allSettled(
-        enabledIndependent.map(({ name, query }) =>
-          runPlatformQuery(catalogNumber, signal, name, queryOrArchived(catalogNumber, name, archived, query))
-        )
-      )
-    } finally {
-      endPhaseOne()
-    }
-    independentResults = settledResults(enabledIndependent, independentSettled)
-    logger.debug('orchestrator', 'independent search pass complete', {
-      catalogNumber,
-      durationMs: Date.now() - independentStartedAt,
-      statuses: independentResults.map(r => `${r.platform}:${r.status}`)
-    })
-  }
+  // Independent results join the same display/archive/cache-oriented output.
+  // Awaiting them here (not earlier) is what keeps the chain free of them.
+  const independentResults = await independentPromise
 
   if (signal.aborted) {
     logger.debug('orchestrator', 'query all platforms aborted', { catalogNumber, durationMs: Date.now() - catalogStartedAt })
@@ -317,7 +344,9 @@ async function queryAllPlatforms(
   // Keep results in the canonical platform order regardless of completion order.
   // Independent results join the same display/archive/cache-oriented output.
   const byPlatform = new Map<Platform, QueryResult>()
-  for (const result of [...textResults, ...phaseTwoResults, ...independentResults]) byPlatform.set(result.platform, result)
+  for (const result of [...textResults, ...phaseTwoResults, ...independentResults]) {
+    byPlatform.set(result.platform, result)
+  }
   const results: QueryResult[] = PLATFORMS
     .filter(p => enabledPlatforms.includes(p))
     .map(p => byPlatform.get(p) ?? queryError(p, 'Unknown error'))
