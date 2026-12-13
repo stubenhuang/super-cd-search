@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   confirmImageSearch: vi.fn(async () => true),
   armCapture: vi.fn(),
   markResultPage: vi.fn(),
+  disarmCapture: vi.fn(),
+  mockBroadcast: vi.fn(),
   injectFile: vi.fn(async () => true),
   capture: vi.fn(),
   getTaobaoSession: vi.fn(),
@@ -20,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   itemsToQueryResult: vi.fn()
 }))
 
+vi.mock('../src/main/window-broadcast', () => ({ broadcastToWindows: mocks.mockBroadcast }))
 vi.mock('../src/main/taobao-search/session-view', () => ({
   getTaobaoSession: mocks.getTaobaoSession
 }))
@@ -77,6 +80,7 @@ describe('runTaobaoSearch', () => {
       confirmImageSearch: mocks.confirmImageSearch,
       armCapture: mocks.armCapture,
       markResultPage: mocks.markResultPage,
+      disarmCapture: mocks.disarmCapture,
       injectFile: mocks.injectFile,
       capture: mocks.capture,
       getResultPageUrl: mocks.getResultPageUrl
@@ -109,7 +113,9 @@ describe('runTaobaoSearch', () => {
     expect(mocks.ensureReady).toHaveBeenCalledTimes(1)
     expect(mocks.markResultPage).toHaveBeenCalledWith('UICD-6234')
     expect(mocks.armCapture).toHaveBeenCalledWith('UICD-6234')
+    expect(mocks.disarmCapture).toHaveBeenCalled()
     expect(mocks.navigate).toHaveBeenCalledTimes(1)
+    expect(mocks.mockBroadcast).toHaveBeenCalledWith('taobao:list:close-view')
     expect(mocks.injectFile).toHaveBeenCalledTimes(1)
     expect(mocks.itemsToQueryResult).toHaveBeenCalledWith(
       [expect.objectContaining({ itemId: '123456789' })], ctx, 'https://s.taobao.com/search?mock=1')
@@ -158,6 +164,7 @@ describe('runImageStage', () => {
     expect(await runImageStage(context(null), session())).toBeNull()
     expect(mocks.loadTaobaoCover).not.toHaveBeenCalled()
     expect(mocks.capture).not.toHaveBeenCalled()
+    expect(mocks.mockBroadcast).not.toHaveBeenCalled()
   })
 
   it('returns null when cover preprocessing fails', async () => {
@@ -170,6 +177,7 @@ describe('runImageStage', () => {
     const rows = await runImageStage(context(), session())
     expect(rows).toEqual([item('123456789')])
     expect(mocks.navigate).toHaveBeenCalledTimes(1)
+    expect(mocks.mockBroadcast).toHaveBeenCalledWith('taobao:list:close-view')
     expect(mocks.injectFile).toHaveBeenCalledWith({ buffer: Buffer.from('jpeg'), mimeType: 'image/jpeg' }, undefined)
     const req = mocks.capture.mock.calls[0][0]
     expect(req.timeoutMs).toBeGreaterThan(0)

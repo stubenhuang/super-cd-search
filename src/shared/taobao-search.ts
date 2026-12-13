@@ -59,7 +59,9 @@ export function isTaobaoSessionUrl(raw: unknown): raw is string {
 export function isTaobaoListViewUrl(raw: unknown): raw is string {
   if (!isTaobaoSessionUrl(raw)) return false
   const parsed = new URL(raw)
-  if (parsed.hostname.toLowerCase().startsWith('login.')) return false
+  const host = parsed.hostname.toLowerCase()
+  if (host.startsWith('login.') || host.includes('login.taobao.com') ||
+      host.includes('login.m.taobao.com') || host.includes('login.tmall.com')) return false
   if (isTaobaoResultPageUrl(raw)) return true
   return parsed.hostname === 's.taobao.com' && parsed.pathname === '/'
 }

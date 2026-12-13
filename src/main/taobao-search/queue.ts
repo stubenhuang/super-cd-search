@@ -1,5 +1,4 @@
-import { TAOBAO_LIMITS, TAOBAO_LIST_CLOSE_CHANNEL } from '../../shared/taobao-search'
-import { broadcastToWindows } from '../window-broadcast'
+import { TAOBAO_LIMITS } from '../../shared/taobao-search'
 import { abortableDelay, createAbortError, throwIfAborted } from '../browser/abort'
 import { logger } from '../logger'
 import { TaobaoChallengeError } from './challenge'
@@ -78,9 +77,6 @@ function pump(): void {
       throwIfAborted(job.signal)
       // A verification may also trip while this job waits for the text sources.
       if (blocked) throw new TaobaoChallengeError(blockedMessage)
-      // The shared hidden view is about to navigate; close any open
-      // in-app list-page dialog so it cannot keep showing a stale page.
-      broadcastToWindows(TAOBAO_LIST_CLOSE_CHANNEL)
       job.resolve(await job.run(job.signal))
     } catch (err) {
       job.reject(err)

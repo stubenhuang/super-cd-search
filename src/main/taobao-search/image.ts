@@ -2,9 +2,11 @@ import {
   TAOBAO_IMAGE_SEARCH_URL,
   TAOBAO_CANDIDATE_ITEMS,
   TAOBAO_LIMITS,
+  TAOBAO_LIST_CLOSE_CHANNEL,
   coverSourceRank
 } from '../../shared/taobao-search'
 import { logger } from '../logger'
+import { broadcastToWindows } from '../window-broadcast'
 import { markImageSearchStarted, waitForImageSlot } from './queue'
 import { loadTaobaoCover } from './image-payload'
 import { parseTaobaoItems } from './items'
@@ -58,6 +60,9 @@ export async function runImageStage(
       elapsedMs >= SETTLE_MAX_MS,
     timeoutMs: TAOBAO_LIMITS.imageTimeoutMs
   }, async () => {
+    // Only now does the shared hidden view get reused: close any open in-app
+    // list-page dialog so it cannot keep showing the previous catalog's page.
+    broadcastToWindows(TAOBAO_LIST_CLOSE_CHANNEL)
     await session.navigate(TAOBAO_IMAGE_SEARCH_URL, signal)
     // Navigation replaces the page target: re-enable CDP agents before the
     // upload control is clicked, otherwise no Network events are emitted.

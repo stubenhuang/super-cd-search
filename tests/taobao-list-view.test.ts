@@ -61,6 +61,7 @@ describe('拍立淘 result page URL', () => {
     for (const value of [
       'https://item.taobao.com/item.htm?id=1', 'https://login.taobao.com/member/login.jhtml',
       'https://s.taobao.com/security/x', 'https://www.taobao.com/', 'https://example.com/search',
+      'https://passport.login.taobao.com/search?q=x', 'https://login.m.taobao.com/search',
       'https://s.taobao.com/#/search', null, 42
     ]) expect(isTaobaoListViewUrl(value)).toBe(false)
   })
@@ -120,7 +121,14 @@ describe('taobao:list IPC handlers', () => {
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
     mockGetResultPageUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
     mockGetResultPageCatalog.mockReturnValue('SICP-6480')
+    // A captured URL that no longer matches the live page must be refused.
+    mockGetUrl.mockReturnValue(RESULT_URL)
+    expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
     mockGetUrl.mockReturnValue('https://login.taobao.com/member/login.jhtml')
+    expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
+    mockGetUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
+    // A captured URL that no longer matches the live page must be refused.
+    mockGetUrl.mockReturnValue(RESULT_URL)
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
     mockGetUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
     expect(invoke('taobao:list:show', 'SICP-6480', null)).toBe(false)

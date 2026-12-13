@@ -6,13 +6,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
  * pending jobs and the last-image-search timestamp cannot leak between tests.
  */
 
-const { mockLogger, mockBroadcast } = vi.hoisted(() => ({
-  mockLogger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-  mockBroadcast: vi.fn()
+const { mockLogger } = vi.hoisted(() => ({
+  mockLogger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
 
 vi.mock('../src/main/logger', () => ({ logger: mockLogger }))
-vi.mock('../src/main/window-broadcast', () => ({ broadcastToWindows: mockBroadcast }))
 
 type QueueModule = typeof import('../src/main/taobao-search/queue')
 
@@ -412,15 +410,5 @@ describe('batch circuit', () => {
     expect(q.currentTaobaoCatalog()).toBeNull()
     release()
     expect(await job).toBe('first')
-  })
-})
-
-
-describe('list-view reuse guard', () => {
-  it('broadcasts a close signal before a 拍立淘 job starts', async () => {
-    const q = await freshQueue()
-    await q.enqueueTaobaoJob(async () => 'done')
-    await flush()
-    expect(mockBroadcast).toHaveBeenCalledWith('taobao:list:close-view')
   })
 })

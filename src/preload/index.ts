@@ -22,7 +22,7 @@ import type {
   ListingActionResult
 } from '../shared/listing'
 import { LISTING_COVER_PROGRESS_CHANNEL, LISTING_ARCHIVE_INVALIDATED_CHANNEL } from '../shared/listing'
-import { TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
+import { TAOBAO_LIST_CLOSE_CHANNEL, TAOBAO_RISK_CHANNEL, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
 import { QueryEvents } from '../shared/events'
 
 const validReceiveChannels = [
@@ -32,7 +32,8 @@ const validReceiveChannels = [
   LISTING_COVER_PROGRESS_CHANNEL,
   LISTING_ARCHIVE_INVALIDATED_CHANNEL,
   FEISHU_SYNC_PROGRESS_CHANNEL,
-  TAOBAO_RISK_CHANNEL
+  TAOBAO_RISK_CHANNEL,
+  TAOBAO_LIST_CLOSE_CHANNEL
 ] as const
 
 const validLogLevels = new Set(['debug', 'info', 'warn', 'error'])

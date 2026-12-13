@@ -66,9 +66,9 @@ export function registerTaobaoSearchIpc(): void {
     const url = session.getUrl()
     const captured = session.getResultPageUrl()
     const catalogMatches = session.getResultPageCatalog() === catalogNumber
-    if (!captured || !catalogMatches || !isTaobaoListViewUrl(url)) {
+    if (!captured || captured !== url || !catalogMatches || !isTaobaoListViewUrl(url)) {
       logger.warn('taobao.list', 'list page unavailable',
-        { hasCaptured: !!captured, catalogMatches, urlSafe: isTaobaoListViewUrl(url) })
+        { hasCaptured: !!captured, urlMatches: captured === url, catalogMatches, urlSafe: isTaobaoListViewUrl(url) })
       return false
     }
     session.setVisibleRect(bounds)

@@ -42,6 +42,7 @@ export async function runTaobaoSearch(
       )
     } catch (err) {
       guard.dispose()
+      session.disarmCapture()
       if (err instanceof TaobaoChallengeError && attempt === 0) {
         // Outside the job deadline: waiting for a human to scan a QR code must
         // not consume the 150s ceiling of the network stage.
@@ -52,6 +53,7 @@ export async function runTaobaoSearch(
     }
     guard.dispose()
     if (rows === null) {
+      session.disarmCapture()
       return { ...notFound('taobao'), error: '无可用封面图，无法执行拍立淘图搜' }
     }
     // Snapshot the successful attempt's result page before the async price
@@ -61,6 +63,7 @@ export async function runTaobaoSearch(
     // 拍立淘 may render results in place on the entry page, so mark the current
     // view before reading the URL that gets cached and shown in the list view.
     session.markResultPage(ctx.catalogNumber)
+    session.disarmCapture()
     const listUrl = session.getResultPageUrl()
     return await itemsToQueryResult(rows, ctx, listUrl)
   }

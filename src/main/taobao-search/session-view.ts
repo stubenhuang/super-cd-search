@@ -49,6 +49,8 @@ export interface TaobaoSession {
    * page once the capture succeeded, so the in-app list view can show it.
    */
   markResultPage(catalogNumber: string): void
+  /** Stop attributing later navigations to a finished 拍立淘 attempt. */
+  disarmCapture(): void
   /** Click the 拍立淘 preview's confirm button to actually submit the search. */
   confirmImageSearch(): Promise<boolean>
   setVisibleRect(bounds: TaobaoViewBounds | null): void
@@ -271,6 +273,10 @@ export function getTaobaoSession(): TaobaoSession {
       current.resultPageUrl = url
       current.resultPageCatalog = catalogNumber
       logger.debug(TAG, '拍立淘 result page marked', { host: hostOf(url) })
+    },
+    disarmCapture: () => {
+      current.armed = false
+      current.armedCatalog = null
     },
     confirmImageSearch: () => confirmImageSearch(current),
     setVisibleRect: bounds => applyBounds(current.view, bounds),
