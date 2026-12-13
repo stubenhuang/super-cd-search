@@ -271,6 +271,19 @@ describe('executeBatchQuery', () => {
     expect(mockDownloadImage).not.toHaveBeenCalled()
   })
 
+  it('keeps the catalog when the cover download rejects instead of returning null', async () => {
+    const coverUrl = 'https://cover.example/x.jpg'
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
+    mockDownloadImage.mockRejectedValue(new Error('proxy is down'))
+
+    const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu'])
+
+    expect(results).toHaveLength(1)
+    expect(results[0].results.find(r => r.platform === 'xianyu'))
+      .toMatchObject({ status: 'not_found', error: '封面图下载失败，无法执行以图搜物' })
+    expect(results[0].results.find(r => r.platform === 'taobao')?.status).toBe('found')
+  })
+
   it('runs Taobao with text results even when the base64 download fails', async () => {
     const coverUrl = 'https://cover.example/x.jpg'
     mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
@@ -438,22 +451,26 @@ describe('executeBatchQuery', () => {
       expect(results[0].results.find(r => r.platform === 'xianyu'))
         .toMatchObject({ status: 'not_found', error: '无可用封面图，无法执行以图搜物' })
       expect(payloads().some(p => p.platform === 'xianyu' && p.event === 'query:result')).toBe(true)
-      expect(payloads().some(p => p.platform === 'xianyu' && p.status === 'not_found')).toBe(true)
+      expect(payloads().some(p => p.event === 'query:progress' && p.platform === 'xianyu' && p.status === 'not_found')).toBe(true)
     })
 
-    it('does not wait for the independent pass before phase two or Taobao', async () => {
+    it('runs phase two without waiting for the pass, but keeps Taobao behind it', async () => {
       let resolveSmart: (value: unknown) => void = () => {}
       mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' })
       mockQuerySmartSearch.mockImplementation(() => new Promise(resolve => { resolveSmart = resolve }))
 
       const promise = executeBatchQuery(['X-1'], ['discogs', 'smartSearch', 'xianyu', 'taobao'])
-      await vi.waitFor(() => expect(mockQueryTaobao).toHaveBeenCalled())
+      await vi.waitFor(() => expect(mockQueryXianyu).toHaveBeenCalled())
       expect(mockQuerySmartSearch).toHaveBeenCalledTimes(1)
-      expect(mockQueryXianyu).toHaveBeenCalledTimes(1)
       expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(0)
+      // The local Taobao session must not overlap this catalog's Chrome work.
+      expect(mockQueryTaobao).not.toHaveBeenCalled()
+      expect(taobaoQueueState().phaseOne).toBe(1)
 
       resolveSmart(found('smartSearch'))
       const results = await promise
+      expect(mockQueryTaobao).toHaveBeenCalledTimes(1)
+      expect(taobaoQueueState().phaseOne).toBe(0)
       expect(results[0].results.map(r => r.platform))
         .toEqual(['discogs', 'smartSearch', 'xianyu', 'taobao'])
       expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(1)
@@ -512,6 +529,26 @@ describe('executeBatchQuery', () => {
       expect(results[0].results[0].status).toBe('found')
       expect(payloads().some(p => p.platform === 'smartSearch' && p.status === 'loading')).toBe(true)
       expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(1)
+    })
+
+    it('settles the independent pass before an aborted catalog is discarded', async () => {
+      let resolveSmart: (value: unknown) => void = () => {}
+      mockQuerySmartSearch.mockImplementation(() => new Promise(resolve => { resolveSmart = resolve }))
+
+      const promise = executeBatchQuery(['X-1'], ['smartSearch'])
+      await vi.waitFor(() => expect(mockQuerySmartSearch).toHaveBeenCalled())
+      cancelBatchQuery()
+
+      let settled = false
+      void promise.then(() => { settled = true })
+      await new Promise(resolve => setTimeout(resolve, 10))
+      expect(settled).toBe(false)
+
+      resolveSmart(found('smartSearch'))
+      await promise
+      expect(settled).toBe(true)
+      expect(taobaoQueueState().phaseOne).toBe(0)
+      expect(payloads().some(p => p.event === 'query:batch-cancelled')).toBe(true)
     })
 
     it('cancels an in-flight independent pass without leaking the barrier or COMPLETE', async () => {
