@@ -4,6 +4,7 @@ import {
   TAOBAO_CONFIRM_SELECTORS,
   TAOBAO_SEARCH_PARTITION,
   TAOBAO_UPLOAD_SELECTORS,
+  isTaobaoSessionUrl,
   isTaobaoResultPageUrl,
   isUsableTaobaoBounds,
   type TaobaoViewBounds
@@ -14,6 +15,7 @@ import { withTimeout } from '../browser/abort'
 import { errorMessage } from '../../shared/utils'
 import { logger } from '../logger'
 import { cdp, debuggerOf, ensureAttached, INJECT_FILE_FUNCTION } from './cdp'
+import { currentTaobaoCatalog } from './queue'
 import { createNetworkCapture, type CaptureOutcome, type CaptureRequest, type NetworkCapture } from './capture'
 import { registerRiskViewAdapter, reportNormalTaobaoResponse, reportTaobaoRisk } from './risk'
 
@@ -47,7 +49,7 @@ export interface TaobaoSession {
    * entry page without navigating. Mark that page as this attempt's result
    * page once the capture succeeded, so the in-app list view can show it.
    */
-  markResultPage(): void
+  markResultPage(catalogNumber: string): void
   /** Click the 拍立淘 preview's confirm button to actually submit the search. */
   confirmImageSearch(): Promise<boolean>
   setVisibleRect(bounds: TaobaoViewBounds | null): void
@@ -55,6 +57,8 @@ export interface TaobaoSession {
   getUrl(): string
   /** Result page of the last successful 拍立淘 attempt, or null before it lands. */
   getResultPageUrl(): string | null
+  /** Catalog whose result page the shared view is currently parked on. */
+  getResultPageCatalog(): string | null
   dispose(): void
 }
 
@@ -64,6 +68,7 @@ interface SessionState {
   capture: NetworkCapture
   ready: boolean
   resultPageUrl: string | null
+  resultPageCatalog: string | null
   /** Only navigations after the 拍立淘 submit click may be result pages. */
   armed: boolean
 }
@@ -146,11 +151,12 @@ function createState(): SessionState {
   const capture = createNetworkCapture(wc, 'taobao.capture')
   capture.onRisk = (kind, meta) => reportTaobaoRisk(kind, { url: meta.url })
   capture.onNormalResponse = () => reportNormalTaobaoResponse()
-  const current: SessionState = { view, wc, capture, ready: false, resultPageUrl: null, armed: false }
+  const current: SessionState = { view, wc, capture, ready: false, resultPageUrl: null, resultPageCatalog: null, armed: false }
 
   const recordResultPage = (url: string) => {
     if (!current.armed || !isResultPageUrl(url)) return
     current.resultPageUrl = url
+    current.resultPageCatalog = currentTaobaoCatalog()
     logger.debug(TAG, '拍立淘 result page captured', { host: hostOf(url) })
   }
 
@@ -199,6 +205,7 @@ export async function navigateSession(
   // job's result URL so a capture settling before navigation cannot reuse it.
   if (url === TAOBAO_IMAGE_SEARCH_URL) {
     current.resultPageUrl = null
+    current.resultPageCatalog = null
     current.armed = false
   }
   await withTimeout(async () => {
@@ -249,11 +256,16 @@ export function getTaobaoSession(): TaobaoSession {
       current.armed = true
       current.capture.arm()
     },
-    markResultPage: () => {
-      if (!current.armed) return
+    markResultPage: (catalogNumber: string) => {
+      // A navigated result page wins over the SPA's current URL: loadURL is
+      // fire-and-forget and wc.getURL() can still be the entry page at settle.
+      if (!current.armed || current.resultPageUrl) return
       const url = current.wc.getURL()
-      if (!isSearchUrlAllowed(url) || isLoginUrl(url)) return
+      if (!isTaobaoSessionUrl(url) || isLoginUrl(url) ||
+          new URL(url).hostname.toLowerCase().startsWith('login.') ||
+          /\/security|\/api\/|\/member/i.test(new URL(url).pathname)) return
       current.resultPageUrl = url
+      current.resultPageCatalog = catalogNumber
       logger.debug(TAG, '拍立淘 result page marked', { host: hostOf(url) })
     },
     confirmImageSearch: () => confirmImageSearch(current),
@@ -261,6 +273,7 @@ export function getTaobaoSession(): TaobaoSession {
     isLoginUrl: () => isLoginUrl(current.wc.getURL()),
     getUrl: () => current.wc.getURL(),
     getResultPageUrl: () => current.resultPageUrl,
+    getResultPageCatalog: () => current.resultPageCatalog,
     dispose: () => dispose()
   }
 }

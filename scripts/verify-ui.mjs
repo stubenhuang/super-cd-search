@@ -943,10 +943,11 @@ try {
   const nativeViewStubbed = await app.evaluate(({ ipcMain }) => {
     if (!ipcMain || typeof ipcMain.handle !== 'function') return false
     globalThis.__nativeViewCalls = []
+    globalThis.__nativeViewFail = false
     for (const channel of ['taobao:list:show', 'taobao:list:hide']) ipcMain.removeHandler(channel)
-    ipcMain.handle('taobao:list:show', (_event, bounds) => {
-      globalThis.__nativeViewCalls.push({ channel: 'show', bounds })
-      return true
+    ipcMain.handle('taobao:list:show', (_event, catalogNumber, bounds) => {
+      globalThis.__nativeViewCalls.push({ channel: 'show', catalogNumber, bounds })
+      return globalThis.__nativeViewFail !== true
     })
     ipcMain.handle('taobao:list:hide', () => {
       globalThis.__nativeViewCalls.push({ channel: 'hide' })
@@ -1894,12 +1895,34 @@ try {
     (await window.locator('.taobao-list-view-slot').count()) === 1 &&
       (await window.locator('.taobao-list-catalog').innerText()) === SEEDED_CATALOG &&
       (await window.locator('.platform-detail-list-hint').count()) === 0 &&
-      nativeViewCalls.some(call => call.channel === 'show' && call.bounds?.width > 0 && call.bounds?.height > 0),
+      nativeViewCalls.some(call => call.channel === 'show' && call.catalogNumber === SEEDED_CATALOG &&
+        call.bounds?.width > 0 && call.bounds?.height > 0),
     JSON.stringify(nativeViewCalls))
   await window.screenshot({ path: join(ARTIFACTS, 'shot-7c-platform-list-taobao.png') })
   checkScreenshot('淘宝列表页内置浏览器视图', join(ARTIFACTS, 'shot-7c-platform-list-taobao.png'))
   await window.locator('.taobao-list-close').click()
   await window.waitForSelector('.taobao-list-overlay', { state: 'hidden', timeout: 5000 })
+  const callsAfterClose = await app.evaluate(() => globalThis.__nativeViewCalls ?? [])
+  check('关闭淘宝内置浏览器视图时通知主进程隐藏',
+    callsAfterClose.some(call => call.channel === 'hide'), JSON.stringify(callsAfterClose.map(c => c.channel)))
+
+  // No local 拍立淘 session (cached/archived result): fall back to this card's
+  // own products instead of showing an empty page.
+  await app.evaluate(() => { globalThis.__nativeViewFail = true })
+  await window.locator('.platform-detail-list-links a[data-native-view="true"]').click()
+  await window.waitForSelector('.taobao-fallback-overlay', { state: 'visible', timeout: 5000 })
+  const fallbackText = await window.locator('.taobao-fallback-rows').innerText()
+  check('无内置结果页时列表页仍展示本次搜索的 5 条同源商品',
+    (await window.locator('.taobao-fallback-row').count()) === 5 &&
+      fallbackText.includes('拍立淘 1') && fallbackText.includes('拍立淘 5') &&
+      fallbackText.includes('168 CNY') &&
+      (await window.locator('.taobao-fallback-row-link').count()) === 0,
+    fallbackText.slice(0, 120))
+  await window.screenshot({ path: join(ARTIFACTS, 'shot-7d-platform-list-fallback.png') })
+  checkScreenshot('淘宝列表页缓存商品回退', join(ARTIFACTS, 'shot-7d-platform-list-fallback.png'))
+  await window.locator('.taobao-fallback-close').click()
+  await window.waitForSelector('.taobao-fallback-overlay', { state: 'hidden', timeout: 5000 })
+  await app.evaluate(() => { globalThis.__nativeViewFail = false })
   const taobaoColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
   const taobaoTableText = await window.locator('.platform-detail-table').innerText()
   check('淘宝明细恰好 5 行且只显示四列',

@@ -152,8 +152,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getTaobaoRiskState: (): Promise<TaobaoRiskEvent> =>
     ipcRenderer.invoke('taobao:risk:state'),
   /** Show the 拍立淘 result page view inside the list-page dialog slot. */
-  showTaobaoListPage: (bounds: TaobaoViewBounds): Promise<boolean> =>
-    ipcRenderer.invoke('taobao:list:show', bounds),
+  showTaobaoListPage: (catalogNumber: string, bounds: TaobaoViewBounds): Promise<boolean> =>
+    ipcRenderer.invoke('taobao:list:show', catalogNumber, bounds),
   hideTaobaoListPage: (): Promise<boolean> =>
     ipcRenderer.invoke('taobao:list:hide')
 })

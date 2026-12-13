@@ -38,7 +38,7 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
       const key = `${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)},${Math.round(rect.height)}`
       if (key === lastRect) return
       lastRect = key
-      void window.electronAPI.showTaobaoListPage({
+      void window.electronAPI.showTaobaoListPage(catalogNumber, {
         x: rect.left, y: rect.top, width: rect.width, height: rect.height
       }).then(ok => { if (alive && !ok) onUnavailable() })
         .catch(() => { if (alive) onUnavailable() })

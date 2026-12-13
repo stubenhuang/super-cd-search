@@ -24,8 +24,15 @@ export { TAOBAO_RISK_CHANNEL }
 function taobaoSessionBusy(): boolean {
   const queue = taobaoQueueState()
   const risk = getTaobaoRiskState()
-  return queue.active || queue.pending > 0 || queue.phaseOne > 0 || queue.paused ||
+  // phaseOne only counts text sources (Discogs/eBay/智能搜索); it never owns the
+  // hidden 拍立淘 view, so a batch must not block an idle session's list page.
+  return queue.active || queue.pending > 0 || queue.paused ||
     ['login', 'challenge', 'verifying'].includes(risk.phase)
+}
+
+/** The manual verification dialog owns the same view while a risk phase is up. */
+function riskDialogOwnsView(): boolean {
+  return ['login', 'challenge', 'verifying'].includes(getTaobaoRiskState().phase)
 }
 
 /**
@@ -47,16 +54,20 @@ export function registerTaobaoSearchIpc(): void {
   /**
    * Place the very view that ran 拍立淘 inside the list-page dialog slot.
    * 拍立淘 renders its results in place on the entry page, so the URL shape is
-   * not a reliable result indicator: require this session's captured result
-   * page plus a safe session URL, and never show a login/verification hop.
+   * not a reliable result indicator. Require this session's captured result
+   * page for THIS catalog (the shared hidden view is parked on the last job),
+   * plus a safe session URL, and never show a login/verification hop.
+   * Returns false so the renderer can fall back to the cached result rows.
    */
-  ipcMain.handle('taobao:list:show', (_event, bounds: unknown): boolean => {
-    if (!isUsableTaobaoBounds(bounds) || taobaoSessionBusy()) return false
+  ipcMain.handle('taobao:list:show', (_event, catalogNumber: unknown, bounds: unknown): boolean => {
+    if (typeof catalogNumber !== 'string' || catalogNumber.length > 200 ||
+        !isUsableTaobaoBounds(bounds) || taobaoSessionBusy()) return false
     const session = getTaobaoSession()
     const url = session.getUrl()
     const captured = session.getResultPageUrl()
     const loginHop = isTaobaoSessionUrl(url) && new URL(url).hostname.toLowerCase().startsWith('login.')
-    if (!captured || !isTaobaoSessionUrl(url) || loginHop) {
+    if (!captured || session.getResultPageCatalog() !== catalogNumber ||
+        !isTaobaoSessionUrl(url) || loginHop) {
       logger.warn('taobao.list', 'no result page in the local session',
         { hasPage: !!url, hasCaptured: !!captured })
       return false
@@ -66,7 +77,9 @@ export function registerTaobaoSearchIpc(): void {
     return true
   })
   ipcMain.handle('taobao:list:hide', (): boolean => {
-    hideTaobaoSessionView()
+    // A verification dialog may have taken over the same view while the list
+    // dialog was closing; do not tear its QR/slider page off-screen.
+    if (!riskDialogOwnsView()) hideTaobaoSessionView()
     return true
   })
 }

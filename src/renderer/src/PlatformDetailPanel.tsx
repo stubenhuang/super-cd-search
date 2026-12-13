@@ -1,9 +1,10 @@
-import { memo, useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import type { MouseEvent } from 'react'
 import type { Platform, QueryResult, RawItem, SmartSearchSite } from '../../shared/types'
 import { platformLabel } from '../../shared/platforms'
 import { errorMessage } from '../../shared/utils'
 import { TaobaoListDialog } from './TaobaoListDialog'
+import { TaobaoListFallback } from './TaobaoListFallback'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import {
@@ -18,7 +19,8 @@ import {
   formatRawValue,
   getPlatformTabs,
   nextDetailRowLimit,
-  platformListLinks
+  platformListLinks,
+  taobaoListFallbackItems
 } from './platformDetail'
 import type { DetailColumn, PlatformListLink } from './platformDetail'
 
@@ -242,7 +244,7 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
   const tabs = getPlatformTabs(results)
   const [activePlatform, setActivePlatform] = useState<Platform | null>(null)
   const [nativeViewOpen, setNativeViewOpen] = useState(false)
-  const [listHint, setListHint] = useState<string | null>(null)
+  const [fallbackOpen, setFallbackOpen] = useState(false)
   // Derive every render so progress-driven tab-set changes can never leave a
   // stale or empty selection (no effect-based syncing).
   const effectivePlatform = activePlatform && tabs.includes(activePlatform) ? activePlatform : (tabs[0] ?? null)
@@ -253,11 +255,16 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
     ? platformListLinks(effectivePlatform, catalogNumber, results, smartSearchSites)
     : []
   // The native view is only meaningful while the 淘宝 tab is active.
-  const nativeViewVisible = nativeViewOpen && effectivePlatform === 'taobao'
-  const onUnavailable = () => {
+  const nativeViewVisible = nativeViewOpen && !fallbackOpen && effectivePlatform === 'taobao'
+  const fallbackVisible = fallbackOpen && effectivePlatform === 'taobao'
+  // Stable identities keep the dialog's bounds effect from re-arming on every
+  // progress-driven parent render.
+  const closeNativeView = useCallback(() => setNativeViewOpen(false), [])
+  const closeFallback = useCallback(() => setFallbackOpen(false), [])
+  const onUnavailable = useCallback(() => {
     setNativeViewOpen(false)
-    setListHint(t('taobaoList.unavailable'))
-  }
+    setFallbackOpen(true)
+  }, [])
 
   return (
     <section id={id} role="region" aria-label={t('platformDetail.toggle')} className="platform-detail-panel">
@@ -282,6 +289,7 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
                   onClick={() => {
                     setActivePlatform(platform)
                     setNativeViewOpen(false)
+                    setFallbackOpen(false)
                   }}
                 >
                   {platformLabel(platform)}
@@ -292,11 +300,10 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
           <PlatformListLinks
             links={links}
             onNativeView={() => {
-              setListHint(null)
+              setFallbackOpen(false)
               setNativeViewOpen(true)
             }}
           />
-          {listHint && <p className="platform-detail-list-hint">{listHint}</p>}
           <PlatformTable
             key={`${effectivePlatform}:${activeItems.length}:${String(activeItems[0]?.title ?? activeItems[0]?.name ?? '')}`}
             platform={effectivePlatform}
@@ -308,8 +315,16 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
       {nativeViewVisible && (
         <TaobaoListDialog
           catalogNumber={catalogNumber}
-          onClose={() => setNativeViewOpen(false)}
+          onClose={closeNativeView}
           onUnavailable={onUnavailable}
+        />
+      )}
+      {fallbackVisible && (
+        <TaobaoListFallback
+          catalogNumber={catalogNumber}
+          items={taobaoListFallbackItems(results)}
+          onClose={closeFallback}
+          onOpenExternal={openExternalLink}
         />
       )}
     </section>

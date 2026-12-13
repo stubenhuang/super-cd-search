@@ -313,6 +313,7 @@ export const zh = {
   'taobaoList.hint': '展示的是应用内拍立淘浏览器刚搜到的那一页',
   'taobaoList.close': '关闭',
   'taobaoList.unavailable': '当前没有可展示的拍立淘结果页（正在搜索或需要验证），请稍后重试',
+  'taobaoList.fallbackHint': '来自本次搜索结果缓存，与明细表格同源',
 
   // 上架页
   'tab.listing': '上架',

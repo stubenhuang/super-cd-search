@@ -10,6 +10,7 @@ import { zh } from '../src/renderer/src/i18n'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { PlatformDetailPanel } from '../src/renderer/src/PlatformDetailPanel'
 import { TaobaoListDialog } from '../src/renderer/src/TaobaoListDialog'
+import { TaobaoListFallback } from '../src/renderer/src/TaobaoListFallback'
 import {
   DEFAULT_DETAIL_ROWS,
   DETAIL_COLUMN_KINDS,
@@ -28,9 +29,10 @@ import {
   isSafeLink,
   nextDetailRowLimit,
   platformListLinks,
-  resolveDetailLink
+  resolveDetailLink,
+  taobaoListFallbackItems
 } from '../src/renderer/src/platformDetail'
-import type { DetailColumn, DetailColumnKind } from '../src/renderer/src/platformDetail'
+import type { DetailColumn, DetailColumnKind, TaobaoFallbackItem } from '../src/renderer/src/platformDetail'
 
 function result(platform: QueryResult['platform'], rawItems?: QueryResult['rawItems']): QueryResult {
   return {
@@ -526,5 +528,53 @@ describe('TaobaoListDialog', () => {
     expect(html).toContain('本次拍立淘搜索结果页')
     expect(html).toContain('SICP-6480')
     expect(html).not.toContain('platform-list-row')
+  })
+})
+
+
+describe('offline 淘宝 list fallback', () => {
+  it('projects cached rawItems through the detail-table rules', () => {
+    const rows: RawItem[] = [
+      { title: '拍立淘 1', priceCNY: 168, url: 'https://item.taobao.com/item.htm?id=1' },
+      { title: '拍立淘 2', priceCNY: 170, url: 'javascript:alert(1)' }
+    ]
+    expect(taobaoListFallbackItems([result('ebay', [{ title: 'other' }]), result('taobao', rows)])).toEqual([
+      { title: '拍立淘 1', price: '168 CNY', link: 'https://item.taobao.com/item.htm?id=1' },
+      { title: '拍立淘 2', price: '170 CNY', link: null }
+    ])
+    expect(taobaoListFallbackItems([result('taobao')])).toEqual([])
+  })
+
+  it('caps rows at MAX_DETAIL_ROWS', () => {
+    const rows = Array.from({ length: 70 }, (_, i) => ({ title: `T${i}`, priceCNY: i + 1 }))
+    expect(taobaoListFallbackItems([result('taobao', rows)])).toHaveLength(MAX_DETAIL_ROWS)
+  })
+
+  const render = (items: readonly TaobaoFallbackItem[]): string => renderToStaticMarkup(
+    createElement(I18nProvider, null,
+      createElement(TaobaoListFallback, {
+        catalogNumber: 'SICP-6480',
+        items,
+        onClose: () => {},
+        onOpenExternal: () => {}
+      })
+    )
+  )
+
+  it('shows cached products when the local session view is unavailable', () => {
+    const html = render([
+      { title: '拍立淘 1', price: '168 CNY', link: 'https://item.taobao.com/item.htm?id=1' },
+      { title: '拍立淘 2', price: '170 CNY', link: null }
+    ])
+    expect((html.match(/class="taobao-fallback-row"/g) ?? []).length).toBe(2)
+    expect(html).toContain('拍立淘 1')
+    expect(html).toContain('168 CNY')
+    expect(html).toContain('来自本次搜索结果缓存')
+    expect((html.match(/class="taobao-fallback-row-link"/g) ?? []).length).toBe(1)
+    expect(html).toContain('aria-modal="true"')
+  })
+
+  it('shows the unavailable hint when there are no cached rows', () => {
+    expect(render([])).toContain('当前没有可展示的拍立淘结果页')
   })
 })

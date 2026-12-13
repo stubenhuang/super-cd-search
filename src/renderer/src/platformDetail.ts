@@ -279,6 +279,30 @@ export function detailLink(item: RawItem, col: DetailColumn): string | null {
   return resolveDetailLink(firstRawValue(item, col.keys), col.origin)
 }
 
+export interface TaobaoFallbackItem {
+  readonly title: string
+  readonly price: string
+  readonly link: string | null
+}
+
+/**
+ * Offline fallback for a cached/archived 淘宝 result: no local 拍立淘 session
+ * exists to show, so project the same rawItems the detail table uses. These are
+ * the products that produced the card, not a second keyword search.
+ */
+export function taobaoListFallbackItems(results: readonly QueryResult[]): readonly TaobaoFallbackItem[] {
+  const columns = detailColumns('taobao')
+  const titleCol = columns.find(col => col.kind === 'title')
+  const priceCol = columns.find(col => col.kind === 'price')
+  const linkCol = columns.find(col => col.kind === 'link')
+  const rows = results.find(result => result.platform === 'taobao')?.rawItems ?? []
+  return rows.slice(0, MAX_DETAIL_ROWS).map(row => ({
+    title: titleCol ? formatRawValue(firstRawValue(row, titleCol.keys)) : '—',
+    price: priceCol ? detailPrice(row, priceCol) : '—',
+    link: linkCol ? detailLink(row, linkCol) : null
+  }))
+}
+
 /** Truncate a raw-item list to a bounded prefix and report the hidden count. */
 export function capRows<T>(items: readonly T[], cap: number = DEFAULT_DETAIL_ROWS): { shown: readonly T[]; hidden: number } {
   const shown = items.slice(0, cap)
