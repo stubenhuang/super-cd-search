@@ -4,7 +4,6 @@ import {
   isTaobaoListViewUrl,
   isUsableTaobaoBounds
 } from '../../shared/taobao-search'
-import { isAllowedListingUrl } from '../../shared/listing'
 import {
   cancelTaobaoRisk,
   getTaobaoRiskState,
@@ -71,7 +70,7 @@ export function registerTaobaoSearchIpc(): void {
     // and a resize must still move the visible view with its slot, even though
     // the captured URL no longer matches the live page.
     if (session.isListViewShown() && catalogMatches && captured && isTaobaoListViewUrl(captured) &&
-        isAllowedListingUrl(url)) {
+        session.isViewUrlAllowed(url)) {
       session.setVisibleRect(bounds)
       logger.debug('taobao.list', 'list view bounds updated')
       return true
@@ -102,9 +101,11 @@ export function registerTaobaoSearchIpc(): void {
     const captured = session.getResultPageUrl()
     const catalogMatches = session.getResultPageCatalog() === catalogNumber
     const onResultPage = !!captured && session.getUrl() === captured
-    if (!captured || !catalogMatches || !isTaobaoListViewUrl(captured) || onResultPage) {
+    if (!session.isListViewShown() || !captured || !catalogMatches ||
+        !isTaobaoListViewUrl(captured) || onResultPage) {
       logger.debug('taobao.list', 'list page back refused',
-        { hasCaptured: !!captured, catalogMatches, capturedSafe: isTaobaoListViewUrl(captured), onResultPage })
+        { shown: session.isListViewShown(), hasCaptured: !!captured, catalogMatches,
+          capturedSafe: isTaobaoListViewUrl(captured), onResultPage })
       return false
     }
     const ok = session.goBack()

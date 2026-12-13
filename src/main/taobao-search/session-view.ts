@@ -56,6 +56,8 @@ export interface TaobaoSession {
   setVisibleRect(bounds: TaobaoViewBounds | null): void
   /** Whether the list-page dialog currently owns the visible view bounds. */
   isListViewShown(): boolean
+  /** The host gate used by `will-navigate`, also applied to rechecks. */
+  isViewUrlAllowed(url: string): boolean
   isLoginUrl(): boolean
   getUrl(): string
   /** Result page of the last successful 拍立淘 attempt, or null before it lands. */
@@ -350,6 +352,7 @@ export function getTaobaoSession(): TaobaoSession {
       current.shownBounds = isUsableTaobaoBounds(bounds) ? bounds : null
     },
     isListViewShown: () => current.shownBounds !== null,
+    isViewUrlAllowed: url => isSearchUrlAllowed(url),
     isLoginUrl: () => isLoginUrl(current.wc.getURL()),
     getUrl: () => current.wc.getURL(),
     getResultPageUrl: () => current.resultPageUrl,
