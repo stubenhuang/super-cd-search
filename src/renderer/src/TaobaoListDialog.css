@@ -32,6 +32,7 @@
   font-size: 12px;
 }
 
+.taobao-list-back,
 .taobao-list-close {
   flex: 0 0 auto;
   padding: 8px 16px;
@@ -42,6 +43,7 @@
   cursor: pointer;
 }
 
+.taobao-list-back:hover,
 .taobao-list-close:hover {
   background: var(--hover-bg, rgba(255, 255, 255, 0.06));
 }

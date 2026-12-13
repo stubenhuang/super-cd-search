@@ -81,4 +81,24 @@ export function registerTaobaoSearchIpc(): void {
     if (!riskDialogOwnsView()) hideTaobaoSessionView()
     return true
   })
+  /**
+   * Step the shared view back one history entry so a clicked item page can
+   * return to the 拍立淘 result page. Never replays the captured URL: the
+   * results are often SPA state on the image-search entry page.
+   */
+  ipcMain.handle('taobao:list:back', (_event, catalogNumber: unknown): boolean => {
+    if (typeof catalogNumber !== 'string' || catalogNumber.length > 200 || taobaoSessionBusy()) return false
+    const session = getTaobaoSession()
+    const captured = session.getResultPageUrl()
+    const catalogMatches = session.getResultPageCatalog() === catalogNumber
+    const onResultPage = !!captured && session.getUrl() === captured
+    if (!captured || !catalogMatches || !isTaobaoListViewUrl(captured) || onResultPage) {
+      logger.debug('taobao.list', 'list page back refused',
+        { hasCaptured: !!captured, catalogMatches, capturedSafe: isTaobaoListViewUrl(captured), onResultPage })
+      return false
+    }
+    const ok = session.goBack()
+    logger.debug('taobao.list', ok ? 'list page back one step' : 'list page has no back entry', { ok })
+    return ok
+  })
 }

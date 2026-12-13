@@ -527,7 +527,17 @@ describe('TaobaoListDialog', () => {
     expect(html).toContain('aria-modal="true"')
     expect(html).toContain('本次拍立淘搜索结果页')
     expect(html).toContain('SICP-6480')
+    expect(html).toContain('class="taobao-list-back"')
+    expect(html).toContain('返回列表页')
     expect(html).not.toContain('platform-list-row')
+  })
+
+  it('renders the back button next to close in the top bar', () => {
+    const html = render()
+    const bar = html.slice(html.indexOf('class="taobao-list-bar"'), html.indexOf('class="taobao-list-view-slot"'))
+    expect(bar).toContain('class="taobao-list-back"')
+    expect(bar.indexOf('taobao-list-back')).toBeLessThan(bar.indexOf('taobao-list-close'))
+    expect((html.match(/class="taobao-list-back"/g) ?? []).length).toBe(1)
   })
 })
 

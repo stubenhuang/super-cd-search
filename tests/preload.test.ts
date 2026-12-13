@@ -166,4 +166,19 @@ describe('preload API', () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:risk:state')
   })
 
+  it('forwards Taobao list-view show, back and hide calls', async () => {
+    api = await loadPreload()
+    vi.mocked(ipcRenderer.invoke).mockResolvedValue(true)
+
+    const bounds = { x: 10, y: 20, width: 640, height: 480 }
+    await api.showTaobaoListPage('SICP-6480', bounds)
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:list:show', 'SICP-6480', bounds)
+
+    await api.backTaobaoListPage('SICP-6480')
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:list:back', 'SICP-6480')
+
+    await api.hideTaobaoListPage()
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:list:hide')
+  })
+
 })

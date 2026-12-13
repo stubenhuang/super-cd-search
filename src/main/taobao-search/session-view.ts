@@ -60,6 +60,8 @@ export interface TaobaoSession {
   getResultPageUrl(): string | null
   /** Catalog whose result page the shared view is currently parked on. */
   getResultPageCatalog(): string | null
+  /** One browser-style back step on the shared view; never replays a URL. */
+  goBack(): boolean
   dispose(): void
 }
 
@@ -220,6 +222,39 @@ export async function navigateSession(
   current.capture.invalidate()
 }
 
+/**
+ * One browser-style back step in the shared view. 拍立淘 often renders its
+ * results in place on the entry page, so replaying the captured URL would lose
+ * them: history restores the exact entry (and its SPA state) instead. Only the
+ * current page is checked against the same allowlist as `will-navigate`; the
+ * history entry itself was already gated when it was visited.
+ */
+export function goBackInHistory(wc: WebContents): boolean {
+  try {
+    const url = wc.getURL()
+    if (!isSearchUrlAllowed(url)) {
+      logger.debug(TAG, 'list view back refused', { host: hostOf(url) })
+      return false
+    }
+    const modern = (wc as unknown as {
+      navigationHistory?: { canGoBack?: () => boolean; goBack?: () => void }
+    }).navigationHistory
+    const legacy = wc as unknown as { canGoBack?: () => boolean; goBack?: () => void }
+    if (modern) {
+      if (modern.canGoBack?.() !== true || typeof modern.goBack !== 'function') return false
+      modern.goBack()
+    } else {
+      if (legacy.canGoBack?.() !== true || typeof legacy.goBack !== 'function') return false
+      legacy.goBack()
+    }
+    logger.debug(TAG, 'list view back one step', { host: hostOf(url) })
+    return true
+  } catch (err) {
+    logger.warn(TAG, 'list view back failed', { error: errorMessage(err) })
+    return false
+  }
+}
+
 export function getTaobaoSession(): TaobaoSession {
   if (!state) {
     state = createState()
@@ -284,6 +319,7 @@ export function getTaobaoSession(): TaobaoSession {
     getUrl: () => current.wc.getURL(),
     getResultPageUrl: () => current.resultPageUrl,
     getResultPageCatalog: () => current.resultPageCatalog,
+    goBack: () => goBackInHistory(current.wc),
     dispose: () => dispose()
   }
 }

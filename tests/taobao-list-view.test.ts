@@ -12,12 +12,13 @@ import { registeredHandler } from './helpers/ipc'
 
 const RESULT_URL = 'https://s.taobao.com/search?imgfile=abc&tfsid=xyz&x5secdata=deadbeef'
 
-const { mockGetUrl, mockGetResultPageUrl, mockGetResultPageCatalog, mockSetVisibleRect, mockHideView, mockQueueState, mockRiskState } = vi.hoisted(() => ({
+const { mockGetUrl, mockGetResultPageUrl, mockGetResultPageCatalog, mockSetVisibleRect, mockHideView, mockGoBack, mockQueueState, mockRiskState } = vi.hoisted(() => ({
   mockGetUrl: vi.fn(() => ''),
   mockGetResultPageUrl: vi.fn(() => null as string | null),
   mockGetResultPageCatalog: vi.fn(() => null as string | null),
   mockHideView: vi.fn(),
   mockSetVisibleRect: vi.fn(),
+  mockGoBack: vi.fn(() => true),
   mockQueueState: vi.fn(() => ({ pending: 0, active: false, paused: false, phaseOne: 0 })),
   mockRiskState: vi.fn(() => ({ phase: 'idle', reason: null, catalogNumber: null }))
 }))
@@ -27,7 +28,8 @@ vi.mock('../src/main/taobao-search/session-view', () => ({
     getUrl: mockGetUrl,
     getResultPageUrl: mockGetResultPageUrl,
     getResultPageCatalog: mockGetResultPageCatalog,
-    setVisibleRect: mockSetVisibleRect
+    setVisibleRect: mockSetVisibleRect,
+    goBack: mockGoBack
   }),
   hideTaobaoSessionView: mockHideView,
   disposeTaobaoSession: vi.fn()
@@ -99,6 +101,7 @@ describe('taobao:list IPC handlers', () => {
     mockGetUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
     mockGetResultPageUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
     mockGetResultPageCatalog.mockReturnValue('SICP-6480')
+    mockGoBack.mockReturnValue(true)
     mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
     registerTaobaoSearchIpc()
@@ -107,6 +110,7 @@ describe('taobao:list IPC handlers', () => {
   it('shows the local 拍立淘 view after an SPA result was captured', () => {
     expect(typeof registeredHandler(ipcMain, 'taobao:list:show')).toBe('function')
     expect(typeof registeredHandler(ipcMain, 'taobao:list:hide')).toBe('function')
+    expect(typeof registeredHandler(ipcMain, 'taobao:list:back')).toBe('function')
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(true)
     expect(mockSetVisibleRect).toHaveBeenCalledWith(bounds)
     expect(invoke('taobao:list:hide')).toBe(true)
@@ -163,5 +167,82 @@ describe('taobao:list IPC handlers', () => {
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
     expect(invoke('taobao:list:hide')).toBe(true)
     expect(mockHideView).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('taobao:list:back IPC handler', () => {
+  const invoke = (...args: unknown[]) => {
+    const handler = registeredHandler(ipcMain, 'taobao:list:back')
+    if (!handler) throw new Error('missing handler taobao:list:back')
+    return handler({}, ...args)
+  }
+  const ITEM_URL = 'https://item.taobao.com/item.htm?id=1'
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    // An item page replaced the SPA result page in the shared view.
+    mockGetUrl.mockReturnValue(ITEM_URL)
+    mockGetResultPageUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
+    mockGetResultPageCatalog.mockReturnValue('SICP-6480')
+    mockGoBack.mockReturnValue(true)
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
+    registerTaobaoSearchIpc()
+  })
+
+  it('steps back exactly one entry without touching bounds or replaying a URL', () => {
+    expect(invoke('SICP-6480')).toBe(true)
+    expect(invoke('SICP-6480')).toBe(true)
+    expect(mockGoBack).toHaveBeenCalledTimes(2)
+    expect(mockGoBack).toHaveBeenCalledWith()
+    expect(mockSetVisibleRect).not.toHaveBeenCalled()
+    expect(mockHideView).not.toHaveBeenCalled()
+  })
+
+  it('refuses when already on the captured result page or without a captured list URL', () => {
+    mockGetUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
+    expect(invoke('SICP-6480')).toBe(false)
+    mockGetUrl.mockReturnValue(ITEM_URL)
+    mockGetResultPageUrl.mockReturnValue(null)
+    expect(invoke('SICP-6480')).toBe(false)
+    mockGetResultPageUrl.mockReturnValue(ITEM_URL)
+    expect(invoke('SICP-6480')).toBe(false)
+    expect(mockGoBack).not.toHaveBeenCalled()
+  })
+
+  it('refuses stale or invalid catalog payloads', () => {
+    expect(invoke()).toBe(false)
+    expect(invoke(42)).toBe(false)
+    expect(invoke('x'.repeat(201))).toBe(false)
+    expect(invoke('OTHER-CATALOG')).toBe(false)
+    expect(mockGoBack).not.toHaveBeenCalled()
+    expect(invoke('SICP-6480')).toBe(true)
+  })
+
+  it('refuses while a job or verification dialog owns the view', () => {
+    for (const queue of [
+      { pending: 0, active: true, paused: false, phaseOne: 0 },
+      { pending: 1, active: false, paused: false, phaseOne: 0 },
+      { pending: 0, active: false, paused: true, phaseOne: 0 }
+    ]) {
+      mockQueueState.mockReturnValue(queue)
+      expect(invoke('SICP-6480')).toBe(false)
+    }
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    for (const phase of ['login', 'challenge', 'verifying']) {
+      mockRiskState.mockReturnValue({ phase, reason: 'login', catalogNumber: null })
+      expect(invoke('SICP-6480')).toBe(false)
+    }
+    expect(mockGoBack).not.toHaveBeenCalled()
+    // Text-source phase one does not own the 拍立淘 view.
+    mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 3 })
+    expect(invoke('SICP-6480')).toBe(true)
+  })
+
+  it('propagates a missing history entry', () => {
+    mockGoBack.mockReturnValue(false)
+    expect(invoke('SICP-6480')).toBe(false)
+    expect(mockGoBack).toHaveBeenCalledTimes(1)
   })
 })

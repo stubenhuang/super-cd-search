@@ -155,6 +155,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Show the 拍立淘 result page view inside the list-page dialog slot. */
   showTaobaoListPage: (catalogNumber: string, bounds: TaobaoViewBounds): Promise<boolean> =>
     ipcRenderer.invoke('taobao:list:show', catalogNumber, bounds),
+  /** Step the shared 拍立淘 view back one entry (no URL replay). */
+  backTaobaoListPage: (catalogNumber: string): Promise<boolean> =>
+    ipcRenderer.invoke('taobao:list:back', catalogNumber),
   hideTaobaoListPage: (): Promise<boolean> =>
     ipcRenderer.invoke('taobao:list:hide')
 })

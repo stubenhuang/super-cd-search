@@ -154,6 +154,7 @@ export interface IElectronAPI {
   cancelTaobaoRisk: (reason?: 'cancel' | 'timeout') => Promise<boolean>
   getTaobaoRiskState: () => Promise<TaobaoRiskEvent>
   showTaobaoListPage: (catalogNumber: string, bounds: TaobaoViewBounds) => Promise<boolean>
+  backTaobaoListPage: (catalogNumber: string) => Promise<boolean>
   hideTaobaoListPage: () => Promise<boolean>
 }
 

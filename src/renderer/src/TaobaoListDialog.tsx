@@ -25,6 +25,10 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
     void window.electronAPI.hideTaobaoListPage().catch(() => {})
     onClose()
   }, [onClose])
+  const goBack = useCallback(() => {
+    void window.electronAPI.backTaobaoListPage(catalogNumber)
+      .catch(() => { window.electronAPI.log('warn', 'taobao.list', 'list view back failed') })
+  }, [catalogNumber])
   useEscapeKey(true, close)
 
   useEffect(() => {
@@ -32,6 +36,10 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
     if (!element) return
     let alive = true
     let lastRect = ''
+    // Once the view is shown, a resize on an item page must not swap this
+    // dialog for the cached-rows fallback: `show` refuses when the live URL
+    // no longer equals the captured result page.
+    let shown = false
     const show = () => {
       const rect = element.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
@@ -40,8 +48,16 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
       lastRect = key
       void window.electronAPI.showTaobaoListPage(catalogNumber, {
         x: rect.left, y: rect.top, width: rect.width, height: rect.height
-      }).then(ok => { if (alive && !ok) onUnavailable() })
-        .catch(() => { if (alive) onUnavailable() })
+      }).then(ok => {
+        if (!alive) return
+        if (ok) shown = true
+        else if (shown) window.electronAPI.log('debug', 'taobao.list', 'list page recheck unavailable')
+        else onUnavailable()
+      }).catch(() => {
+        if (!alive) return
+        if (shown) window.electronAPI.log('warn', 'taobao.list', 'list page recheck failed')
+        else onUnavailable()
+      })
     }
     show()
     const observer = new ResizeObserver(show)
@@ -75,6 +91,9 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
         <strong className="taobao-list-title">{t('taobaoList.title')}</strong>
         <span className="taobao-list-catalog">{catalogNumber}</span>
         <span className="taobao-list-hint">{t('taobaoList.hint')}</span>
+        <button type="button" className="taobao-list-back" title="每次后退一页" onClick={goBack}>
+          {t('taobaoList.back')}
+        </button>
         <button type="button" className="taobao-list-close" onClick={close}>
           {t('taobaoList.close')}
         </button>

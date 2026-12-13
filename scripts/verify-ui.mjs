@@ -944,13 +944,17 @@ try {
     if (!ipcMain || typeof ipcMain.handle !== 'function') return false
     globalThis.__nativeViewCalls = []
     globalThis.__nativeViewFail = false
-    for (const channel of ['taobao:list:show', 'taobao:list:hide']) ipcMain.removeHandler(channel)
+    for (const channel of ['taobao:list:show', 'taobao:list:hide', 'taobao:list:back']) ipcMain.removeHandler(channel)
     ipcMain.handle('taobao:list:show', (_event, catalogNumber, bounds) => {
       globalThis.__nativeViewCalls.push({ channel: 'show', catalogNumber, bounds })
       return globalThis.__nativeViewFail !== true
     })
     ipcMain.handle('taobao:list:hide', () => {
       globalThis.__nativeViewCalls.push({ channel: 'hide' })
+      return true
+    })
+    ipcMain.handle('taobao:list:back', (_event, catalogNumber) => {
+      globalThis.__nativeViewCalls.push({ channel: 'back', catalogNumber })
       return true
     })
     return true
@@ -1900,6 +1904,16 @@ try {
     JSON.stringify(nativeViewCalls))
   await window.screenshot({ path: join(ARTIFACTS, 'shot-7c-platform-list-taobao.png') })
   checkScreenshot('淘宝列表页内置浏览器视图', join(ARTIFACTS, 'shot-7c-platform-list-taobao.png'))
+  check('淘宝列表页顶部条提供返回列表页按钮',
+    (await window.locator('.taobao-list-bar .taobao-list-back').count()) === 1 &&
+      (await window.locator('.taobao-list-back').innerText()) === '返回列表页')
+  await window.locator('.taobao-list-back').click()
+  const callsAfterBack = await app.evaluate(() => globalThis.__nativeViewCalls ?? [])
+  check('返回列表页按钮调用主进程后退一步且浮层保持打开',
+    (await window.locator('.taobao-list-overlay').isVisible()) &&
+      callsAfterBack.filter(call => call.channel === 'back').length === 1 &&
+      callsAfterBack.some(call => call.channel === 'back' && call.catalogNumber === SEEDED_CATALOG),
+    JSON.stringify(callsAfterBack.map(c => c.channel)))
   await window.locator('.taobao-list-close').click()
   await window.waitForSelector('.taobao-list-overlay', { state: 'hidden', timeout: 5000 })
   const callsAfterClose = await app.evaluate(() => globalThis.__nativeViewCalls ?? [])

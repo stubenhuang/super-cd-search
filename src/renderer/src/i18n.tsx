@@ -311,6 +311,7 @@ export const zh = {
   'platformDetail.maxRows': '最多显示 {max} 条，还有 {count} 条未显示',
   'taobaoList.title': '本次拍立淘搜索结果页',
   'taobaoList.hint': '展示的是应用内拍立淘浏览器刚搜到的那一页',
+  'taobaoList.back': '返回列表页',
   'taobaoList.close': '关闭',
   'taobaoList.unavailable': '当前没有可展示的拍立淘结果页（正在搜索或需要验证），请稍后重试',
   'taobaoList.fallbackHint': '来自本次搜索结果缓存，与明细表格同源',

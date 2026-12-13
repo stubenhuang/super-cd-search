@@ -1,0 +1,80 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { WebContents } from 'electron'
+import { goBackInHistory } from '../src/main/taobao-search/session-view'
+
+interface FakeNav {
+  canGoBack?: () => boolean
+  goBack?: () => void
+}
+
+/** Structural WebContents stub: only the history APIs and getURL are needed. */
+function fakeWc(url: string, modern?: FakeNav, legacy?: FakeNav): WebContents {
+  const wc: Record<string, unknown> = { getURL: vi.fn(() => url) }
+  if (modern) wc.navigationHistory = modern
+  if (legacy) Object.assign(wc, legacy)
+  return wc as unknown as WebContents
+}
+
+const ITEM_URL = 'https://item.taobao.com/item.htm?id=1'
+
+describe('拍立淘 view one-step back', () => {
+  it('uses navigationHistory when an entry is available', () => {
+    const canGoBack = vi.fn(() => true)
+    const goBack = vi.fn()
+    expect(goBackInHistory(fakeWc(ITEM_URL, { canGoBack, goBack }))).toBe(true)
+    expect(canGoBack).toHaveBeenCalledTimes(1)
+    expect(goBack).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not move when there is no back entry', () => {
+    const goBack = vi.fn()
+    expect(goBackInHistory(fakeWc(ITEM_URL, { canGoBack: vi.fn(() => false), goBack }))).toBe(false)
+    expect(goBack).not.toHaveBeenCalled()
+  })
+
+  it('tolerates a navigationHistory without canGoBack (global Electron mock)', () => {
+    const goBack = vi.fn()
+    expect(goBackInHistory(fakeWc(ITEM_URL, { goBack }))).toBe(false)
+    expect(goBack).not.toHaveBeenCalled()
+  })
+
+  it('falls back to the legacy WebContents methods', () => {
+    const canGoBack = vi.fn(() => true)
+    const goBack = vi.fn()
+    expect(goBackInHistory(fakeWc(ITEM_URL, undefined, { canGoBack, goBack }))).toBe(true)
+    expect(canGoBack).toHaveBeenCalledTimes(1)
+    expect(goBack).toHaveBeenCalledTimes(1)
+    const legacyGoBack = vi.fn()
+    expect(goBackInHistory(fakeWc(ITEM_URL, undefined, { canGoBack: () => false, goBack: legacyGoBack }))).toBe(false)
+    expect(goBackInHistory(fakeWc(ITEM_URL, undefined, { canGoBack: () => true }))).toBe(false)
+    expect(legacyGoBack).not.toHaveBeenCalled()
+  })
+
+  it('only steps back from a page the view itself is allowed to visit', () => {
+    for (const url of [
+      ITEM_URL, 'https://s.taobao.com/search?q=cover', 'https://s.taobao.com/#/item/1',
+      'https://www.tmall.com/', 'https://login.taobao.com/member/login.jhtml'
+    ]) {
+      const goBack = vi.fn()
+      expect(goBackInHistory(fakeWc(url, { canGoBack: () => true, goBack }))).toBe(true)
+      expect(goBack).toHaveBeenCalledTimes(1)
+    }
+    for (const url of ['', 'about:blank', 'https://example.com/']) {
+      const goBack = vi.fn()
+      expect(goBackInHistory(fakeWc(url, { canGoBack: () => true, goBack }))).toBe(false)
+      expect(goBack).not.toHaveBeenCalled()
+    }
+  })
+
+  it('swallows history API errors', () => {
+    const throwing = () => { throw new Error('view gone') }
+    expect(goBackInHistory(fakeWc(ITEM_URL, { canGoBack: throwing, goBack: vi.fn() }))).toBe(false)
+    expect(goBackInHistory(fakeWc(ITEM_URL, { canGoBack: () => true, goBack: throwing }))).toBe(false)
+    expect(goBackInHistory(fakeWc(ITEM_URL, undefined, { canGoBack: throwing, goBack: vi.fn() }))).toBe(false)
+    const destroyed = {
+      getURL: throwing,
+      navigationHistory: { canGoBack: () => true, goBack: vi.fn() }
+    } as unknown as WebContents
+    expect(goBackInHistory(destroyed)).toBe(false)
+  })
+})
