@@ -4,6 +4,7 @@ import {
   TAOBAO_CONFIRM_SELECTORS,
   TAOBAO_SEARCH_PARTITION,
   TAOBAO_UPLOAD_SELECTORS,
+  isTaobaoResultPageUrl,
   isUsableTaobaoBounds,
   type TaobaoViewBounds
 } from '../../shared/taobao-search'
@@ -41,6 +42,12 @@ export interface TaobaoSession {
   injectFile(image: InjectionImage, signal?: AbortSignal): Promise<boolean>
   /** Accept result rows only after the 拍立淘 submit click. */
   armCapture(): void
+  /**
+   * 拍立淘 is a SPA: it usually renders results in place on the image-search
+   * entry page without navigating. Mark that page as this attempt's result
+   * page once the capture succeeded, so the in-app list view can show it.
+   */
+  markResultPage(): void
   /** Click the 拍立淘 preview's confirm button to actually submit the search. */
   confirmImageSearch(): Promise<boolean>
   setVisibleRect(bounds: TaobaoViewBounds | null): void
@@ -78,25 +85,15 @@ function isSearchUrlAllowed(raw: string): boolean {
   return ALLOWED_HOSTS.some(allowed => host === allowed || host.endsWith(`.${allowed}`))
 }
 
-const RESULT_PAGE_PATH = /^\/(?:search|imgsearch|list|pailitao)/i
-const NON_RESULT_PATH = /\/login|\/item\.|\/member|\/api\/|\/security/i
-
 /**
  * A 拍立淘 result page, as opposed to the image-search entry, a login hop, a
  * security challenge or an item page. Reading `wc.getURL()` when the capture
  * settles is unreliable: the new-tab loadURL is fire-and-forget and the hidden
- * view is shared by the serial queue.
+ * view is shared by the serial queue. The host/path rules are shared with the
+ * in-app list-view gate, which shows this same view.
  */
 function isResultPageUrl(raw: string): boolean {
-  if (!isSearchUrlAllowed(raw) || isLoginUrl(raw)) return false
-  try {
-    const parsed = new URL(raw)
-    if (parsed.protocol !== 'https:' || parsed.hash) return false
-    const path = parsed.pathname.toLowerCase()
-    return RESULT_PAGE_PATH.test(path) && !NON_RESULT_PATH.test(path)
-  } catch {
-    return false
-  }
+  return !isLoginUrl(raw) && isSearchUrlAllowed(raw) && isTaobaoResultPageUrl(raw)
 }
 
 function applyBounds(view: WebContentsViewType, bounds: TaobaoViewBounds | null): void {
@@ -252,6 +249,13 @@ export function getTaobaoSession(): TaobaoSession {
       current.armed = true
       current.capture.arm()
     },
+    markResultPage: () => {
+      if (!current.armed) return
+      const url = current.wc.getURL()
+      if (!isSearchUrlAllowed(url) || isLoginUrl(url)) return
+      current.resultPageUrl = url
+      logger.debug(TAG, '拍立淘 result page marked', { host: hostOf(url) })
+    },
     confirmImageSearch: () => confirmImageSearch(current),
     setVisibleRect: bounds => applyBounds(current.view, bounds),
     isLoginUrl: () => isLoginUrl(current.wc.getURL()),
@@ -375,6 +379,11 @@ async function injectFile(current: SessionState, image: InjectionImage, signal?:
       try { await cdp(dbg, 'Page.setInterceptFileChooserDialog', { enabled: false }) } catch { /* view gone */ }
     }
   }, INJECT_TIMEOUT_MS, '淘宝封面注入超时', signal)
+}
+
+/** Restore the off-screen rect without creating a session that does not exist. */
+export function hideTaobaoSessionView(): void {
+  if (state) applyBounds(state.view, null)
 }
 
 export function disposeTaobaoSession(): void {

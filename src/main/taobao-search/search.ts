@@ -58,6 +58,9 @@ export async function runTaobaoSearch(
     // conversion. The session records it from did-navigate / new-tab handling;
     // reading wc.getURL() at settle time can still be the entry page or the
     // previous job's results, since the hidden view is shared by the queue.
+    // 拍立淘 may render results in place on the entry page, so mark the current
+    // view before reading the URL that gets cached and shown in the list view.
+    session.markResultPage()
     const listUrl = session.getResultPageUrl()
     return await itemsToQueryResult(rows, ctx, listUrl)
   }

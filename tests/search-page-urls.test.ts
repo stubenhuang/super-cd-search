@@ -20,7 +20,8 @@ const CATALOG = 'SICP-6480'
 describe('search-page URL templates', () => {
   it('uses only the catalog keyword for Discogs and eBay', () => {
     expect(discogsSearchUrl(CATALOG)).toBe('https://www.discogs.com/search/?q=SICP-6480')
-    expect(ebaySearchUrl(CATALOG)).toBe('https://www.ebay.com/sch/i.html?_nkw=SICP-6480')
+    expect(ebaySearchUrl(CATALOG)).toBe(
+      'https://www.ebay.com/sch/i.html?_nkw=SICP-6480&_sacat=0&_from=R40&_trksid=m570.l1313')
     expect(discogsSearchUrl(CATALOG)).not.toContain('type=release')
   })
 
@@ -53,7 +54,8 @@ describe('search-page URL templates', () => {
     const catalog = '限定版 A/B & C'
     const enc = encodeURIComponent(catalog)
     expect(discogsSearchUrl(catalog)).toBe(`https://www.discogs.com/search/?q=${enc}`)
-    expect(ebaySearchUrl(catalog)).toBe(`https://www.ebay.com/sch/i.html?_nkw=${enc}`)
+    expect(ebaySearchUrl(catalog)).toBe(
+      `https://www.ebay.com/sch/i.html?_nkw=${enc}&_sacat=0&_from=R40&_trksid=m570.l1313`)
     expect(kojimaSearchUrl(catalog)).toBe(`https://kojimarokuon.com/search/?q=${enc}`)
     expect(cdjapanSearchUrl(catalog)).toBe(`https://www.cdjapan.co.jp/searchuni?q=${enc}`)
     expect(yahooJinaSearchUrl(catalog)).toBe(

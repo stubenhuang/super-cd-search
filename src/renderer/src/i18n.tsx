@@ -309,11 +309,10 @@ export const zh = {
   'platformDetail.expandRows': '再显示 {count} 条',
   'platformDetail.collapseRows': '收起',
   'platformDetail.maxRows': '最多显示 {max} 条，还有 {count} 条未显示',
-  'platformList.title': '{platform} 本次搜索结果',
-  'platformList.count': '共 {count} 条，与明细表格同源',
-  'platformList.openPlatform': '在平台搜索页查看',
-  'platformList.close': '关闭',
-  'platformList.empty': '本次搜索没有可显示的商品',
+  'taobaoList.title': '本次拍立淘搜索结果页',
+  'taobaoList.hint': '展示的是应用内拍立淘浏览器刚搜到的那一页',
+  'taobaoList.close': '关闭',
+  'taobaoList.unavailable': '当前没有可展示的拍立淘结果页（正在搜索或需要验证），请稍后重试',
 
   // 上架页
   'tab.listing': '上架',

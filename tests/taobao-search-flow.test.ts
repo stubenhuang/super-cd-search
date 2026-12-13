@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   refreshCapture: vi.fn(async () => true),
   confirmImageSearch: vi.fn(async () => true),
   armCapture: vi.fn(),
+  markResultPage: vi.fn(),
   injectFile: vi.fn(async () => true),
   capture: vi.fn(),
   getTaobaoSession: vi.fn(),
@@ -75,6 +76,7 @@ describe('runTaobaoSearch', () => {
       refreshCapture: mocks.refreshCapture,
       confirmImageSearch: mocks.confirmImageSearch,
       armCapture: mocks.armCapture,
+      markResultPage: mocks.markResultPage,
       injectFile: mocks.injectFile,
       capture: mocks.capture,
       getResultPageUrl: mocks.getResultPageUrl

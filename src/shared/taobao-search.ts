@@ -34,6 +34,44 @@ export const TAOBAO_RECOVERY_QUIET_MS = 1500
 
 /** Page kept alive in the hidden view; the camera/upload control lives here. */
 export const TAOBAO_IMAGE_SEARCH_URL = 'https://s.taobao.com/'
+const TAOBAO_RESULT_PAGE_PATH = /^\/(?:search|imgsearch|list|pailitao)/i
+const TAOBAO_NON_RESULT_PATH = /\/login|\/item\.|\/member|\/api\/|\/security/i
+
+/** https + Taobao session host, with no credentials, explicit port or fragment. */
+export function isTaobaoSessionUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length > 4096) return false
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol !== 'https:' || parsed.port || parsed.hash ||
+        parsed.username || parsed.password) return false
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '')
+    return host === 's.taobao.com' || host === 'www.taobao.com' ||
+      host === 'www.tmall.com' || host === 'main.m.taobao.com' ||
+      host.endsWith('.taobao.com') || host.endsWith('.tmall.com')
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether the local 拍立淘 view is currently on a result page (as opposed to
+ * the image-search entry, a login hop or a security challenge). Used to decide
+ * if that very view can simply be shown to the user.
+ */
+export function isTaobaoResultPageUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length > 4096) return false
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol !== 'https:' || parsed.port || parsed.hash || parsed.username || parsed.password) return false
+    const host = parsed.hostname.toLowerCase().replace(/\.+$/, '')
+    if (host !== 's.taobao.com' && host !== 'www.taobao.com' && host !== 'www.tmall.com' &&
+        host !== 'main.m.taobao.com' && !host.endsWith('.taobao.com')) return false
+    const path = parsed.pathname.toLowerCase()
+    return TAOBAO_RESULT_PAGE_PATH.test(path) && !TAOBAO_NON_RESULT_PATH.test(path)
+  } catch {
+    return false
+  }
+}
 /** Tried in order when looking for the 拍立淘 upload control. */
 export const TAOBAO_UPLOAD_SELECTORS: readonly string[] = [
   'input[type="file"][accept*="image"]',

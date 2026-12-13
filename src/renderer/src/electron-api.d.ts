@@ -153,6 +153,8 @@ export interface IElectronAPI {
   setTaobaoRiskBounds: (bounds: TaobaoViewBounds | null) => Promise<boolean>
   cancelTaobaoRisk: (reason?: 'cancel' | 'timeout') => Promise<boolean>
   getTaobaoRiskState: () => Promise<TaobaoRiskEvent>
+  showTaobaoListPage: (bounds: TaobaoViewBounds) => Promise<boolean>
+  hideTaobaoListPage: () => Promise<boolean>
 }
 
 declare global {

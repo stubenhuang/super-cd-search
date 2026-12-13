@@ -9,7 +9,7 @@ import { PLATFORM_TABLE_FIELDS, PLATFORM_TABLE_IMAGE_FIELDS, platformTableImageC
 import { zh } from '../src/renderer/src/i18n'
 import { I18nProvider } from '../src/renderer/src/i18n'
 import { PlatformDetailPanel } from '../src/renderer/src/PlatformDetailPanel'
-import { PlatformListDialog } from '../src/renderer/src/PlatformListDialog'
+import { TaobaoListDialog } from '../src/renderer/src/TaobaoListDialog'
 import {
   DEFAULT_DETAIL_ROWS,
   DETAIL_COLUMN_KINDS,
@@ -27,11 +27,10 @@ import {
   isBlankRawValue,
   isSafeLink,
   nextDetailRowLimit,
-  platformListItems,
   platformListLinks,
   resolveDetailLink
 } from '../src/renderer/src/platformDetail'
-import type { DetailColumn, DetailColumnKind, PlatformListItem } from '../src/renderer/src/platformDetail'
+import type { DetailColumn, DetailColumnKind } from '../src/renderer/src/platformDetail'
 
 function result(platform: QueryResult['platform'], rawItems?: QueryResult['rawItems']): QueryResult {
   return {
@@ -409,12 +408,13 @@ describe('PlatformDetailPanel collapsed rows', () => {
 describe('platformListLinks', () => {
   const rows: RawItem[] = [{ title: 'A' }]
 
-  it('derives a keyword-only link for Discogs and an in-app list link for eBay', () => {
+  it('derives the standard keyword-only links for Discogs and eBay', () => {
     expect(platformListLinks('discogs', 'SICP-6480', [result('discogs', rows)])).toEqual([
       { id: 'discogs', label: 'Discogs', url: 'https://www.discogs.com/search/?q=SICP-6480' }
     ])
     expect(platformListLinks('ebay', 'SICP-6480', [result('ebay', rows)])).toEqual([
-      { id: 'ebay', label: 'eBay', url: 'https://www.ebay.com/sch/i.html?_nkw=SICP-6480', inApp: true }
+      { id: 'ebay', label: 'eBay',
+        url: 'https://www.ebay.com/sch/i.html?_nkw=SICP-6480&_sacat=0&_from=R40&_trksid=m570.l1313' }
     ])
   })
 
@@ -429,18 +429,18 @@ describe('platformListLinks', () => {
     expect(platformListLinks('smartSearch', 'SICP-6480', [])).toEqual([])
   })
 
-  it('keeps the captured Taobao result page as the platform link but opens the in-app list', () => {
+  it('marks the Taobao link as the native 拍立淘 view', () => {
     const captured: QueryResult = { ...result('taobao', rows), listUrl: 'https://s.taobao.com/search?q=cover' }
     expect(platformListLinks('taobao', 'C', [captured])).toEqual([
-      { id: 'taobao', label: '淘宝', url: 'https://s.taobao.com/search?q=cover', inApp: true }
+      { id: 'taobao', label: '淘宝', url: 'https://s.taobao.com/search?q=cover', nativeView: true }
     ])
     // An archived row without listUrl must not hide the live result page.
     expect(platformListLinks('taobao', 'C', [result('taobao', rows), captured])).toEqual([
-      { id: 'taobao', label: '淘宝', url: 'https://s.taobao.com/search?q=cover', inApp: true }
+      { id: 'taobao', label: '淘宝', url: 'https://s.taobao.com/search?q=cover', nativeView: true }
     ])
     for (const listUrl of [undefined, null, 'https://login.taobao.com/x', 'http://127.0.0.1/x']) {
       expect(platformListLinks('taobao', 'C', [{ ...result('taobao', rows), listUrl }])).toEqual([
-        { id: 'taobao', label: '淘宝', url: TAOBAO_IMAGE_SEARCH_URL, inApp: true }
+        { id: 'taobao', label: '淘宝', url: TAOBAO_IMAGE_SEARCH_URL, nativeView: true }
       ])
     }
   })
@@ -491,92 +491,40 @@ describe('PlatformDetailPanel list links', () => {
     expect(render([result('smartSearch', [{ title: 'A' }])])).not.toContain('platform-detail-list-links')
   })
 
-  it('has no list-link area for Xianyu and marks Taobao as in-app', () => {
+  it('has no list-link area for Xianyu and marks Taobao as the native view', () => {
     expect(render([result('xianyu', [{ title: 'A' }])])).not.toContain('platform-detail-list-links')
     const taobao = render([result('taobao', [{ title: 'A' }])])
     expect(taobao).toContain('href="https://s.taobao.com/"')
-    expect(taobao).toContain('data-in-app="true"')
+    expect(taobao).toContain('data-native-view="true"')
   })
 
-  it('marks eBay as in-app but leaves Discogs and smart-search external', () => {
-    expect(render([result('ebay', [{ title: 'A' }])])).toContain('data-in-app="true"')
-    expect(render([result('discogs', [{ title: 'A' }])])).not.toContain('data-in-app')
-    expect(render([result('smartSearch', [{ title: 'A' }])], ['kojima'])).not.toContain('data-in-app')
-  })
-})
-
-describe('platformListItems', () => {
-  it('projects the exact eBay items behind the result card', () => {
-    const rows: RawItem[] = [
-      { title: 'Animals 2018 Remix', priceValue: '175.00', priceCurrency: 'USD',
-        imageUrl: 'https://i.ebayimg.com/a.jpg', itemWebUrl: 'https://www.ebay.com/itm/123' },
-      { title: 'Animals 2018 Remix (sealed)', priceValue: '180', priceCurrency: 'USD',
-        imageUrl: null, itemWebUrl: 'https://www.ebay.com/itm/456' }
-    ]
-    expect(platformListItems('ebay', [result('discogs', [{ title: 'other' }]), result('ebay', rows)])).toEqual([
-      { title: 'Animals 2018 Remix', price: '175 USD', imageUrl: 'https://i.ebayimg.com/a.jpg',
-        link: 'https://www.ebay.com/itm/123' },
-      { title: 'Animals 2018 Remix (sealed)', price: '180 USD', imageUrl: null,
-        link: 'https://www.ebay.com/itm/456' }
-    ])
-  })
-
-  it('projects the exact 拍立淘 items, de-duplicates merged rows and caps at 50', () => {
-    const rows: RawItem[] = [
-      { title: '拍立淘 1', priceCNY: 168, url: 'https://item.taobao.com/item.htm?id=1', coverUrl: null },
-      { title: '拍立淘 2', priceCNY: 170, url: 'https://item.taobao.com/item.htm?id=2', coverUrl: null }
-    ]
-    const archived = result('taobao', rows)
-    const live = result('taobao', rows)
-    expect(platformListItems('taobao', [archived, live])).toEqual([
-      { title: '拍立淘 1', price: '168 CNY', imageUrl: null, link: 'https://item.taobao.com/item.htm?id=1' },
-      { title: '拍立淘 2', price: '170 CNY', imageUrl: null, link: 'https://item.taobao.com/item.htm?id=2' }
-    ])
-    const many = Array.from({ length: 70 }, (_, i) => ({ title: `T${i}`, priceCNY: i + 1 }))
-    expect(platformListItems('taobao', [result('taobao', many)])).toHaveLength(MAX_DETAIL_ROWS)
-    expect(platformListItems('taobao', [result('taobao')])).toEqual([])
-  })
-
-  it('rejects unsafe product links instead of exposing them', () => {
-    expect(platformListItems('ebay', [result('ebay', [
-      { title: 'unsafe', itemWebUrl: 'javascript:alert(1)', priceValue: 10, priceCurrency: 'USD' }
-    ])])).toEqual([
-      { title: 'unsafe', price: '10 USD', imageUrl: null, link: null }
-    ])
+  it('keeps eBay, Discogs and smart-search as external search pages', () => {
+    expect(render([result('ebay', [{ title: 'A' }])])).toContain(
+      'href="https://www.ebay.com/sch/i.html?_nkw=SICP-6480&amp;_sacat=0&amp;_from=R40&amp;_trksid=m570.l1313"')
+    expect(render([result('ebay', [{ title: 'A' }])])).not.toContain('data-native-view')
+    expect(render([result('discogs', [{ title: 'A' }])])).not.toContain('data-native-view')
+    expect(render([result('smartSearch', [{ title: 'A' }])], ['kojima'])).not.toContain('data-native-view')
   })
 })
 
-describe('PlatformListDialog', () => {
-  const link = { id: 'ebay', label: 'eBay', url: 'https://www.ebay.com/sch/i.html?_nkw=SICP-6480' }
-
-  const render = (items: readonly PlatformListItem[]): string => renderToStaticMarkup(
+describe('TaobaoListDialog', () => {
+  const render = (): string => renderToStaticMarkup(
     createElement(I18nProvider, null,
-      createElement(PlatformListDialog, {
-        platform: 'ebay' as Platform,
+      createElement(TaobaoListDialog, {
         catalogNumber: 'SICP-6480',
-        items,
-        link,
         onClose: () => {},
-        onOpenExternal: () => {}
+        onUnavailable: () => {}
       })
     )
   )
 
-  it('renders every product from the channel, with its own link', () => {
-    const html = render([
-      { title: 'Animals 2018 Remix', price: '175 USD', imageUrl: null, link: 'https://www.ebay.com/itm/123' },
-      { title: 'Animals sealed', price: '180 USD', imageUrl: null, link: null }
-    ])
-    expect((html.match(/class="platform-list-row"/g) ?? []).length).toBe(2)
-    expect(html).toContain('Animals 2018 Remix')
-    expect(html).toContain('175 USD')
-    expect(html).toContain('共 2 条')
+  it('renders the bounds slot for the local 拍立淘 browser view', () => {
+    const html = render()
+    expect(html).toContain('class="taobao-list-overlay"')
+    expect(html).toContain('class="taobao-list-view-slot"')
+    expect(html).toContain('aria-modal="true"')
+    expect(html).toContain('本次拍立淘搜索结果页')
     expect(html).toContain('SICP-6480')
-    expect((html.match(/class="platform-list-row-link"/g) ?? []).length).toBe(1)
-    expect(html).toContain('在平台搜索页查看')
-  })
-
-  it('shows an empty-state hint when the channel returned no items', () => {
-    expect(render([])).toContain('本次搜索没有可显示的商品')
+    expect(html).not.toContain('platform-list-row')
   })
 })

@@ -1,0 +1,56 @@
+.taobao-list-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  background: var(--overlay-bg, rgba(12, 14, 18, 0.72));
+}
+
+.taobao-list-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding: 0 0 14px;
+  color: var(--text-muted, #a7acb8);
+}
+
+.taobao-list-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.taobao-list-catalog {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
+
+.taobao-list-hint {
+  flex: 1 1 auto;
+  font-size: 12px;
+}
+
+.taobao-list-close {
+  flex: 0 0 auto;
+  padding: 8px 16px;
+  border: 1px solid var(--border-color, #343a46);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.taobao-list-close:hover {
+  background: var(--hover-bg, rgba(255, 255, 255, 0.06));
+}
+
+/* Nothing opaque here: the 拍立淘 WebContentsView is painted above this div. */
+.taobao-list-view-slot {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  border: 1px solid var(--border-color, #343a46);
+  border-radius: 10px;
+}

@@ -1,0 +1,125 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ipcMain } from 'electron'
+import {
+  TAOBAO_IMAGE_SEARCH_URL,
+  isTaobaoResultPageUrl,
+  isTaobaoSessionUrl
+} from '../src/shared/taobao-search'
+import { ebaySearchUrl } from '../src/shared/search-page-urls'
+import { registerTaobaoSearchIpc } from '../src/main/ipc/taobao-search'
+import { registeredHandler } from './helpers/ipc'
+
+const RESULT_URL = 'https://s.taobao.com/search?imgfile=abc&tfsid=xyz&x5secdata=deadbeef'
+
+const { mockGetUrl, mockGetResultPageUrl, mockSetVisibleRect, mockQueueState, mockRiskState } = vi.hoisted(() => ({
+  mockGetUrl: vi.fn(() => ''),
+  mockGetResultPageUrl: vi.fn(() => null as string | null),
+  mockSetVisibleRect: vi.fn(),
+  mockQueueState: vi.fn(() => ({ pending: 0, active: false, paused: false, phaseOne: 0 })),
+  mockRiskState: vi.fn(() => ({ phase: 'idle', reason: null, catalogNumber: null }))
+}))
+
+vi.mock('../src/main/taobao-search/session-view', () => ({
+  getTaobaoSession: () => ({
+    getUrl: mockGetUrl,
+    getResultPageUrl: mockGetResultPageUrl,
+    setVisibleRect: mockSetVisibleRect
+  }),
+  hideTaobaoSessionView: vi.fn(),
+  disposeTaobaoSession: vi.fn()
+}))
+vi.mock('../src/main/taobao-search/queue', () => ({ taobaoQueueState: mockQueueState }))
+vi.mock('../src/main/taobao-search/risk', () => ({
+  cancelTaobaoRisk: vi.fn(() => true),
+  getTaobaoRiskState: mockRiskState,
+  setTaobaoRiskBounds: vi.fn(() => true)
+}))
+
+describe('拍立淘 result page URL', () => {
+  it('accepts result pages with their full session-bearing query', () => {
+    expect(isTaobaoResultPageUrl(RESULT_URL)).toBe(true)
+    expect(isTaobaoResultPageUrl('https://s.taobao.com/imgsearch?imgfile=abc')).toBe(true)
+  })
+
+  it('rejects the image-search entry, login hops, item pages and unsafe URLs', () => {
+    for (const value of [
+      TAOBAO_IMAGE_SEARCH_URL, null, undefined, 42, '', 'javascript:alert(1)',
+      'http://s.taobao.com/search?q=cover', 'https://s.taobao.com:8080/search?q=cover',
+      'https://user:pass@s.taobao.com/search?q=cover', 'https://s.taobao.com.evil.example/search',
+      'https://login.taobao.com/member/login.jhtml', 'https://item.taobao.com/item.htm?id=1',
+      'https://s.taobao.com/api/search', 'https://s.taobao.com/#/search?q=cover'
+    ]) expect(isTaobaoResultPageUrl(value)).toBe(false)
+  })
+
+  it('accepts the image-search entry page as a session page (SPA results)', () => {
+    expect(isTaobaoSessionUrl(TAOBAO_IMAGE_SEARCH_URL)).toBe(true)
+    expect(isTaobaoSessionUrl(RESULT_URL)).toBe(true)
+    expect(isTaobaoSessionUrl('https://login.taobao.com/member/login.jhtml')).toBe(true)
+    for (const value of [null, 42, '', 'javascript:alert(1)', 'http://s.taobao.com/',
+      'https://s.taobao.com:8080/', 'https://user:pass@s.taobao.com/',
+      'https://s.taobao.com/#/search', 'https://s.taobao.com.evil.example/']) {
+      expect(isTaobaoSessionUrl(value)).toBe(false)
+    }
+  })
+})
+
+describe('eBay list page URL', () => {
+  it('uses the standard search-entry parameters', () => {
+    expect(ebaySearchUrl('SICP-6480')).toBe(
+      'https://www.ebay.com/sch/i.html?_nkw=SICP-6480&_sacat=0&_from=R40&_trksid=m570.l1313')
+  })
+})
+
+describe('taobao:list IPC handlers', () => {
+  const invoke = (channel: string, ...args: unknown[]) => {
+    const handler = registeredHandler(ipcMain, channel)
+    if (!handler) throw new Error(`missing handler ${channel}`)
+    return handler({}, ...args)
+  }
+  const bounds = { x: 10, y: 20, width: 800, height: 600 }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    // The SPA renders results in place on the image-search entry page.
+    mockGetUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
+    mockGetResultPageUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
+    registerTaobaoSearchIpc()
+  })
+
+  it('shows the local 拍立淘 view after an SPA result was captured', () => {
+    expect(typeof registeredHandler(ipcMain, 'taobao:list:show')).toBe('function')
+    expect(typeof registeredHandler(ipcMain, 'taobao:list:hide')).toBe('function')
+    expect(invoke('taobao:list:show', bounds)).toBe(true)
+    expect(mockSetVisibleRect).toHaveBeenCalledWith(bounds)
+    expect(invoke('taobao:list:hide')).toBe(true)
+    // A navigated result page works the same way.
+    mockGetUrl.mockReturnValue(RESULT_URL)
+    mockGetResultPageUrl.mockReturnValue(RESULT_URL)
+    expect(invoke('taobao:list:show', bounds)).toBe(true)
+  })
+
+  it('refuses when no result page was captured, on a login hop or with invalid bounds', () => {
+    mockGetResultPageUrl.mockReturnValue(null)
+    expect(invoke('taobao:list:show', bounds)).toBe(false)
+    mockGetResultPageUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
+    mockGetUrl.mockReturnValue('https://login.taobao.com/member/login.jhtml')
+    expect(invoke('taobao:list:show', bounds)).toBe(false)
+    mockGetUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
+    expect(invoke('taobao:list:show', null)).toBe(false)
+    expect(invoke('taobao:list:show', { x: 1, y: 2, width: 0, height: 10 })).toBe(false)
+    expect(mockSetVisibleRect).not.toHaveBeenCalled()
+  })
+
+  it('refuses while a search job or a verification dialog owns the session', () => {
+    mockQueueState.mockReturnValue({ pending: 1, active: false, paused: false, phaseOne: 0 })
+    expect(invoke('taobao:list:show', bounds)).toBe(false)
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 1 })
+    expect(invoke('taobao:list:show', bounds)).toBe(false)
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    mockRiskState.mockReturnValue({ phase: 'login', reason: 'login', catalogNumber: null })
+    expect(invoke('taobao:list:show', bounds)).toBe(false)
+    expect(mockSetVisibleRect).not.toHaveBeenCalled()
+  })
+})

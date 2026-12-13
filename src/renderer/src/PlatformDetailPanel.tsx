@@ -3,7 +3,7 @@ import type { MouseEvent } from 'react'
 import type { Platform, QueryResult, RawItem, SmartSearchSite } from '../../shared/types'
 import { platformLabel } from '../../shared/platforms'
 import { errorMessage } from '../../shared/utils'
-import { PlatformListDialog } from './PlatformListDialog'
+import { TaobaoListDialog } from './TaobaoListDialog'
 import { useCoverImage } from './hooks/useCoverImage'
 import { useI18n } from './i18n'
 import {
@@ -18,7 +18,6 @@ import {
   formatRawValue,
   getPlatformTabs,
   nextDetailRowLimit,
-  platformListItems,
   platformListLinks
 } from './platformDetail'
 import type { DetailColumn, PlatformListLink } from './platformDetail'
@@ -48,10 +47,10 @@ function handleExternalLinkClick(e: MouseEvent<HTMLAnchorElement>, url: string):
 
 interface PlatformListLinksProps {
   links: readonly PlatformListLink[]
-  onInAppOpen: (link: PlatformListLink) => void
+  onNativeView: () => void
 }
 
-function PlatformListLinks({ links, onInAppOpen }: PlatformListLinksProps) {
+function PlatformListLinks({ links, onNativeView }: PlatformListLinksProps) {
   const { t } = useI18n()
   if (links.length === 0) return null
   return (
@@ -66,17 +65,17 @@ function PlatformListLinks({ links, onInAppOpen }: PlatformListLinksProps) {
             title={link.label}
             aria-label={`${link.label} ${t('platformDetail.openListPage')}`}
             rel="noopener noreferrer"
-            {...(link.inApp ? { 'data-in-app': 'true' } : {})}
+            {...(link.nativeView ? { 'data-native-view': 'true' } : {})}
             onClick={e => {
               e.preventDefault()
-              if (link.inApp) onInAppOpen(link)
+              if (link.nativeView) onNativeView()
               else handleExternalLinkClick(e, link.url)
             }}
-            {...(link.inApp ? {
+            {...(link.nativeView ? {
               onAuxClick: (e: MouseEvent<HTMLAnchorElement>) => {
                 if (e.button === 1) {
                   e.preventDefault()
-                  onInAppOpen(link)
+                  onNativeView()
                 }
               }
             } : {})}
@@ -242,13 +241,23 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
   const { t } = useI18n()
   const tabs = getPlatformTabs(results)
   const [activePlatform, setActivePlatform] = useState<Platform | null>(null)
-  const [activeListLink, setActiveListLink] = useState<PlatformListLink | null>(null)
+  const [nativeViewOpen, setNativeViewOpen] = useState(false)
+  const [listHint, setListHint] = useState<string | null>(null)
   // Derive every render so progress-driven tab-set changes can never leave a
   // stale or empty selection (no effect-based syncing).
   const effectivePlatform = activePlatform && tabs.includes(activePlatform) ? activePlatform : (tabs[0] ?? null)
   const activeItems = effectivePlatform
     ? results.find(r => r.platform === effectivePlatform && r.rawItems && r.rawItems.length > 0)?.rawItems ?? []
     : []
+  const links = effectivePlatform
+    ? platformListLinks(effectivePlatform, catalogNumber, results, smartSearchSites)
+    : []
+  // The native view is only meaningful while the 淘宝 tab is active.
+  const nativeViewVisible = nativeViewOpen && effectivePlatform === 'taobao'
+  const onUnavailable = () => {
+    setNativeViewOpen(false)
+    setListHint(t('taobaoList.unavailable'))
+  }
 
   return (
     <section id={id} role="region" aria-label={t('platformDetail.toggle')} className="platform-detail-panel">
@@ -272,7 +281,7 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
                   className={`platform-detail-tab ${selected ? 'active' : ''}`}
                   onClick={() => {
                     setActivePlatform(platform)
-                    setActiveListLink(null)
+                    setNativeViewOpen(false)
                   }}
                 >
                   {platformLabel(platform)}
@@ -281,9 +290,13 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
             })}
           </div>
           <PlatformListLinks
-            links={platformListLinks(effectivePlatform, catalogNumber, results, smartSearchSites)}
-            onInAppOpen={setActiveListLink}
+            links={links}
+            onNativeView={() => {
+              setListHint(null)
+              setNativeViewOpen(true)
+            }}
           />
+          {listHint && <p className="platform-detail-list-hint">{listHint}</p>}
           <PlatformTable
             key={`${effectivePlatform}:${activeItems.length}:${String(activeItems[0]?.title ?? activeItems[0]?.name ?? '')}`}
             platform={effectivePlatform}
@@ -292,14 +305,11 @@ export function PlatformDetailPanel({ id, catalogNumber, results, smartSearchSit
           />
         </>
       )}
-      {activeListLink && effectivePlatform && (
-        <PlatformListDialog
-          platform={effectivePlatform}
+      {nativeViewVisible && (
+        <TaobaoListDialog
           catalogNumber={catalogNumber}
-          items={platformListItems(effectivePlatform, results)}
-          link={activeListLink}
-          onClose={() => setActiveListLink(null)}
-          onOpenExternal={openExternalLink}
+          onClose={() => setNativeViewOpen(false)}
+          onUnavailable={onUnavailable}
         />
       )}
     </section>

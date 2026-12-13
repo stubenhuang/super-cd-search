@@ -258,7 +258,7 @@ function seedQueryCache() {
             coverUrl: 'https://i.ebayimg.com/smoke/SICP-6480-2.jpg',
             link: '',
             status: 'found',
-            // Two real Browse-API rows prove the eBay list page has products.
+            // Two Browse-API rows give the eBay detail tab a list link.
             // imageUrl stays null so the 入库 dialog keeps its two candidates.
             rawItems: [
               { title: 'Animals (2018 Remix) eBay 1', priceValue: '175.00', priceCurrency: 'USD',
@@ -937,6 +937,24 @@ try {
     return true
   }, { tiny: TINY_PNG })
   check('主进程打桩封面分辨率与原图（无需网络）', resolutionStubbed)
+
+  // 8-pre2. Stub the local 拍立淘 view IPCs: the smoke only proves the
+  //        renderer shows/hides its slot and reports a usable DOM rect.
+  const nativeViewStubbed = await app.evaluate(({ ipcMain }) => {
+    if (!ipcMain || typeof ipcMain.handle !== 'function') return false
+    globalThis.__nativeViewCalls = []
+    for (const channel of ['taobao:list:show', 'taobao:list:hide']) ipcMain.removeHandler(channel)
+    ipcMain.handle('taobao:list:show', (_event, bounds) => {
+      globalThis.__nativeViewCalls.push({ channel: 'show', bounds })
+      return true
+    })
+    ipcMain.handle('taobao:list:hide', () => {
+      globalThis.__nativeViewCalls.push({ channel: 'hide' })
+      return true
+    })
+    return true
+  })
+  check('主进程打桩淘宝内置浏览器视图 IPC（只收 mock 边界数据）', nativeViewStubbed)
 
   // 8. A real result card from the seeded cache must render correctly.
   await window.locator('.left-panel .catalog-input').fill(SEEDED_CATALOG)
@@ -1863,25 +1881,25 @@ try {
   await taobaoTab.click()
   const taobaoListLinks = await window.locator('.platform-detail-list-links a').evaluateAll(
     els => els.map(el => ({ href: el.getAttribute('href'), text: el.textContent || '' })))
-  check('淘宝列表页使用本次图搜结果页 URL（点击后在应用内展示同源商品）',
+  check('淘宝列表页使用本次图搜结果页 URL（点击后显示内置浏览器视图）',
     taobaoListLinks.length === 1 &&
       taobaoListLinks[0].href === 'https://s.taobao.com/search?q=smoke-pailitao' &&
       taobaoListLinks[0].text === '打开列表页' &&
-      (await window.locator('.platform-detail-list-links a[data-in-app="true"]').count()) === 1,
+      (await window.locator('.platform-detail-list-links a[data-native-view="true"]').count()) === 1,
     JSON.stringify(taobaoListLinks.map(link => (link.href || '').split('?')[0])))
-  await window.locator('.platform-detail-list-links a[data-in-app="true"]').click()
-  await window.waitForSelector('.platform-list-overlay', { state: 'visible', timeout: 5000 })
-  const taobaoListRowText = await window.locator('.platform-list-rows').innerText()
-  check('淘宝列表页商品与本次拍立淘结果一致（5 条同源商品）',
-    (await window.locator('.platform-list-row').count()) === 5 &&
-      taobaoListRowText.includes('拍立淘 1') && taobaoListRowText.includes('拍立淘 5') &&
-      taobaoListRowText.includes('168 CNY') &&
-      (await window.locator('.platform-list-platform-link').count()) === 1,
-    taobaoListRowText.slice(0, 120))
+  await window.locator('.platform-detail-list-links a[data-native-view="true"]').click()
+  await window.waitForSelector('.taobao-list-overlay', { state: 'visible', timeout: 5000 })
+  const nativeViewCalls = await app.evaluate(() => globalThis.__nativeViewCalls ?? [])
+  check('淘宝列表页在内置拍立淘浏览器视图中展示',
+    (await window.locator('.taobao-list-view-slot').count()) === 1 &&
+      (await window.locator('.taobao-list-catalog').innerText()) === SEEDED_CATALOG &&
+      (await window.locator('.platform-detail-list-hint').count()) === 0 &&
+      nativeViewCalls.some(call => call.channel === 'show' && call.bounds?.width > 0 && call.bounds?.height > 0),
+    JSON.stringify(nativeViewCalls))
   await window.screenshot({ path: join(ARTIFACTS, 'shot-7c-platform-list-taobao.png') })
-  checkScreenshot('淘宝列表页同源商品', join(ARTIFACTS, 'shot-7c-platform-list-taobao.png'))
-  await window.locator('.platform-list-close').click()
-  await window.waitForSelector('.platform-list-overlay', { state: 'hidden', timeout: 5000 })
+  checkScreenshot('淘宝列表页内置浏览器视图', join(ARTIFACTS, 'shot-7c-platform-list-taobao.png'))
+  await window.locator('.taobao-list-close').click()
+  await window.waitForSelector('.taobao-list-overlay', { state: 'hidden', timeout: 5000 })
   const taobaoColumns = await window.locator('.platform-detail-table thead th').allInnerTexts()
   const taobaoTableText = await window.locator('.platform-detail-table').innerText()
   check('淘宝明细恰好 5 行且只显示四列',
@@ -1906,26 +1924,18 @@ try {
   checkScreenshot('淘宝明细商品图', join(ARTIFACTS, 'shot-7b-platform-detail-taobao.png'))
   await reloadWithSettings({ searchPlatforms: ['discogs', 'ebay', 'smartSearch'] })
 
-  // 10c. eBay 的列表页必须有商品：点击后展示 Browse API 返回的那两条，
-  //      并且每条都能打开对应的商品页；平台搜索页只作为次要链接保留。
+  // 10c. eBay 的列表页用标准搜索入口 URL 在系统浏览器打开。
   await window.locator('.left-panel .catalog-input').fill(SEEDED_CATALOG)
   await window.locator('.search-button').click()
   await window.waitForSelector('.result-card', { timeout: 30000 })
   await window.locator('.platform-detail-tab', { hasText: 'eBay' }).click()
-  check('eBay 列表页链接在应用内打开',
-    (await window.locator('.platform-detail-list-links a[data-in-app="true"]').count()) === 1)
-  await window.locator('.platform-detail-list-links a[data-in-app="true"]').click()
-  await window.waitForSelector('.platform-list-overlay', { state: 'visible', timeout: 5000 })
-  const ebayListRowText = await window.locator('.platform-list-rows').innerText()
-  check('eBay 列表页有商品且逐条可打开商品页',
-    (await window.locator('.platform-list-row').count()) === 2 &&
-      ebayListRowText.includes('Animals (2018 Remix) eBay 1') &&
-      ebayListRowText.includes('Animals (2018 Remix) eBay 2') &&
-      ebayListRowText.includes('175 USD') &&
-      (await window.locator('.platform-list-row-link').count()) === 2,
-    ebayListRowText.slice(0, 120))
-  await window.locator('.platform-list-close').click()
-  await window.waitForSelector('.platform-list-overlay', { state: 'hidden', timeout: 5000 })
+  const ebayLinks = await window.locator('.platform-detail-list-links a').evaluateAll(
+    els => els.map(el => el.getAttribute('href')))
+  check('eBay 列表页使用带 _from=R40 / _trksid 的标准搜索页 URL',
+    ebayLinks.length === 1 &&
+      ebayLinks[0] === 'https://www.ebay.com/sch/i.html?_nkw=SICP-6480&_sacat=0&_from=R40&_trksid=m570.l1313' &&
+      (await window.locator('.platform-detail-list-links a[data-native-view="true"]').count()) === 0,
+    JSON.stringify(ebayLinks))
 
   // 11. No renderer-side errors across every step above.
   check('渲染进程无 console.error', consoleErrors.length === 0, consoleErrors.join(' | '))

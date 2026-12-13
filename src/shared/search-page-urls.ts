@@ -12,8 +12,13 @@ export function discogsSearchUrl(catalogNumber: string): string {
   return `https://www.discogs.com/search/?q=${enc(catalogNumber)}`
 }
 
+/**
+ * Human-facing eBay search page. `_from=R40` and `_trksid=m570.l1313` are the
+ * standard search-entry parameters; without them eBay can serve an empty
+ * results shell, while Browse API results are already in the app.
+ */
 export function ebaySearchUrl(catalogNumber: string): string {
-  return `https://www.ebay.com/sch/i.html?_nkw=${enc(catalogNumber)}`
+  return `https://www.ebay.com/sch/i.html?_nkw=${enc(catalogNumber)}&_sacat=0&_from=R40&_trksid=m570.l1313`
 }
 
 export function kojimaSearchUrl(catalogNumber: string): string {
