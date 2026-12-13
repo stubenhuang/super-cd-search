@@ -46,16 +46,23 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
     backPending.current = true
     void api.backTaobaoListPage(catalogNumber)
       .then(result => {
-        setBackHint(result === 'ok' ? null : t(BACK_HINTS[result]))
-        if (result !== 'ok') api.log('warn', 'taobao.list', 'list view back refused', { result })
+        // An older main process still resolves the legacy boolean shape.
+        const raw: unknown = result
+        if (raw === 'ok' || raw === true) { setBackHint(null); return }
+        const key = typeof raw === 'string' && raw !== 'ok' && raw in BACK_HINTS
+          ? BACK_HINTS[raw as Exclude<TaobaoListBackResult, 'ok'>]
+          : raw === false ? 'taobaoList.backNoHistory' : 'taobaoList.backFailed'
+        setBackHint(t(key))
+        api.log('warn', 'taobao.list', 'list view back refused', { result: String(raw) })
       })
       .catch(() => {
-        setBackHint(t('taobaoList.backNoHistory'))
+        setBackHint(t('taobaoList.backFailed'))
         api.log('warn', 'taobao.list', 'list view back failed')
       })
       .finally(() => { backPending.current = false })
       .catch(() => {})
   }, [catalogNumber, t])
+  useEffect(() => setBackHint(null), [catalogNumber])
   useEscapeKey(true, close)
 
   useEffect(() => {

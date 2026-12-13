@@ -1927,9 +1927,17 @@ try {
   await window.locator('.taobao-list-back').click()
   await window.waitForSelector('.taobao-list-back-hint', { state: 'visible', timeout: 5000 })
   check('后退被拒时顶部条给出可后退记录提示',
-    (await window.locator('.taobao-list-back-hint').innerText()).includes('当前没有可后退的记录'))
+    (await window.locator('.taobao-list-back-hint').innerText()).includes('当前无法后退'))
   await app.evaluate(() => { globalThis.__nativeViewBackResult = 'ok' })
+  // Wait out the previous invoke's dedupe ref before clicking again.
+  await window.waitForTimeout(150)
   await window.locator('.taobao-list-back').click()
+  await app.evaluate(async () => {
+    for (let i = 0; i < 20; i += 1) {
+      if ((globalThis.__nativeViewCalls ?? []).filter(call => call.channel === 'back').length >= 3) return
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  })
   await window.waitForSelector('.taobao-list-back-hint', { state: 'hidden', timeout: 5000 })
   await window.locator('.taobao-list-close').click()
   await window.waitForSelector('.taobao-list-overlay', { state: 'hidden', timeout: 5000 })
