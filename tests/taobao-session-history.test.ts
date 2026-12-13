@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { WebContents } from 'electron'
-import { goBackInHistory } from '../src/main/taobao-search/session-view'
+import { goBackInHistory, navigateSession } from '../src/main/taobao-search/session-view'
+import { TAOBAO_IMAGE_SEARCH_URL } from '../src/shared/taobao-search'
 
 interface FakeNav {
   canGoBack?: () => boolean
   goBack?: () => void
+  getActiveIndex?: () => number
+  getAllEntries?: () => { url: string }[]
 }
 
 /** Structural WebContents stub: only the history APIs and getURL are needed. */
@@ -48,6 +51,38 @@ describe('拍立淘 view one-step back', () => {
     expect(goBackInHistory(fakeWc(ITEM_URL, undefined, { canGoBack: () => false, goBack: legacyGoBack }))).toBe(false)
     expect(goBackInHistory(fakeWc(ITEM_URL, undefined, { canGoBack: () => true }))).toBe(false)
     expect(legacyGoBack).not.toHaveBeenCalled()
+    // An incomplete navigationHistory must not hide legacy methods.
+    expect(goBackInHistory(fakeWc(ITEM_URL, { goBack: vi.fn() }, { canGoBack, goBack }))).toBe(true)
+    expect(goBack).toHaveBeenCalledTimes(2)
+  })
+
+  it('validates the one history entry it is about to restore', () => {
+    const withTarget = (targetUrl: string) => {
+      const goBack = vi.fn()
+      return {
+        goBack,
+        wc: fakeWc(ITEM_URL, {
+          canGoBack: () => true,
+          goBack,
+          getActiveIndex: () => 2,
+          getAllEntries: () => [
+            { url: 'https://s.taobao.com/' },
+            { url: targetUrl },
+            { url: ITEM_URL }
+          ]
+        })
+      }
+    }
+    const allowed = withTarget('https://s.taobao.com/search?q=cover')
+    expect(goBackInHistory(allowed.wc)).toBe(true)
+    expect(allowed.goBack).toHaveBeenCalledTimes(1)
+    const unsafe = withTarget('https://passport.taobao.com/member/login.jhtml')
+    expect(goBackInHistory(unsafe.wc)).toBe(false)
+    expect(unsafe.goBack).not.toHaveBeenCalled()
+    // No history metadata available: stay with the canGoBack guard alone.
+    const metadataFreeGoBack = vi.fn()
+    expect(goBackInHistory(fakeWc(ITEM_URL, { canGoBack: () => true, goBack: metadataFreeGoBack }))).toBe(true)
+    expect(metadataFreeGoBack).toHaveBeenCalledTimes(1)
   })
 
   it('only steps back from a page the view itself is allowed to visit', () => {
@@ -76,5 +111,45 @@ describe('拍立淘 view one-step back', () => {
       navigationHistory: { canGoBack: () => true, goBack: vi.fn() }
     } as unknown as WebContents
     expect(goBackInHistory(destroyed)).toBe(false)
+  })
+})
+
+describe('拍立淘 view ownership on a new job', () => {
+  const fakeSession = (shownBounds: { x: number; y: number; width: number; height: number } | null) => {
+    let finish: (() => void) | null = null
+    const setBounds = vi.fn()
+    const wc = {
+      getURL: vi.fn(() => ITEM_URL),
+      loadURL: vi.fn(async () => { finish?.() }),
+      on: vi.fn((event: string, fn: () => void) => { if (event === 'did-finish-load') finish = fn }),
+      removeListener: vi.fn()
+    }
+    const state = {
+      view: { setBounds },
+      wc,
+      capture: { invalidate: vi.fn() },
+      resultPageUrl: ITEM_URL,
+      resultPageCatalog: 'SICP-6480',
+      shownBounds,
+      armedCatalog: 'SICP-6480',
+      armed: true
+    }
+    return { state, setBounds }
+  }
+
+  it('drops list-view ownership and hides the view when a new image search starts', async () => {
+    const { state, setBounds } = fakeSession({ x: 10, y: 20, width: 800, height: 600 })
+    await navigateSession(state as never, TAOBAO_IMAGE_SEARCH_URL)
+    expect(state.shownBounds).toBeNull()
+    expect(state.resultPageUrl).toBeNull()
+    expect(state.resultPageCatalog).toBeNull()
+    expect(setBounds).toHaveBeenCalledWith({ x: -2400, y: -2400, width: 800, height: 600 })
+  })
+
+  it('does not move the view when a verification dialog owned it', async () => {
+    const { state, setBounds } = fakeSession(null)
+    await navigateSession(state as never, TAOBAO_IMAGE_SEARCH_URL)
+    expect(state.shownBounds).toBeNull()
+    expect(setBounds).not.toHaveBeenCalled()
   })
 })

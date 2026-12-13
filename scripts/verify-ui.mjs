@@ -1908,6 +1908,13 @@ try {
     (await window.locator('.taobao-list-bar .taobao-list-back').count()) === 1 &&
       (await window.locator('.taobao-list-back').innerText()) === '返回列表页')
   await window.locator('.taobao-list-back').click()
+  // The button fires an invoke and forgets it; wait for the main-process stub.
+  await app.evaluate(async () => {
+    for (let i = 0; i < 20; i += 1) {
+      if ((globalThis.__nativeViewCalls ?? []).some(call => call.channel === 'back')) return
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  })
   const callsAfterBack = await app.evaluate(() => globalThis.__nativeViewCalls ?? [])
   check('返回列表页按钮调用主进程后退一步且浮层保持打开',
     (await window.locator('.taobao-list-overlay').isVisible()) &&

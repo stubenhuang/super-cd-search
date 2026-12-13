@@ -12,13 +12,14 @@ import { registeredHandler } from './helpers/ipc'
 
 const RESULT_URL = 'https://s.taobao.com/search?imgfile=abc&tfsid=xyz&x5secdata=deadbeef'
 
-const { mockGetUrl, mockGetResultPageUrl, mockGetResultPageCatalog, mockSetVisibleRect, mockHideView, mockGoBack, mockQueueState, mockRiskState } = vi.hoisted(() => ({
+const { mockGetUrl, mockGetResultPageUrl, mockGetResultPageCatalog, mockSetVisibleRect, mockHideView, mockGoBack, mockIsListViewShown, mockQueueState, mockRiskState } = vi.hoisted(() => ({
   mockGetUrl: vi.fn(() => ''),
   mockGetResultPageUrl: vi.fn(() => null as string | null),
   mockGetResultPageCatalog: vi.fn(() => null as string | null),
   mockHideView: vi.fn(),
   mockSetVisibleRect: vi.fn(),
   mockGoBack: vi.fn(() => true),
+  mockIsListViewShown: vi.fn(() => false),
   mockQueueState: vi.fn(() => ({ pending: 0, active: false, paused: false, phaseOne: 0 })),
   mockRiskState: vi.fn(() => ({ phase: 'idle', reason: null, catalogNumber: null }))
 }))
@@ -29,6 +30,7 @@ vi.mock('../src/main/taobao-search/session-view', () => ({
     getResultPageUrl: mockGetResultPageUrl,
     getResultPageCatalog: mockGetResultPageCatalog,
     setVisibleRect: mockSetVisibleRect,
+    isListViewShown: mockIsListViewShown,
     goBack: mockGoBack
   }),
   hideTaobaoSessionView: mockHideView,
@@ -102,6 +104,7 @@ describe('taobao:list IPC handlers', () => {
     mockGetResultPageUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
     mockGetResultPageCatalog.mockReturnValue('SICP-6480')
     mockGoBack.mockReturnValue(true)
+    mockIsListViewShown.mockReturnValue(false)
     mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
     registerTaobaoSearchIpc()
@@ -153,11 +156,25 @@ describe('taobao:list IPC handlers', () => {
   it('does not block on text-source phase one, but blocks on jobs and risk phases', () => {
     mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 3 })
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(true)
+    expect(invoke('taobao:list:hide')).toBe(true)
     mockQueueState.mockReturnValue({ pending: 1, active: false, paused: false, phaseOne: 0 })
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
     mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
     mockRiskState.mockReturnValue({ phase: 'login', reason: 'login', catalogNumber: null })
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
+  })
+
+  it('keeps the visible view aligned with its slot on a resize over an item page', () => {
+    expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(true)
+    mockIsListViewShown.mockReturnValue(true)
+    mockGetUrl.mockReturnValue('https://item.taobao.com/item.htm?id=1')
+    const resized = { x: 5, y: 5, width: 1200, height: 900 }
+    expect(invoke('taobao:list:show', 'SICP-6480', resized)).toBe(true)
+    expect(mockSetVisibleRect).toHaveBeenLastCalledWith(resized)
+    expect(invoke('taobao:list:show', 'OTHER-CATALOG', resized)).toBe(false)
+    mockGetResultPageUrl.mockReturnValue('https://item.taobao.com/item.htm?id=1')
+    expect(invoke('taobao:list:show', 'SICP-6480', resized)).toBe(false)
+    expect(invoke('taobao:list:hide')).toBe(true)
   })
 
   it('does not hide the view while the verification dialog owns it', () => {
@@ -185,6 +202,7 @@ describe('taobao:list:back IPC handler', () => {
     mockGetResultPageUrl.mockReturnValue(TAOBAO_IMAGE_SEARCH_URL)
     mockGetResultPageCatalog.mockReturnValue('SICP-6480')
     mockGoBack.mockReturnValue(true)
+    mockIsListViewShown.mockReturnValue(false)
     mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
     registerTaobaoSearchIpc()

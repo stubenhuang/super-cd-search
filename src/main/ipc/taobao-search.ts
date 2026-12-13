@@ -4,6 +4,7 @@ import {
   isTaobaoListViewUrl,
   isUsableTaobaoBounds
 } from '../../shared/taobao-search'
+import { isAllowedListingUrl } from '../../shared/listing'
 import {
   cancelTaobaoRisk,
   getTaobaoRiskState,
@@ -66,6 +67,15 @@ export function registerTaobaoSearchIpc(): void {
     const url = session.getUrl()
     const captured = session.getResultPageUrl()
     const catalogMatches = session.getResultPageCatalog() === catalogNumber
+    // A product click replaces the result page in place. The dialog stays open
+    // and a resize must still move the visible view with its slot, even though
+    // the captured URL no longer matches the live page.
+    if (session.isListViewShown() && catalogMatches && captured && isTaobaoListViewUrl(captured) &&
+        isAllowedListingUrl(url)) {
+      session.setVisibleRect(bounds)
+      logger.debug('taobao.list', 'list view bounds updated')
+      return true
+    }
     if (!captured || captured !== url || !catalogMatches || !isTaobaoListViewUrl(url)) {
       logger.warn('taobao.list', 'list page unavailable',
         { hasCaptured: !!captured, urlMatches: captured === url, catalogMatches, urlSafe: isTaobaoListViewUrl(url) })

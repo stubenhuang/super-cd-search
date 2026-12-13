@@ -54,6 +54,8 @@ export interface TaobaoSession {
   /** Click the 拍立淘 preview's confirm button to actually submit the search. */
   confirmImageSearch(): Promise<boolean>
   setVisibleRect(bounds: TaobaoViewBounds | null): void
+  /** Whether the list-page dialog currently owns the visible view bounds. */
+  isListViewShown(): boolean
   isLoginUrl(): boolean
   getUrl(): string
   /** Result page of the last successful 拍立淘 attempt, or null before it lands. */
@@ -72,6 +74,8 @@ interface SessionState {
   ready: boolean
   resultPageUrl: string | null
   resultPageCatalog: string | null
+  /** Non-null only while the list-page dialog owns the on-screen rect. */
+  shownBounds: TaobaoViewBounds | null
   armedCatalog: string | null
   /** Only navigations after the 拍立淘 submit click may be result pages. */
   armed: boolean
@@ -155,7 +159,10 @@ function createState(): SessionState {
   const capture = createNetworkCapture(wc, 'taobao.capture')
   capture.onRisk = (kind, meta) => reportTaobaoRisk(kind, { url: meta.url })
   capture.onNormalResponse = () => reportNormalTaobaoResponse()
-  const current: SessionState = { view, wc, capture, ready: false, resultPageUrl: null, resultPageCatalog: null, armedCatalog: null, armed: false }
+  const current: SessionState = {
+    view, wc, capture, ready: false, resultPageUrl: null, resultPageCatalog: null,
+    shownBounds: null, armedCatalog: null, armed: false
+  }
 
   const recordResultPage = (url: string) => {
     if (!current.armed || !isResultPageUrl(url)) return
@@ -212,6 +219,12 @@ export async function navigateSession(
     current.resultPageCatalog = null
     current.armedCatalog = null
     current.armed = false
+    // The close-dialog broadcast is fire-and-forget: drop the list view's
+    // ownership here too. Only hide the view if the list dialog owned the rect
+    // (a verification dialog may have taken it over meanwhile).
+    const listOwned = current.shownBounds !== null
+    current.shownBounds = null
+    if (listOwned) applyBounds(current.view, null)
   }
   await withTimeout(async () => {
     const loaded = waitForLoad(current.wc, NAVIGATION_TIMEOUT_MS)
@@ -225,9 +238,9 @@ export async function navigateSession(
 /**
  * One browser-style back step in the shared view. 拍立淘 often renders its
  * results in place on the entry page, so replaying the captured URL would lose
- * them: history restores the exact entry (and its SPA state) instead. Only the
- * current page is checked against the same allowlist as `will-navigate`; the
- * history entry itself was already gated when it was visited.
+ * them: history restores the exact entry (and its SPA state) instead. The
+ * current page and the one destination entry are checked against the same
+ * allowlist as `will-navigate`, which does not fire for history steps.
  */
 export function goBackInHistory(wc: WebContents): boolean {
   try {
@@ -237,11 +250,25 @@ export function goBackInHistory(wc: WebContents): boolean {
       return false
     }
     const modern = (wc as unknown as {
-      navigationHistory?: { canGoBack?: () => boolean; goBack?: () => void }
+      navigationHistory?: {
+        canGoBack?: () => boolean
+        goBack?: () => void
+        getActiveIndex?: () => number
+        getAllEntries?: () => { url: string }[]
+      }
     }).navigationHistory
     const legacy = wc as unknown as { canGoBack?: () => boolean; goBack?: () => void }
-    if (modern) {
-      if (modern.canGoBack?.() !== true || typeof modern.goBack !== 'function') return false
+    if (modern && typeof modern.canGoBack === 'function' && typeof modern.goBack === 'function') {
+      // Electron does not fire `will-navigate` for a history step, so validate
+      // the one entry we are about to restore (a redirect may be ungated).
+      const entries = typeof modern.getAllEntries === 'function' ? modern.getAllEntries() : null
+      const index = typeof modern.getActiveIndex === 'function' ? modern.getActiveIndex() : null
+      const target = entries && typeof index === 'number' ? entries[index - 1] : null
+      if (target && !isSearchUrlAllowed(target.url)) {
+        logger.debug(TAG, 'list view back refused', { host: hostOf(target.url) })
+        return false
+      }
+      if (modern.canGoBack() !== true) return false
       modern.goBack()
     } else {
       if (legacy.canGoBack?.() !== true || typeof legacy.goBack !== 'function') return false
@@ -260,7 +287,11 @@ export function getTaobaoSession(): TaobaoSession {
     state = createState()
     registerRiskViewAdapter({
       setVisibleRect: bounds => {
-        if (state) applyBounds(state.view, bounds)
+        if (!state) return
+        // A verification dialog takes over the same view: the list dialog no
+        // longer owns the rect, so later bounds reports must not re-place it.
+        state.shownBounds = null
+        applyBounds(state.view, bounds)
       },
       isLoginUrl: () => state ? isLoginUrl(state.wc.getURL()) : false,
       isLoggedIn: async () => {
@@ -314,7 +345,11 @@ export function getTaobaoSession(): TaobaoSession {
       current.armedCatalog = null
     },
     confirmImageSearch: () => confirmImageSearch(current),
-    setVisibleRect: bounds => applyBounds(current.view, bounds),
+    setVisibleRect: bounds => {
+      applyBounds(current.view, bounds)
+      current.shownBounds = isUsableTaobaoBounds(bounds) ? bounds : null
+    },
+    isListViewShown: () => current.shownBounds !== null,
     isLoginUrl: () => isLoginUrl(current.wc.getURL()),
     getUrl: () => current.wc.getURL(),
     getResultPageUrl: () => current.resultPageUrl,
@@ -442,7 +477,9 @@ async function injectFile(current: SessionState, image: InjectionImage, signal?:
 
 /** Restore the off-screen rect without creating a session that does not exist. */
 export function hideTaobaoSessionView(): void {
-  if (state) applyBounds(state.view, null)
+  if (!state) return
+  state.shownBounds = null
+  applyBounds(state.view, null)
 }
 
 export function disposeTaobaoSession(): void {
