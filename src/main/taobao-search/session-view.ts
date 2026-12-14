@@ -16,13 +16,17 @@ import { errorMessage } from '../../shared/utils'
 import { logger } from '../logger'
 import { cdp, debuggerOf, ensureAttached, INJECT_FILE_FUNCTION } from './cdp'
 import { createNetworkCapture, type CaptureOutcome, type CaptureRequest, type NetworkCapture } from './capture'
-import { registerRiskViewAdapter, reportNormalTaobaoResponse, reportTaobaoRisk } from './risk'
+import { getTaobaoRiskState, registerRiskViewAdapter, reportNormalTaobaoResponse, reportTaobaoRisk } from './risk'
 import { clampTaobaoViewBounds } from './view-bounds'
+import { injectListBackButton, isBackActionPath, isBackActionUrl, removeListBackButton } from './list-back-button'
+import { taobaoQueueState } from './queue'
 
 const TAG = 'taobao.session'
 /** Off-screen but fully laid out: a 1x1 view never renders the upload control. */
 const HIDDEN_BOUNDS: TaobaoViewBounds = { x: -2400, y: -2400, width: 800, height: 600 }
 const NAVIGATION_TIMEOUT_MS = 30_000
+/** Minimum interval between two accepted in-page back clicks. */
+const IN_PAGE_BACK_DEBOUNCE_MS = 250
 const INJECT_TIMEOUT_MS = 30_000
 const ALLOWED_HOSTS = [
   's.taobao.com', 'www.taobao.com', 'login.taobao.com', 'login.m.taobao.com',
@@ -169,6 +173,14 @@ function waitForLoad(wc: WebContents, timeoutMs: number): Promise<void> {
   })
 }
 
+/** Same ownership/busy gates as taobao:list:back, without an IPC round-trip. */
+function listBackAllowed(current: SessionState): boolean {
+  if (!current.shownBounds) return false
+  const queue = taobaoQueueState()
+  return !queue.active && queue.pending === 0 && !queue.paused &&
+    !['login', 'challenge', 'verifying'].includes(getTaobaoRiskState().phase)
+}
+
 function createState(): SessionState {
   const win = getMainWindow()
   if (!win) throw new Error('主窗口不可用，无法创建淘宝搜索视图')
@@ -212,13 +224,17 @@ function createState(): SessionState {
   const reapplyIfAllowed = () => {
     // A history step never fires will-navigate: do not pin an off-allowlist
     // redirect into the dialog's on-screen rect.
-    if (isSearchUrlAllowed(current.wc.getURL())) reapplyShownBounds(current)
+    if (!isSearchUrlAllowed(current.wc.getURL())) return
+    reapplyShownBounds(current)
+    if (current.shownBounds) void injectListBackButton(debuggerOf(current.wc), () => current.shownBounds !== null)
   }
   wc.on('did-navigate', (_event: unknown, url: string) => {
     // Taobao navigates by itself after the 拍立淘 confirm click; the CDP
     // agents must be re-enabled for that fresh target.
     capture.invalidate()
-    void capture.refresh().catch(() => {})
+    void capture.refresh()
+      .then(() => { if (current.shownBounds) void injectListBackButton(debuggerOf(current.wc), () => current.shownBounds !== null) })
+      .catch(() => {})
     reapplyIfAllowed()
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
     else reportNormalTaobaoResponse()
@@ -233,7 +249,25 @@ function createState(): SessionState {
   wc.on('did-redirect-navigation', (_event: unknown, url: string) => {
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
   })
+  let lastInPageBackAt = 0
   wc.setWindowOpenHandler(({ url }: { url: string }) => {
+    // The in-page back button lives inside this native view; deny its window
+    // and step the history instead of navigating to the action URL.
+    if (isBackActionPath(url)) {
+      const now = Date.now()
+      const allowed = isBackActionUrl(url) && listBackAllowed(current) &&
+        now - lastInPageBackAt >= IN_PAGE_BACK_DEBOUNCE_MS
+      logger.debug(TAG, 'in-page back button pressed', { host: hostOf(url), allowed })
+      if (allowed) {
+        // Defer the history step out of the window-open callback: Chromium is
+        // still servicing this WebContents' new-window request here.
+        lastInPageBackAt = now
+        setImmediate(() => {
+          if (!listBackAllowed(current) || !goBackInHistory(wc, current.resultPageIndex)) lastInPageBackAt = 0
+        })
+      }
+      return { action: 'deny' } as const
+    }
     // 拍立淘 opens its results in a new tab. Only one hidden view exists, so
     // navigate that view to the allowed URL instead of dropping the page.
     if (isSearchUrlAllowed(url)) {
@@ -267,7 +301,10 @@ export async function navigateSession(
     // (a verification dialog may have taken it over meanwhile).
     const listOwned = current.shownBounds !== null
     current.shownBounds = null
-    if (listOwned) applyBounds(current.view, null)
+    if (listOwned) {
+      applyBounds(current.view, null)
+      void removeListBackButton(debuggerOf(current.wc))
+    }
   }
   await withTimeout(async () => {
     const loaded = waitForLoad(current.wc, NAVIGATION_TIMEOUT_MS)
@@ -393,6 +430,7 @@ export function getTaobaoSession(): TaobaoSession {
         // longer owns the rect, so later bounds reports must not re-place it.
         state.shownBounds = null
         applyBounds(state.view, bounds)
+        void removeListBackButton(debuggerOf(state.wc))
       },
       isLoginUrl: () => state ? isLoginUrl(state.wc.getURL()) : false,
       isLoggedIn: async () => {
@@ -451,6 +489,9 @@ export function getTaobaoSession(): TaobaoSession {
     setVisibleRect: bounds => {
       applyBounds(current.view, bounds)
       current.shownBounds = isUsableTaobaoBounds(bounds) ? bounds : null
+      const dbg = debuggerOf(current.wc)
+      if (current.shownBounds) void injectListBackButton(dbg, () => current.shownBounds !== null)
+      else void removeListBackButton(dbg)
     },
     isListViewShown: () => current.shownBounds !== null,
     isViewUrlAllowed: url => isSearchUrlAllowed(url),
@@ -585,6 +626,7 @@ export function hideTaobaoSessionView(): void {
   if (!state) return
   state.shownBounds = null
   applyBounds(state.view, null)
+  void removeListBackButton(debuggerOf(state.wc))
 }
 
 export function disposeTaobaoSession(): void {

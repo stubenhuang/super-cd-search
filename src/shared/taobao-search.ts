@@ -8,6 +8,11 @@
  */
 
 export const TAOBAO_SEARCH_PARTITION = 'persist:taobao-search'
+/**
+ * In-page 返回列表页 button signals through window.open. The main process
+ * denies this window and performs one history step instead of navigating.
+ */
+export const TAOBAO_BACK_ACTION_URL = 'https://s.taobao.com/__scd_list_back__'
 export const TAOBAO_RISK_CHANNEL = 'taobao:risk'
 /** Ask the renderer to close the in-app 列表页 view before a new 拍立淘 job reuses it. */
 export const TAOBAO_LIST_CLOSE_CHANNEL = 'taobao:list:close-view'

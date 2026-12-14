@@ -4,7 +4,7 @@ import {
   disposeTaobaoSession, getTaobaoSession, goBackInHistory, navigateSession, reapplyShownBounds
 } from '../src/main/taobao-search/session-view'
 import { setMainWindow } from '../src/main/window-ref'
-import { TAOBAO_IMAGE_SEARCH_URL } from '../src/shared/taobao-search'
+import { TAOBAO_IMAGE_SEARCH_URL, TAOBAO_BACK_ACTION_URL } from '../src/shared/taobao-search'
 
 interface FakeNav {
   canGoBack?: () => boolean
@@ -317,7 +317,7 @@ describe('拍立淘 view placement after a navigation', () => {
     } as never)).not.toThrow()
   })
 
-  it('reapplies bounds from did-navigate and main-frame did-navigate-in-page', () => {
+  it('reapplies bounds from did-navigate and main-frame did-navigate-in-page', async () => {
     disposeTaobaoSession()
     const addChildView = vi.fn()
     setMainWindow({
@@ -328,6 +328,22 @@ describe('拍立淘 view placement after a navigation', () => {
       const session = getTaobaoSession()
       const view = addChildView.mock.calls[0][0]
       view.webContents.getURL.mockReturnValue(ITEM_URL)
+      let activeIndex = 3
+      const goToOffset = vi.fn(() => { activeIndex -= 1 })
+      view.webContents.navigationHistory = {
+        canGoBack: () => false,
+        goBack: vi.fn(),
+        canGoToOffset: () => true,
+        goToOffset,
+        getActiveIndex: () => activeIndex,
+        getAllEntries: () => [
+          { url: 'https://s.taobao.com/search?q=cover' },
+          { url: 'https://s.taobao.com/search?q=cover' },
+          { url: 'https://s.taobao.com/search?q=cover' },
+          { url: ITEM_URL }
+        ]
+      }
+      view.webContents.debugger.isAttached.mockReturnValue(true)
       const handlers = new Map<string, (...args: unknown[]) => void>()
       for (const [event, fn] of view.webContents.on.mock.calls) handlers.set(event, fn)
       for (const event of ['did-navigate', 'did-navigate-in-page', 'did-finish-load']) {
@@ -347,6 +363,14 @@ describe('拍立淘 view placement after a navigation', () => {
       expect(view.setBounds).not.toHaveBeenCalled()
       handlers.get('did-finish-load')?.({})
       expect(view.setBounds).toHaveBeenCalledWith(clamped)
+      // The in-page back button's window.open is denied without navigating.
+      const openHandler = view.webContents.setWindowOpenHandler.mock.calls[0][0]
+      view.webContents.loadURL.mockClear()
+      expect(openHandler({ url: TAOBAO_BACK_ACTION_URL })).toEqual({ action: 'deny' })
+      expect(view.webContents.loadURL).not.toHaveBeenCalled()
+      await new Promise(resolve => setImmediate(resolve))
+      expect(goToOffset).toHaveBeenCalledWith(-1)
+      expect(activeIndex).toBe(2)
     } finally {
       disposeTaobaoSession()
       setMainWindow(null)
