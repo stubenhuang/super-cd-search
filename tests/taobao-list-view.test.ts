@@ -4,8 +4,10 @@ import {
   TAOBAO_IMAGE_SEARCH_URL,
   isTaobaoResultPageUrl,
   isTaobaoSessionUrl,
-  isTaobaoListViewUrl
+  isTaobaoListViewUrl,
+  isUsableTaobaoBounds
 } from '../src/shared/taobao-search'
+import { clampTaobaoViewBounds } from '../src/main/taobao-search/view-bounds'
 import { ebaySearchUrl } from '../src/shared/search-page-urls'
 import { registerTaobaoSearchIpc } from '../src/main/ipc/taobao-search'
 import { registeredHandler } from './helpers/ipc'
@@ -88,6 +90,44 @@ describe('eBay list page URL', () => {
   it('uses the standard search-entry parameters', () => {
     expect(ebaySearchUrl('SICP-6480')).toBe(
       'https://www.ebay.com/sch/i.html?_nkw=SICP-6480&_sacat=0&_from=R40&_trksid=m570.l1313')
+  })
+})
+
+describe('拍立淘 native view placement', () => {
+  it('keeps the native view below the dialog top bar', () => {
+    const slot = { x: 20, y: 70.5, width: 1160, height: 709.5, safeTop: 60 }
+    expect(clampTaobaoViewBounds(slot)).toEqual({ x: 20, y: 81, width: 1160, height: 700 })
+    // A stale/offset report that starts inside the bar is pushed below it,
+    // with the bottom edge unchanged so the slot is still filled.
+    expect(clampTaobaoViewBounds({ x: 20, y: 10, width: 1160, height: 770, safeTop: 60 }))
+      .toEqual({ x: 20, y: 70, width: 1160, height: 710 })
+    expect(clampTaobaoViewBounds({ ...slot, safeTop: 200 }))
+      .toEqual({ x: 20, y: 210, width: 1160, height: 571 })
+    // Callers without a safety line (verification dialog) keep plain rounding.
+    expect(clampTaobaoViewBounds({ x: 20, y: 70.5, width: 1160, height: 709.5 }))
+      .toEqual({ x: 20, y: 71, width: 1160, height: 710 })
+    expect(clampTaobaoViewBounds({ x: 320, y: 52, width: 640, height: 496 }))
+      .toEqual({ x: 320, y: 52, width: 640, height: 496 })
+    // A short slot keeps the gap even if the resulting height is below MIN_HEIGHT.
+    expect(clampTaobaoViewBounds({ x: 20, y: 70, width: 1160, height: 60, safeTop: 70 }))
+      .toEqual({ x: 20, y: 80, width: 1160, height: 50 })
+  })
+
+  it('never leaves the slot for an out-of-range safety hint', () => {
+    const slot = { x: 20, y: 70, width: 1160, height: 710, safeTop: 10000 }
+    // Clamp into the slot: a bad hint must not shrink the view to a 1px sliver.
+    expect(clampTaobaoViewBounds(slot)).toEqual({ x: 20, y: 80, width: 1160, height: 700 })
+    for (const safeTop of [NaN, Infinity, -100, 10000]) {
+      const clamped = clampTaobaoViewBounds({ x: -5, y: -5, width: 0, height: 0, safeTop })
+      expect(clamped.width).toBeGreaterThan(0)
+      expect(clamped.height).toBeGreaterThan(0)
+      expect(clamped.x).toBeGreaterThanOrEqual(0)
+      expect(clamped.y).toBeGreaterThanOrEqual(0)
+    }
+    expect(isUsableTaobaoBounds({ x: 1, y: 2, width: 3, height: 4, safeTop: 0 })).toBe(true)
+    for (const safeTop of ['120', {}, null, NaN]) {
+      expect(isUsableTaobaoBounds({ x: 1, y: 2, width: 3, height: 4, safeTop })).toBe(false)
+    }
   })
 })
 

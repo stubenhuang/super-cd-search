@@ -139,13 +139,16 @@ export interface TaobaoViewBounds {
   y: number
   width: number
   height: number
+  /** Safety line (bottom edge of the dialog's DOM top bar); view top stays below it. */
+  safeTop?: number
 }
 
 export function isUsableTaobaoBounds(value: unknown): value is TaobaoViewBounds {
   if (!value || typeof value !== 'object') return false
   const b = value as Record<string, unknown>
   return [b.x, b.y, b.width, b.height].every(v => typeof v === 'number' && Number.isFinite(v)) &&
-    (b.width as number) > 0 && (b.height as number) > 0
+    (b.width as number) > 0 && (b.height as number) > 0 &&
+    (b.safeTop === undefined || (typeof b.safeTop === 'number' && Number.isFinite(b.safeTop)))
 }
 
 /** URLs / API names / body keys that identify a 拍立淘 result response. */

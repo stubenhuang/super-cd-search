@@ -28,6 +28,7 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
   const { t } = useI18n()
   const [backHint, setBackHint] = useState<string | null>(null)
   const slotRef = useRef<HTMLDivElement | null>(null)
+  const barRef = useRef<HTMLDivElement | null>(null)
   const close = useCallback(() => {
     void window.electronAPI.hideTaobaoListPage().catch(() => {})
     onClose()
@@ -43,6 +44,7 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
       setBackHint(t('taobaoList.backRestart'))
       return
     }
+    if (typeof api.log === 'function') api.log('debug', 'taobao.list', 'back button clicked', { catalogNumber })
     backPending.current = true
     void api.backTaobaoListPage(catalogNumber)
       .then(result => {
@@ -73,11 +75,16 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
     const show = () => {
       const rect = element.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
-      const key = `${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)},${Math.round(rect.height)}`
+      // The native view paints above this DOM and takes mouse events over its
+      // whole rect. Report the top bar's bottom edge so the main process can
+      // keep the view strictly below the 返回列表页 / 关闭 buttons.
+      const barBottom = barRef.current?.getBoundingClientRect().bottom ?? rect.top
+      const safeTop = Math.max(rect.top, barBottom)
+      const key = `${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)},${Math.round(rect.height)},${Math.round(safeTop)}`
       if (key === lastRect) return
       lastRect = key
       void window.electronAPI.showTaobaoListPage(catalogNumber, {
-        x: rect.left, y: rect.top, width: rect.width, height: rect.height
+        x: rect.left, y: rect.top, width: rect.width, height: rect.height, safeTop
       }).then(ok => { if (alive && !ok) onUnavailable() })
         .catch(() => { if (alive) onUnavailable() })
     }
@@ -109,7 +116,7 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
 
   return (
     <div className="taobao-list-overlay" role="dialog" aria-modal="true" aria-label={t('taobaoList.title')}>
-      <div className="taobao-list-bar">
+      <div className="taobao-list-bar" ref={barRef}>
         <strong className="taobao-list-title">{t('taobaoList.title')}</strong>
         <span className="taobao-list-catalog">{catalogNumber}</span>
         <span className="taobao-list-hint">{t('taobaoList.hint')}</span>

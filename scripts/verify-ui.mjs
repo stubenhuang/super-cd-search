@@ -1896,12 +1896,14 @@ try {
   await window.locator('.platform-detail-list-links a[data-native-view="true"]').click()
   await window.waitForSelector('.taobao-list-overlay', { state: 'visible', timeout: 5000 })
   const nativeViewCalls = await app.evaluate(() => globalThis.__nativeViewCalls ?? [])
+  const listBarBox = await window.locator('.taobao-list-bar').boundingBox()
   check('淘宝列表页在内置拍立淘浏览器视图中展示',
     (await window.locator('.taobao-list-view-slot').count()) === 1 &&
       (await window.locator('.taobao-list-catalog').innerText()) === SEEDED_CATALOG &&
       (await window.locator('.platform-detail-list-hint').count()) === 0 &&
       nativeViewCalls.some(call => call.channel === 'show' && call.catalogNumber === SEEDED_CATALOG &&
-        call.bounds?.width > 0 && call.bounds?.height > 0),
+        call.bounds?.width > 0 && call.bounds?.height > 0 && listBarBox !== null &&
+        call.bounds?.safeTop >= listBarBox.y + listBarBox.height - 4),
     JSON.stringify(nativeViewCalls))
   await window.screenshot({ path: join(ARTIFACTS, 'shot-7c-platform-list-taobao.png') })
   checkScreenshot('淘宝列表页内置浏览器视图', join(ARTIFACTS, 'shot-7c-platform-list-taobao.png'))

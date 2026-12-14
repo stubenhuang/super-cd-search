@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { WebContents } from 'electron'
-import { goBackInHistory, navigateSession } from '../src/main/taobao-search/session-view'
+import {
+  disposeTaobaoSession, getTaobaoSession, goBackInHistory, navigateSession, reapplyShownBounds
+} from '../src/main/taobao-search/session-view'
+import { setMainWindow } from '../src/main/window-ref'
 import { TAOBAO_IMAGE_SEARCH_URL } from '../src/shared/taobao-search'
 
 interface FakeNav {
@@ -287,6 +290,67 @@ describe('拍立淘 view one-step back', () => {
       navigationHistory: { canGoBack: () => true, goBack: vi.fn() }
     } as unknown as WebContents
     expect(goBackInHistory(destroyed)).toBe(false)
+  })
+})
+
+describe('拍立淘 view placement after a navigation', () => {
+  it('re-places the view below the top bar while the list dialog owns it', () => {
+    const setBounds = vi.fn()
+    const view = { setBounds }
+    reapplyShownBounds({ view, shownBounds: { x: 20, y: 20, width: 1160, height: 760, safeTop: 60 } } as never)
+    expect(setBounds).toHaveBeenCalledWith({ x: 20, y: 70, width: 1160, height: 710 })
+    // Idempotent: a later navigation repeats the same clamped rect.
+    reapplyShownBounds({ view, shownBounds: { x: 20, y: 20, width: 1160, height: 760, safeTop: 60 } } as never)
+    expect(setBounds).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not move a hidden view or one owned by the verification dialog', () => {
+    const setBounds = vi.fn()
+    reapplyShownBounds({ view: { setBounds }, shownBounds: null } as never)
+    expect(setBounds).not.toHaveBeenCalled()
+  })
+
+  it('swallows a destroyed view during a late navigation event', () => {
+    expect(() => reapplyShownBounds({
+      view: { setBounds: () => { throw new Error('Object has been destroyed') } },
+      shownBounds: { x: 20, y: 60, width: 1000, height: 600 }
+    } as never)).not.toThrow()
+  })
+
+  it('reapplies bounds from did-navigate and main-frame did-navigate-in-page', () => {
+    disposeTaobaoSession()
+    const addChildView = vi.fn()
+    setMainWindow({
+      isDestroyed: vi.fn(() => false),
+      contentView: { addChildView, removeChildView: vi.fn() }
+    } as never)
+    try {
+      const session = getTaobaoSession()
+      const view = addChildView.mock.calls[0][0]
+      view.webContents.getURL.mockReturnValue(ITEM_URL)
+      const handlers = new Map<string, (...args: unknown[]) => void>()
+      for (const [event, fn] of view.webContents.on.mock.calls) handlers.set(event, fn)
+      for (const event of ['did-navigate', 'did-navigate-in-page', 'did-finish-load']) {
+        expect(view.webContents.on.mock.calls.filter(([name]) => name === event)).toHaveLength(1)
+      }
+      const clamped = { x: 20, y: 70, width: 1160, height: 710 }
+      session.setVisibleRect({ x: 20, y: 20, width: 1160, height: 760, safeTop: 60 })
+      expect(view.setBounds).toHaveBeenLastCalledWith(clamped)
+      view.setBounds.mockClear()
+      handlers.get('did-navigate')?.({}, 'https://item.taobao.com/item.htm?id=1')
+      expect(view.setBounds).toHaveBeenCalledWith(clamped)
+      view.setBounds.mockClear()
+      handlers.get('did-navigate-in-page')?.({}, 'https://s.taobao.com/', true)
+      expect(view.setBounds).toHaveBeenCalledWith(clamped)
+      view.setBounds.mockClear()
+      handlers.get('did-navigate-in-page')?.({}, 'https://s.taobao.com/', false)
+      expect(view.setBounds).not.toHaveBeenCalled()
+      handlers.get('did-finish-load')?.({})
+      expect(view.setBounds).toHaveBeenCalledWith(clamped)
+    } finally {
+      disposeTaobaoSession()
+      setMainWindow(null)
+    }
   })
 })
 

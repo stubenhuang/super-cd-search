@@ -17,6 +17,7 @@ import { logger } from '../logger'
 import { cdp, debuggerOf, ensureAttached, INJECT_FILE_FUNCTION } from './cdp'
 import { createNetworkCapture, type CaptureOutcome, type CaptureRequest, type NetworkCapture } from './capture'
 import { registerRiskViewAdapter, reportNormalTaobaoResponse, reportTaobaoRisk } from './risk'
+import { clampTaobaoViewBounds } from './view-bounds'
 
 const TAG = 'taobao.session'
 /** Off-screen but fully laid out: a 1x1 view never renders the upload control. */
@@ -132,12 +133,24 @@ function applyBounds(view: WebContentsViewType, bounds: TaobaoViewBounds | null)
     view.setBounds(HIDDEN_BOUNDS)
     return
   }
-  view.setBounds({
-    x: Math.max(0, Math.round(bounds.x)),
-    y: Math.max(0, Math.round(bounds.y)),
-    width: Math.max(1, Math.round(bounds.width)),
-    height: Math.max(1, Math.round(bounds.height))
-  })
+  const clamped = clampTaobaoViewBounds(bounds)
+  view.setBounds(clamped)
+  logger.debug(TAG, 'native view bounds applied', { ...clamped })
+}
+
+/**
+ * A navigation (full or same-document) can re-lay-out the native view and make
+ * it swallow the dialog top bar's mouse events again. Re-place it in the slot
+ * with the last reported bounds; no-op when the list dialog does not own it.
+ */
+export function reapplyShownBounds(state: Pick<SessionState, 'view' | 'shownBounds'>): void {
+  if (!state.shownBounds) return
+  try { applyBounds(state.view, state.shownBounds) }
+  catch (err) {
+    const message = errorMessage(err)
+    // A destroyed view is an expected late-event race, not a placement failure.
+    if (!message.includes('destroyed')) logger.warn(TAG, 'list view reapply failed', { error: message })
+  }
 }
 
 /** `loadURL` resolves when navigation starts; wait for the real load event. */
@@ -196,15 +209,27 @@ function createState(): SessionState {
     }
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
   })
+  const reapplyIfAllowed = () => {
+    // A history step never fires will-navigate: do not pin an off-allowlist
+    // redirect into the dialog's on-screen rect.
+    if (isSearchUrlAllowed(current.wc.getURL())) reapplyShownBounds(current)
+  }
   wc.on('did-navigate', (_event: unknown, url: string) => {
     // Taobao navigates by itself after the 拍立淘 confirm click; the CDP
     // agents must be re-enabled for that fresh target.
     capture.invalidate()
     void capture.refresh().catch(() => {})
+    reapplyIfAllowed()
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
     else reportNormalTaobaoResponse()
     recordResultPage(url, historyIndex(wc))
   })
+  wc.on('did-navigate-in-page', (_event: unknown, _url: string, isMainFrame: boolean) => {
+    if (isMainFrame !== false) reapplyIfAllowed()
+  })
+  // Chromium can re-lay-out the view when the new document finishes loading,
+  // after the commit events above.
+  wc.on('did-finish-load', () => reapplyIfAllowed())
   wc.on('did-redirect-navigation', (_event: unknown, url: string) => {
     if (isLoginUrl(url)) reportTaobaoRisk('login', { url })
   })
@@ -569,6 +594,9 @@ export function disposeTaobaoSession(): void {
 function dispose(): void {
   if (!state) return
   const { view, wc, capture } = state
+  // createState()'s handlers close over this same object: clear ownership
+  // before destroying the view so a queued navigation event cannot re-place it.
+  state.shownBounds = null
   state = null
   registerRiskViewAdapter(null)
   capture.detach()
