@@ -100,6 +100,24 @@ export function TaobaoListDialog({ catalogNumber, onClose, onUnavailable }: Taob
     }
   }, [catalogNumber, onUnavailable])
 
+  // Temporary hit-test probe: distinguishes a native-view hit from a DOM-layer
+  // hit. Only coordinates, class names and bar membership are logged.
+  useEffect(() => {
+    const probe = (event: MouseEvent) => {
+      const api = window.electronAPI
+      if (typeof api.log !== 'function') return
+      const hit = document.elementFromPoint(event.clientX, event.clientY)
+      api.log('debug', 'taobao.list', 'list overlay mousedown', {
+        x: Math.round(event.clientX), y: Math.round(event.clientY),
+        target: String((event.target as Element | null)?.className ?? ''),
+        hit: String(hit?.className ?? hit?.tagName ?? ''),
+        inBar: !!barRef.current?.contains(hit)
+      })
+    }
+    document.addEventListener('mousedown', probe, true)
+    return () => document.removeEventListener('mousedown', probe, true)
+  }, [])
+
   // A verification dialog owns the same view; step aside so its QR code is visible.
   useEffect(() => {
     void window.electronAPI.getTaobaoRiskState()
