@@ -6,6 +6,8 @@ import { TAOBAO_IMAGE_SEARCH_URL } from '../src/shared/taobao-search'
 interface FakeNav {
   canGoBack?: () => boolean
   goBack?: () => void
+  canGoToOffset?: (offset: number) => boolean
+  goToOffset?: (offset: number) => void
   getActiveIndex?: () => number
   getAllEntries?: () => { url: string }[]
 }
@@ -27,6 +29,153 @@ describe('拍立淘 view one-step back', () => {
     expect(goBackInHistory(fakeWc(ITEM_URL, { canGoBack, goBack }))).toBe(true)
     expect(canGoBack).toHaveBeenCalledTimes(1)
     expect(goBack).toHaveBeenCalledTimes(1)
+  })
+
+  /**
+   * Electron 41 WebContentsView: a link navigation or a same-document
+   * pushState leaves `canGoBack()` false (and `goBack()` a no-op) while the
+   * entry exists in `getActiveIndex()` / `canGoToOffset(-1)`. That is exactly
+   * the 拍立淘 product-detail step the button must undo.
+   */
+  const spaDetailNav = (overrides: FakeNav = {}) => {
+    // Electron 41 moves the active index synchronously on a history step.
+    let index = 2
+    return {
+      canGoBack: vi.fn(() => false),
+      goBack: vi.fn(),
+      canGoToOffset: vi.fn(() => true),
+      goToOffset: vi.fn(() => { index -= 1 }),
+      getActiveIndex: () => index,
+      getAllEntries: () => [
+        { url: 'https://s.taobao.com/' },
+        { url: 'https://s.taobao.com/' },
+        { url: SPA_DETAIL_URL }
+      ],
+      ...overrides
+    }
+  }
+  const SPA_DETAIL_URL = 'https://s.taobao.com/detail?id=1'
+
+  it('steps back through the offset API when canGoBack() hides a link/SPA entry', () => {
+    const nav = spaDetailNav()
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, nav))).toBe(true)
+    expect(nav.canGoToOffset).toHaveBeenCalledWith(-1)
+    expect(nav.goToOffset).toHaveBeenCalledWith(-1)
+    expect(nav.goBack).not.toHaveBeenCalled()
+    // A cross-document link navigation behaves the same way.
+    const linked = spaDetailNav()
+    expect(goBackInHistory(fakeWc(ITEM_URL, linked))).toBe(true)
+    expect(linked.goToOffset).toHaveBeenCalledWith(-1)
+    expect(linked.getActiveIndex()).toBe(1)
+  })
+
+  it('keeps the result-page floor on the offset path', () => {
+    const nav = spaDetailNav()
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, nav), 2)).toBe(false)
+    expect(nav.goToOffset).not.toHaveBeenCalled()
+    expect(nav.canGoToOffset).not.toHaveBeenCalled()
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, nav), 1)).toBe(true)
+    expect(nav.goToOffset).toHaveBeenCalledWith(-1)
+  })
+
+  it('refuses an off-allowlist history target even on the offset path', () => {
+    const nav = spaDetailNav({
+      getAllEntries: () => [
+        { url: 'https://s.taobao.com/' },
+        { url: 'https://passport.taobao.com/member/login.jhtml' },
+        { url: SPA_DETAIL_URL }
+      ]
+    })
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, nav))).toBe(false)
+    expect(nav.goToOffset).not.toHaveBeenCalled()
+    expect(nav.goBack).not.toHaveBeenCalled()
+  })
+
+  it('falls back to goBack()/legacy when the offset API cannot step back', () => {
+    const goToOffset = vi.fn()
+    const goBack = vi.fn()
+    expect(goBackInHistory(fakeWc(ITEM_URL, spaDetailNav({
+      canGoToOffset: () => false, canGoBack: () => true, goBack, goToOffset
+    })))).toBe(true)
+    expect(goBack).toHaveBeenCalledTimes(1)
+    expect(goToOffset).not.toHaveBeenCalled()
+    // An older navigationHistory without offset methods still uses goBack().
+    const legacyGoBack = vi.fn()
+    expect(goBackInHistory(fakeWc(ITEM_URL, { canGoBack: () => true, goBack: legacyGoBack }))).toBe(true)
+    expect(legacyGoBack).toHaveBeenCalledTimes(1)
+    // Nothing can step back: report a refusal rather than a fake success.
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, spaDetailNav({ canGoToOffset: () => false })))).toBe(false)
+    // An incomplete offset API must not hide the legacy methods.
+    const completeGoBack = vi.fn()
+    expect(goBackInHistory(fakeWc(ITEM_URL, { goToOffset: vi.fn() },
+      { canGoBack: () => true, goBack: completeGoBack }))).toBe(true)
+    expect(completeGoBack).toHaveBeenCalledTimes(1)
+    // A throwing offset probe must not hide a working goBack().
+    expect(goBackInHistory(fakeWc(ITEM_URL, spaDetailNav({
+      canGoToOffset: () => { throw new Error('view gone') }, canGoBack: () => true, goBack
+    })))).toBe(true)
+    // Without history metadata the offset path is skipped entirely.
+    const noMetadata = spaDetailNav({ getActiveIndex: undefined, getAllEntries: undefined, canGoBack: () => true })
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, noMetadata))).toBe(true)
+    expect(noMetadata.canGoToOffset).not.toHaveBeenCalled()
+    expect(noMetadata.goBack).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not step by offset when the target entry cannot be resolved', () => {
+    const short = spaDetailNav({ getAllEntries: () => [] })
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, short))).toBe(false)
+    expect(short.canGoToOffset).not.toHaveBeenCalled()
+    expect(short.goToOffset).not.toHaveBeenCalled()
+    // A working fallback is still allowed when metadata is unusable.
+    const fallback = spaDetailNav({ getAllEntries: () => [], canGoBack: () => true })
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, fallback))).toBe(true)
+    expect(fallback.canGoToOffset).not.toHaveBeenCalled()
+    expect(fallback.goBack).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses when the history index moves while reading the entry snapshot', () => {
+    let index = 2
+    const nav = spaDetailNav({
+      getActiveIndex: () => index,
+      getAllEntries: () => {
+        index = 3
+        return [{ url: 'https://s.taobao.com/' }, { url: SPA_DETAIL_URL }]
+      }
+    })
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, nav))).toBe(false)
+    expect(nav.canGoToOffset).not.toHaveBeenCalled()
+  })
+
+  it('does not report success when the offset step did not move', () => {
+    const noOp = spaDetailNav({ goToOffset: vi.fn() })
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, noOp))).toBe(false)
+    expect(noOp.goToOffset).toHaveBeenCalledWith(-1)
+  })
+
+  it('keeps the navigationHistory receiver and swallows offset API errors', () => {
+    // A navigationHistory-shaped object: the native methods must be invoked on
+    // the object itself, not copied into a wrapper with a different receiver.
+    class NativeNav {
+      stepped: number[] = []
+      private index = 2
+      canGoBack() { this.guard(); return false }
+      goBack() { this.guard() }
+      canGoToOffset(offset: number) { this.guard(); return offset === -1 }
+      goToOffset(offset: number) { this.guard(); this.stepped.push(offset); this.index -= 1 }
+      getActiveIndex() { return this.index }
+      getAllEntries() {
+        return [{ url: 'https://s.taobao.com/' }, { url: 'https://s.taobao.com/' }, { url: SPA_DETAIL_URL }]
+      }
+      private guard() { if (!(this instanceof NativeNav)) throw new Error('Illegal invocation') }
+    }
+    const nav = new NativeNav()
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, nav))).toBe(true)
+    expect(nav.stepped).toEqual([-1])
+    expect(nav.getActiveIndex()).toBe(1)
+    const throwing = new NativeNav()
+    vi.spyOn(throwing, 'canGoToOffset').mockImplementation(() => { throw new Error('view gone') })
+    expect(goBackInHistory(fakeWc(SPA_DETAIL_URL, throwing))).toBe(false)
+    expect(throwing.stepped).toEqual([])
   })
 
   it('does not move when there is no back entry', () => {

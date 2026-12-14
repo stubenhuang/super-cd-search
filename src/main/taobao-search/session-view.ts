@@ -260,6 +260,13 @@ export async function navigateSession(
  * entry, including same-document SPA steps. Only a genuinely different
  * destination URL is checked against the navigation allowlist: extra URL
  * heuristics silently refuse on pages whose URL never changed.
+ *
+ * On Electron 41 a link navigation or a same-document pushState in a
+ * WebContentsView leaves `canGoBack()` false and `goBack()` a no-op, while
+ * `canGoToOffset(-1)` is true and `goToOffset(-1)` restores the exact entry,
+ * including SPA state (verified against Electron 41.2.2). Prefer the offset
+ * API; `goBack()`/legacy remain fallbacks for shapes where the offset methods
+ * are missing or decline the step.
  */
 export function goBackInHistory(wc: WebContents, resultPageIndex: number | null = null): boolean {
   try {
@@ -277,28 +284,73 @@ export function goBackInHistory(wc: WebContents, resultPageIndex: number | null 
       navigationHistory?: {
         canGoBack?: () => boolean
         goBack?: () => void
+        canGoToOffset?: (offset: number) => boolean
+        goToOffset?: (offset: number) => void
         getActiveIndex?: () => number
         getAllEntries?: () => { url: string }[]
       }
     }).navigationHistory
     const legacy = wc as unknown as { canGoBack?: () => boolean; goBack?: () => void }
-    if (modern && typeof modern.canGoBack === 'function' && typeof modern.goBack === 'function') {
+    if (modern) {
       // Same-document SPA steps often reuse the current URL; a different URL
       // may be an ungated redirect, which `will-navigate` never sees.
       const entries = typeof modern.getAllEntries === 'function' ? modern.getAllEntries() : null
-      const index = typeof modern.getActiveIndex === 'function' ? modern.getActiveIndex() : null
-      const target = entries && typeof index === 'number' ? entries[index - 1] : null
-      if (target && target.url !== url && !isSearchUrlAllowed(target.url)) {
+      // A history step during the probe would desync the index from the entry
+      // snapshot; refuse instead of gating a different target than we restore.
+      if (historyIndex(wc) !== activeIndex) return false
+      // `activeIndex` is already validated as a non-negative integer by
+      // historyIndex(); a raw getActiveIndex() can be NaN/fractional and would
+      // silently resolve no target at all. Array indexing yields undefined for
+      // a stale/short snapshot, so check the bounds and the value explicitly.
+      const target = entries && activeIndex !== null && activeIndex > 0 && activeIndex <= entries.length
+        ? entries[activeIndex - 1] : null
+      const targetResolved = target != null && typeof target.url === 'string'
+      if (targetResolved && target.url !== url && !isSearchUrlAllowed(target.url)) {
         logger.debug(TAG, 'list view back refused', { host: hostOf(target.url) })
         return false
       }
-      if (modern.canGoBack() !== true) return false
-      modern.goBack()
+      // Call the native methods on navigationHistory itself: their receiver
+      // must stay intact even if a future Electron wraps them differently.
+      // Only step by offset when the target entry and the floor were actually
+      // resolved; without history metadata the older guarded paths are safer.
+      const offsetAvailable = typeof modern.canGoToOffset === 'function' &&
+        typeof modern.goToOffset === 'function' && activeIndex !== null && targetResolved
+      let canStepOffset = false
+      let offsetProbeError = false
+      try { canStepOffset = offsetAvailable && modern.canGoToOffset?.(-1) === true }
+      catch { offsetProbeError = true }
+      if (canStepOffset) {
+        modern.goToOffset?.(-1)
+        // Electron 41 moves the active index synchronously by exactly one
+        // entry; a step that did not move (or lost its metadata) must not be
+        // reported as ok, or the renderer clears its hint while the page stays.
+        const stepped = historyIndex(wc)
+        if (activeIndex === null || stepped !== activeIndex - 1) {
+          logger.debug(TAG, 'list view back did not move', { host: hostOf(url), activeIndex, stepped })
+          return false
+        }
+      } else {
+        const backAvailable = typeof modern.canGoBack === 'function' && typeof modern.goBack === 'function'
+        const canStepBack = backAvailable && modern.canGoBack?.() === true
+        if (canStepBack) modern.goBack?.()
+        else if (!backAvailable && legacy.canGoBack?.() === true && typeof legacy.goBack === 'function') legacy.goBack()
+        else {
+          // Keep the real history state visible: canGoBack() and
+          // canGoToOffset(-1) disagree for link/SPA entries; null means the
+          // API itself is unavailable, not that Chromium refused the step.
+          logger.debug(TAG, 'list view back refused', {
+            host: hostOf(url), activeIndex, targetResolved, offsetProbeError,
+            canStepOffset: offsetAvailable && !offsetProbeError ? canStepOffset : null,
+            canStepBack: backAvailable ? canStepBack : null
+          })
+          return false
+        }
+      }
     } else {
       if (legacy.canGoBack?.() !== true || typeof legacy.goBack !== 'function') return false
       legacy.goBack()
     }
-    logger.debug(TAG, 'list view back one step', { host: hostOf(url) })
+    logger.debug(TAG, 'list view back one step', { host: hostOf(url), activeIndex })
     return true
   } catch (err) {
     logger.warn(TAG, 'list view back failed', { error: errorMessage(err) })
