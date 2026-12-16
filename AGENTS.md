@@ -8,11 +8,13 @@
 - 合并回 `main` 前用内置 `/code-review` slash command 审查 diff，不用 `code-review:code-review` PR 版（后者走 `gh` PR 流程、固定 5 个并行 reviewer 加每条 finding 一个打分 agent，本仓库本地分支合并不适用）：显式给出 effort 与分支 target，如 `/code-review medium <feature> --max-findings default`；effort 是首个位置参数 `low|medium|high|xhigh|max`，不传会沿用上次 level，`max` 仅在用户明确要求时使用；`--max-findings` 只限制报告条数、`default` 用于清除上次持久化的条数上限，两者都不是深度。
 - 勿用裸调用，默认 base `origin/HEAD` 可能滞后于本地 `main` 而审查到空 diff；显式指定分支后仍须人工核对实际 diff 范围，确认没把 `main` 上已合入的改动算进来。
 - 以 `AGENTS.md` 为约定清单（本仓库无 `CLAUDE.md`，skill 不会自动检查它）时只喂与代码产物直接相关的条目：日志规范、测试规范、项目技术栈约束、配置安全里的代码约束；分支 / worktree、合并门禁、冒烟凭证等流程性条目由 hook 与人工复核保证，不进审查清单，避免流程描述被当成 finding。
-- 只修高置信且影响正确性（或违反上条代码产物约定）的 finding；低置信 / 风格类只记录，不为它触发新一轮。复审最多 2 轮，超出先向用户说明再继续；修复尽量合并成一个提交，减少 HEAD 变化次数。
-- 修复审查发现的问题后重跑 `npm run typecheck` / `npm test` 并对最终 HEAD 复审，沿用相同 effort 与 `--max-findings`，确认审查、验证与待合并的是同一个提交，再合并。
+- 只修高置信且影响正确性（或违反上条代码产物约定）的 finding；低置信 / 风格类只记录，不为它触发新一轮。审查总共最多 2 次（首审 + 对最终 HEAD 的一次复审），用完即止，不再有「超出先向用户说明再继续」的口子；复审若仍有需修的 finding，停止合并流程并向用户说明，不自行再改 HEAD。修复尽量合并成一个提交，减少 HEAD 变化次数。
+- 首审若有多条 finding 落在同一状态机 / 不变量上（并发锁、超时、CDP 回调、缓存清理、队列等），先归并为一个设计决策：写死不变量、一次改到位并补针对不变量的测试，再进复审；禁止把 finding 拆成逐轮补边界的补丁。这类高风险改动若预计首审会在同一状态机产出多条 important，先做设计确认或拆小提交使 diff 可穷尽分析，再进合并流程。
+- 复审结论须逐条核对是否落在本次修复引入的变化上，并显式带上首审已记录不修的 finding 与用户已接受的取舍，避免旧问题换说法被当成新发现；base 固定本地 `main`，跑审查前用 `git diff main...<feature> --name-only` 机械核对 diff 范围（不只看人工核对），不在修复 diff 上的既有代码问题只记录，不作为再改 HEAD 的理由；同一模块 / 不变量上第 2 次出现同族 finding 即判为设计问题，停止合并流程并向用户说明，不再补边界。次数用尽后记录的未修 important 由用户决定另开需求，不在本轮流程里顺手修。
+- 修复审查发现的问题后重跑 `npm run typecheck` / `npm test` 并对最终 HEAD 复审（即第 2 次、也是最后一次审查），沿用相同 effort 与 `--max-findings`，确认审查、验证与待合并的是同一个提交，再合并。
 - 合并门禁由主仓库 `.claude/settings.json` 的 `PreToolUse` hook 硬拦截（无跳过开关），凭证校验条件见「测试规范」。
 - 冒烟只在 worktree 内做：先按「配置安全」完成人工确认（`pgrep` / `env` / 用户 `Cmd+Q` 与明确要求），再跑 `npm run verify:ui`；输入只能是隔离 profile 的 mock 数据（种子缓存、占位配置、IPC 桩），禁止把真实 userData 配置或凭据当测试输入。凭证由 `scripts/verify-ui.mjs` 的 finally 写出，启动前与失败时作废旧凭证。
-- 复审最终 HEAD 时一并复核凭证 `headSha`：审查、`npm run typecheck` / `npm test`、冒烟必须指向同一个提交；`git commit --amend`、rebase 或任何 HEAD 变化后必须重新人工确认并重跑 `npm run verify:ui`，凭证不能跨 HEAD 复用。
+- 复审最终 HEAD 时一并复核凭证 `headSha`：审查、`npm run typecheck` / `npm test`、冒烟必须指向同一个提交；`git commit --amend`、rebase 或任何 HEAD 变化后必须重新人工确认并重跑 `npm run verify:ui`，凭证不能跨 HEAD 复用；次数用尽后不得以改 HEAD 再复审的方式绕开 2 次上限。
 - 门禁脚本 `scripts/check-merge-ui-smoke.mjs` 只读 git 元数据与 worktree 的 `artifacts/` 凭证，不启动 Electron、不跑体检、不读也不写真实 `settings.json`；hook 不代替也不豁免「配置安全」的人工确认要求。
 - 凭证是 `artifacts/` 下明文 JSON，可手工伪造；这是流程门禁而非安全边界：终端手动合并、`git pull`、`git rebase` / `cherry-pick` / `reset --hard`、git 别名、`sh -c` 等 shell 层变形不在覆盖范围内。
 - `.claude/settings.json` 被 `.gitignore:50` 忽略、不进任何分支与 worktree；换机器或新 clone 需按 `update-config` skill 重装 hook 并用 `jq` 校验，`code-review` skill 看不到它，须人工复核配置。
