@@ -25,7 +25,7 @@ export { TAOBAO_RISK_CHANNEL }
 function taobaoSessionBusy(): boolean {
   const queue = taobaoQueueState()
   const risk = getTaobaoRiskState()
-  // phaseOne only counts text sources (Discogs/eBay/智能搜索); it never owns the
+  // phaseOne only counts the chain's official-API text sources (Discogs/eBay); it never owns the
   // hidden 拍立淘 view, so a batch must not block an idle session's list page.
   return queue.active || queue.pending > 0 || queue.paused ||
     ['login', 'challenge', 'verifying'].includes(risk.phase)

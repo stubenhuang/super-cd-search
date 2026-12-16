@@ -166,11 +166,11 @@ function settledResults(
 /**
  * Independent search pass: launched alongside the chain's phase one. Its
  * results never enter textResults (so cover resolution / phase two / Taobao
- * context never consume them), but catalog completion, cancellation and the
- * Taobao startup gate do await the pass. Its own phase-one barrier window keeps
- * the Taobao serial queue waiting for this Chrome-pool work exactly as it did
- * when smart search was a phase-one channel. Never rejects: allSettled contains
- * the wrapper's 'Aborted' throws.
+ * context never consume them); only catalog completion and cancellation await
+ * the pass. It deliberately holds no phase-one barrier window: the smart-search
+ * Chrome pool and the local 拍立淘 WebContentsView are separate instances, so
+ * Taobao can start while this pass is still running. Never rejects: allSettled
+ * contains the wrapper's 'Aborted' throws.
  */
 async function runIndependentPass(
   catalogNumber: string,
@@ -182,17 +182,11 @@ async function runIndependentPass(
   logger.debug('orchestrator', 'independent search pass start', {
     catalogNumber, platforms: entries.map(p => p.name)
   })
-  beginPhaseOne()
-  let settled: PromiseSettledResult<QueryResult>[]
-  try {
-    settled = await Promise.allSettled(
-      entries.map(({ name, query }) =>
-        runPlatformQuery(catalogNumber, signal, name, queryOrArchived(catalogNumber, name, archived, query))
-      )
+  const settled = await Promise.allSettled(
+    entries.map(({ name, query }) =>
+      runPlatformQuery(catalogNumber, signal, name, queryOrArchived(catalogNumber, name, archived, query))
     )
-  } finally {
-    endPhaseOne()
-  }
+  )
   const results = settledResults(entries, settled)
   if (!signal.aborted) {
     logger.debug('orchestrator', 'independent search pass complete', {
@@ -237,8 +231,8 @@ async function queryAllPlatforms(
 
   // The independent pass starts alongside phase one (single batch, same abort
   // signal); its results are only consumed at the final merge, so phase two
-  // never depends on them. Taobao still waits for the pass to settle before its
-  // local session starts, as it did when smart search was a phase-one channel.
+  // never depends on them. Taobao's local session is a separate WebContentsView,
+  // so it no longer waits for this pass's Chrome-pool work.
   const independentPromise = enabledIndependent.length > 0
     ? runIndependentPass(catalogNumber, signal, enabledIndependent, archived).catch(err => {
       logger.warn('orchestrator', 'independent search pass failed', {
@@ -250,8 +244,8 @@ async function queryAllPlatforms(
     : Promise.resolve([])
 
   // Any early exit (abort / unexpected failure) must still settle the pass:
-  // otherwise an orphaned smart search keeps the Chrome pool and the queue
-  // barrier busy after this catalog has already been discarded.
+  // otherwise an orphaned smart search keeps the Chrome pool busy after this
+  // catalog has already been discarded.
   try {
     // Phase one: the chain's official-API channels run concurrently, bounded by
     // the per-domain throttles. Smart search is no longer a phase-one channel.
@@ -337,16 +331,12 @@ async function queryAllPlatforms(
 
     // Taobao runs after the actor phase through its own global serial queue (see
     // main/taobao-search/queue.ts): one hidden WebContentsView, random pacing and
-    // no overlap with the overseas text sources, including this catalog's still
-    // running smart-search Chrome work. It consumes only the chain's phase-one
-    // results. Archived results still skip it.
+    // a bounded best-effort wait for the chain's official-API text sources (the
+    // only phase-one barrier owner). The smart-search Chrome pool is a separate
+    // instance, so this runs alongside that channel; its result is still merged
+    // before COMPLETE. It consumes only the chain's phase-one results. Archived
+    // results still skip it.
     if (enabledPlatforms.includes('taobao') && !signal.aborted) {
-      await independentPromise
-      // The pass may have settled from an abort: never emit CANCELLED for a
-      // Taobao channel that never started.
-      if (signal.aborted) {
-        throw new Error('Aborted')
-      }
       // The chain's text results are the only Taobao context input. A missing
       // cover is handled inside queryTaobao (uncached placeholder), so a warm
       // cache hit is still reused and one malformed raw item cannot drop the

@@ -47,7 +47,7 @@ async function waitForPause(signal?: AbortSignal): Promise<void> {
   }
 }
 
-/** Overseas text sources must finish before the local session starts working. */
+/** Chain's official-API text sources should finish first; the wait is bounded. */
 export async function waitForPhaseOneIdle(signal?: AbortSignal): Promise<void> {
   // A 50-catalog batch keeps three workers cycling through phase one, so an
   // unbounded wait could starve the serial queue forever. Wait for a quiet
