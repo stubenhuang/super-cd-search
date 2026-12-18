@@ -11,6 +11,7 @@ const { sessionStub } = vi.hoisted(() => ({
     fetch: vi.fn(),
     resolveProxy: vi.fn(() => Promise.resolve('DIRECT')),
     clearStorageData: vi.fn(() => Promise.resolve()),
+    clearCache: vi.fn(() => Promise.resolve()),
     cookies: {
       get: vi.fn(() => Promise.resolve([])),
       on: vi.fn(),

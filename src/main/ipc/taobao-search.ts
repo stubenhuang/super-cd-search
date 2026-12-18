@@ -11,7 +11,7 @@ import {
   getTaobaoRiskState,
   setTaobaoRiskBounds
 } from '../taobao-search/risk'
-import { taobaoQueueState } from '../taobao-search/queue'
+import { isTaobaoLoginClearing, taobaoQueueState } from '../taobao-search/queue'
 import { clearTaobaoLoginState } from '../taobao-search/login-state'
 import { getTaobaoSession, hideTaobaoSessionView } from '../taobao-search/session-view'
 import { logger } from '../logger'
@@ -29,7 +29,7 @@ function taobaoSessionBusy(): boolean {
   const risk = getTaobaoRiskState()
   // phaseOne only counts the chain's official-API text sources (Discogs/eBay); it never owns the
   // hidden 拍立淘 view, so a batch must not block an idle session's list page.
-  return queue.active || queue.pending > 0 || queue.paused ||
+  return queue.active || queue.pending > 0 || queue.paused || isTaobaoLoginClearing() ||
     ['login', 'challenge', 'verifying'].includes(risk.phase)
 }
 

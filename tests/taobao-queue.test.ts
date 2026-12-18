@@ -395,6 +395,22 @@ describe('batch circuit', () => {
     q.endPhaseOne()
   })
 
+  it('holds 拍立淘 jobs while the login state is being cleared', async () => {
+    const q = await freshQueue()
+    expect(q.beginTaobaoLoginClear()).toBe(true)
+    expect(q.beginTaobaoLoginClear()).toBe(false)
+    const run = vi.fn(async () => 'job')
+    const job = q.enqueueTaobaoJob(run)
+    await flush()
+    expect(run).not.toHaveBeenCalled()
+    expect(q.taobaoQueueState().pending).toBe(1)
+    expect(q.isTaobaoLoginClearing()).toBe(true)
+    q.endTaobaoLoginClear()
+    expect(await job).toBe('job')
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(q.isTaobaoLoginClearing()).toBe(false)
+  })
+
   it('advances the batch generation and clears the stale catalog', async () => {
     const q = await freshQueue()
     const before = q.taobaoBatchId()

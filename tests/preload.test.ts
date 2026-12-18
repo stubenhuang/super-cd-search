@@ -92,6 +92,14 @@ describe('preload API', () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('settings:import-backup', 'password-123')
   })
 
+  it('forwards the taobao login-state clear to its own IPC channel', async () => {
+    api = await loadPreload()
+    vi.mocked(ipcRenderer.invoke).mockResolvedValue('ok')
+
+    expect(await api.clearTaobaoLoginState()).toBe('ok')
+    expect(ipcRenderer.invoke).toHaveBeenCalledWith('taobao:login:clear')
+  })
+
   it('forwards query, image and external calls', async () => {
     api = await loadPreload()
     vi.mocked(ipcRenderer.invoke).mockResolvedValue([])

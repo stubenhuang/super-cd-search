@@ -33,11 +33,33 @@ let batchId = 0
 let resumeWaiters: Array<() => void> = []
 let phaseOneCount = 0
 let lastImageSearchAt = 0
+/** True while a login-state clear owns the 拍立淘 session. */
+let loginClearing = false
 /** Injectable for deterministic jitter tests. */
 let randomFn: () => number = Math.random
 
 export function setTaobaoQueueRandom(fn: () => number): void {
   randomFn = fn
+}
+
+/**
+ * Reserve the 拍立淘 session for a login-state clear. Pending jobs stay queued
+ * and run afterwards: clearing storage while a job creates the hidden view
+ * would delete its cookies mid-search.
+ */
+export function beginTaobaoLoginClear(): boolean {
+  if (loginClearing) return false
+  loginClearing = true
+  return true
+}
+
+export function endTaobaoLoginClear(): void {
+  loginClearing = false
+  pump()
+}
+
+export function isTaobaoLoginClearing(): boolean {
+  return loginClearing
 }
 
 async function waitForPause(signal?: AbortSignal): Promise<void> {
@@ -62,7 +84,7 @@ export async function waitForPhaseOneIdle(signal?: AbortSignal): Promise<void> {
 }
 
 function pump(): void {
-  if (active || paused || blocked || pending.length === 0) return
+  if (active || paused || blocked || loginClearing || pending.length === 0) return
   active = true
   const job = pending.shift()!
   activeCatalog = job.catalogNumber ?? null

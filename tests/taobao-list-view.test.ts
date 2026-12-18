@@ -14,7 +14,7 @@ import { registeredHandler } from './helpers/ipc'
 
 const RESULT_URL = 'https://s.taobao.com/search?imgfile=abc&tfsid=xyz&x5secdata=deadbeef'
 
-const { mockGetUrl, mockGetResultPageUrl, mockGetResultPageCatalog, mockSetVisibleRect, mockHideView, mockGoBack, mockIsListViewShown, mockIsViewUrlAllowed, mockQueueState, mockRiskState } = vi.hoisted(() => ({
+const { mockGetUrl, mockGetResultPageUrl, mockGetResultPageCatalog, mockSetVisibleRect, mockHideView, mockGoBack, mockIsListViewShown, mockIsViewUrlAllowed, mockQueueState, mockLoginClearing, mockRiskState } = vi.hoisted(() => ({
   mockGetUrl: vi.fn(() => ''),
   mockGetResultPageUrl: vi.fn(() => null as string | null),
   mockGetResultPageCatalog: vi.fn(() => null as string | null),
@@ -24,6 +24,7 @@ const { mockGetUrl, mockGetResultPageUrl, mockGetResultPageCatalog, mockSetVisib
   mockIsListViewShown: vi.fn(() => false),
   mockIsViewUrlAllowed: vi.fn(() => true),
   mockQueueState: vi.fn(() => ({ pending: 0, active: false, paused: false, phaseOne: 0 })),
+  mockLoginClearing: vi.fn(() => false),
   mockRiskState: vi.fn(() => ({ phase: 'idle', reason: null, catalogNumber: null }))
 }))
 
@@ -40,7 +41,10 @@ vi.mock('../src/main/taobao-search/session-view', () => ({
   hideTaobaoSessionView: mockHideView,
   disposeTaobaoSession: vi.fn()
 }))
-vi.mock('../src/main/taobao-search/queue', () => ({ taobaoQueueState: mockQueueState }))
+vi.mock('../src/main/taobao-search/queue', () => ({
+  taobaoQueueState: mockQueueState,
+  isTaobaoLoginClearing: mockLoginClearing
+}))
 vi.mock('../src/main/taobao-search/risk', () => ({
   cancelTaobaoRisk: vi.fn(() => true),
   getTaobaoRiskState: mockRiskState,
@@ -149,6 +153,7 @@ describe('taobao:list IPC handlers', () => {
     mockIsListViewShown.mockReturnValue(false)
     mockIsViewUrlAllowed.mockReturnValue(true)
     mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    mockLoginClearing.mockReturnValue(false)
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
     registerTaobaoSearchIpc()
   })
@@ -164,6 +169,14 @@ describe('taobao:list IPC handlers', () => {
     mockGetUrl.mockReturnValue(RESULT_URL)
     mockGetResultPageUrl.mockReturnValue(RESULT_URL)
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(true)
+  })
+
+  it('refuses while the login state is being cleared', () => {
+    mockLoginClearing.mockReturnValue(true)
+    expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
+    expect(invoke('taobao:list:back', 'SICP-6480')).toBe('busy')
+    expect(mockSetVisibleRect).not.toHaveBeenCalled()
+    expect(mockGoBack).not.toHaveBeenCalled()
   })
 
   it('refuses when no result page was captured, on a login hop or with invalid bounds', () => {
@@ -251,6 +264,7 @@ describe('taobao:list:back IPC handler', () => {
     mockGoBack.mockReturnValue(true)
     mockIsViewUrlAllowed.mockReturnValue(true)
     mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    mockLoginClearing.mockReturnValue(false)
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
     registerTaobaoSearchIpc()
   })

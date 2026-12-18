@@ -23,6 +23,7 @@ import type {
   ListingNavigateAction,
   ListingActionResult
 } from '../../shared/listing'
+import type { TaobaoLoginClearResult } from '../../shared/taobao-search'
 import type { UpdateState } from '../../shared/updater'
 import type { ImageResolution } from '../../shared/image-resolution'
 import type { ClipboardImageResult } from '../../shared/image'
@@ -94,7 +95,7 @@ export interface IElectronAPI {
   updateSettings: (values: Partial<Settings>) => Promise<void>
   clearSearchCache: () => Promise<void>
   /** Drop the local 拍立淘 login state; refuses while a search/dialog owns the view. */
-  clearTaobaoLoginState: () => Promise<'ok' | 'busy' | 'failed'>
+  clearTaobaoLoginState: () => Promise<TaobaoLoginClearResult>
   exportSettingsBackup: (password: string) => Promise<SettingsTransferResult>
   importSettingsBackup: (password: string) => Promise<SettingsTransferResult>
   getUsdToDisplayRate: (target: DisplayCurrency) => Promise<number>
