@@ -11,9 +11,11 @@ import { TaobaoChallengeError } from './challenge'
  *
  * A verification the user skips (or lets time out) trips a batch-level circuit:
  * every remaining catalog is rejected immediately instead of reopening the
- * login dialog one catalog at a time. Only a new batch resets it.
+ * login dialog one catalog at a time. Only a new batch resets it. The
+ * orchestrator starts a job as soon as a cover is available, so the queue has
+ * no phase-one barrier; jobs still wait for a verification dialog to finish,
+ * for a login-state clear, and for the anti-risk pacing between image searches.
  */
-const PHASE_ONE_MAX_WAIT_MS = 10_000
 
 interface QueueJob<T> {
   run: (signal?: AbortSignal) => Promise<T>
@@ -31,7 +33,6 @@ let blockedMessage = '淘宝搜索需要登录或滑动验证'
 let activeCatalog: string | null = null
 let batchId = 0
 let resumeWaiters: Array<() => void> = []
-let phaseOneCount = 0
 let lastImageSearchAt = 0
 /** True while a login-state clear owns the 拍立淘 session. */
 let loginClearing = false
@@ -69,20 +70,6 @@ async function waitForPause(signal?: AbortSignal): Promise<void> {
   }
 }
 
-/** Chain's official-API text sources should finish first; the wait is bounded. */
-export async function waitForPhaseOneIdle(signal?: AbortSignal): Promise<void> {
-  // A 50-catalog batch keeps three workers cycling through phase one, so an
-  // unbounded wait could starve the serial queue forever. Wait for a quiet
-  // moment, but fall through after a bounded grace period.
-  const deadline = Date.now() + PHASE_ONE_MAX_WAIT_MS
-  while (phaseOneCount > 0 && !blocked && Date.now() < deadline) {
-    await abortableDelay(100, signal)
-  }
-  if (phaseOneCount > 0 && !blocked) {
-    logger.debug('taobao.queue', 'phase-one grace period elapsed', { phaseOne: phaseOneCount })
-  }
-}
-
 function pump(): void {
   if (active || paused || blocked || loginClearing || pending.length === 0) return
   active = true
@@ -93,12 +80,9 @@ function pump(): void {
       throwIfAborted(job.signal)
       await waitForPause(job.signal)
       // The pause can be released by the same verification that tripped the
-      // circuit: reject immediately instead of waiting out the phase-one grace.
+      // circuit: reject immediately instead of starting the job.
       if (blocked) throw new TaobaoChallengeError(blockedMessage)
-      await waitForPhaseOneIdle(job.signal)
       throwIfAborted(job.signal)
-      // A verification may also trip while this job waits for the text sources.
-      if (blocked) throw new TaobaoChallengeError(blockedMessage)
       job.resolve(await job.run(job.signal))
     } catch (err) {
       job.reject(err)
@@ -118,8 +102,8 @@ export function enqueueTaobaoJob<T>(
   throwIfAborted(signal)
   if (blocked) return Promise.reject(new TaobaoChallengeError(blockedMessage))
   // The lock can outlive the clear's 30s reply (a stalled Chromium removal).
-  // Fail fast like a drained batch instead of parking a job that cannot start.
-  if (loginClearing) return Promise.reject(createAbortError())
+  // Fail fast with a readable, never-cached error instead of a bare 'Aborted'.
+  if (loginClearing) return Promise.reject(new Error('正在清除淘宝搜索登录态，请稍后重试'))
   return new Promise<T>((resolve, reject) => {
     pending.push({
       run: run as QueueJob<unknown>['run'],
@@ -132,7 +116,7 @@ export function enqueueTaobaoJob<T>(
   })
 }
 
-/** Random 1.5–3.5s gap between two actual image searches (never before text work). */
+/** Random 1.5–3.5s gap between two actual image searches (not before the first). */
 export async function waitForImageSlot(signal?: AbortSignal): Promise<void> {
   if (lastImageSearchAt === 0) return
   const fraction = Math.min(1, Math.max(0, randomFn()))
@@ -145,9 +129,6 @@ export async function waitForImageSlot(signal?: AbortSignal): Promise<void> {
 export function markImageSearchStarted(): void {
   lastImageSearchAt = Date.now()
 }
-
-export function beginPhaseOne(): void { phaseOneCount++ }
-export function endPhaseOne(): void { phaseOneCount = Math.max(0, phaseOneCount - 1) }
 
 export function pauseTaobaoQueue(): void {
   if (paused) return
@@ -211,6 +192,6 @@ export function beginTaobaoBatch(): void {
   activeCatalog = null
 }
 
-export function taobaoQueueState(): { pending: number; active: boolean; paused: boolean; phaseOne: number } {
-  return { pending: pending.length, active, paused, phaseOne: phaseOneCount }
+export function taobaoQueueState(): { pending: number; active: boolean; paused: boolean } {
+  return { pending: pending.length, active, paused }
 }

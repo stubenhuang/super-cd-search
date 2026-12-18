@@ -10,16 +10,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const {
   mockRunTaobaoSearch,
   mockEnqueueTaobaoJob,
-  mockBeginPhaseOne,
-  mockEndPhaseOne,
-  mockWaitForPhaseOneIdle,
   mockLogger
 } = vi.hoisted(() => ({
   mockRunTaobaoSearch: vi.fn(),
   mockEnqueueTaobaoJob: vi.fn(),
-  mockBeginPhaseOne: vi.fn(),
-  mockEndPhaseOne: vi.fn(),
-  mockWaitForPhaseOneIdle: vi.fn(),
   mockLogger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
 
@@ -28,10 +22,7 @@ vi.mock('../src/main/taobao-search/search', () => ({
   runTaobaoSearch: mockRunTaobaoSearch
 }))
 vi.mock('../src/main/taobao-search/queue', () => ({
-  enqueueTaobaoJob: mockEnqueueTaobaoJob,
-  beginPhaseOne: mockBeginPhaseOne,
-  endPhaseOne: mockEndPhaseOne,
-  waitForPhaseOneIdle: mockWaitForPhaseOneIdle
+  enqueueTaobaoJob: mockEnqueueTaobaoJob
 }))
 vi.mock('../src/main/taobao-search/risk', () => ({
   TaobaoChallengeError: class TaobaoChallengeError extends Error {
@@ -43,7 +34,7 @@ vi.mock('../src/main/taobao-search/risk', () => ({
 }))
 vi.mock('../src/main/logger', () => ({ logger: mockLogger }))
 
-import { queryTaobao, beginPhaseOne, endPhaseOne, waitForPhaseOneIdle } from '../src/main/queries/taobao'
+import { queryTaobao } from '../src/main/queries/taobao'
 import { TAOBAO_CACHE_CONTEXT } from '../src/main/taobao-search/search'
 import {
   TAOBAO_CACHE_CONTEXT as SHARED_CACHE_CONTEXT,
@@ -136,12 +127,6 @@ describe('queryTaobao happy path', () => {
     expect(mockRunTaobaoSearch).not.toHaveBeenCalled()
   })
 
-  it('re-exports the phase-one queue barrier helpers', () => {
-    expect(beginPhaseOne).toBe(mockBeginPhaseOne)
-    expect(endPhaseOne).toBe(mockEndPhaseOne)
-    expect(waitForPhaseOneIdle).toBe(mockWaitForPhaseOneIdle)
-  })
-
   it('does not cache a no-cover placeholder, but still serves a warm found cache', async () => {
     const noCover: QueryResult = {
       platform: 'taobao', name: null, artist: null, priceMin: null, priceMax: null,
@@ -158,15 +143,16 @@ describe('queryTaobao happy path', () => {
     expect(mockEnqueueTaobaoJob).not.toHaveBeenCalled()
   })
 
-  it('contains a malformed raw item as a Taobao error instead of failing the catalog', async () => {
+  it('ignores a malformed raw row and still uses the valid cover', async () => {
     const badChain = [{ ...textResults[1], rawItems: [null] }] as unknown as QueryResult[]
 
     const result = await queryTaobao('CAT-11', badChain)
 
     expect(result.platform).toBe('taobao')
-    expect(result.status).toBe('error')
-    expect(getCachedQueryResult('taobao', 'CAT-11', SHARED_CACHE_CONTEXT)).toBeNull()
-    expect(mockEnqueueTaobaoJob).not.toHaveBeenCalled()
+    expect(result.status).toBe('found')
+    expect(mockEnqueueTaobaoJob).toHaveBeenCalledTimes(1)
+    expect(mockRunTaobaoSearch).toHaveBeenCalledWith(
+      expect.objectContaining({ preferredCoverUrl: 'https://img.discogs.com/photo.jpg' }), undefined)
   })
 })
 

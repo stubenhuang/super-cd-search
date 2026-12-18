@@ -23,7 +23,7 @@ const { mockGetUrl, mockGetResultPageUrl, mockGetResultPageCatalog, mockSetVisib
   mockGoBack: vi.fn(() => true),
   mockIsListViewShown: vi.fn(() => false),
   mockIsViewUrlAllowed: vi.fn(() => true),
-  mockQueueState: vi.fn(() => ({ pending: 0, active: false, paused: false, phaseOne: 0 })),
+  mockQueueState: vi.fn(() => ({ pending: 0, active: false, paused: false })),
   mockLoginClearing: vi.fn(() => false),
   mockRiskState: vi.fn(() => ({ phase: 'idle', reason: null, catalogNumber: null }))
 }))
@@ -152,7 +152,7 @@ describe('taobao:list IPC handlers', () => {
     mockGoBack.mockReturnValue(true)
     mockIsListViewShown.mockReturnValue(false)
     mockIsViewUrlAllowed.mockReturnValue(true)
-    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false })
     mockLoginClearing.mockReturnValue(false)
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
     registerTaobaoSearchIpc()
@@ -209,13 +209,13 @@ describe('taobao:list IPC handlers', () => {
     expect(mockSetVisibleRect).not.toHaveBeenCalled()
   })
 
-  it('does not block on text-source phase one, but blocks on jobs and risk phases', () => {
-    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 3 })
+  it('blocks on jobs and risk phases, not on an idle queue', () => {
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false })
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(true)
     expect(invoke('taobao:list:hide')).toBe(true)
-    mockQueueState.mockReturnValue({ pending: 1, active: false, paused: false, phaseOne: 0 })
+    mockQueueState.mockReturnValue({ pending: 1, active: false, paused: false })
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
-    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false })
     mockRiskState.mockReturnValue({ phase: 'login', reason: 'login', catalogNumber: null })
     expect(invoke('taobao:list:show', 'SICP-6480', bounds)).toBe(false)
   })
@@ -263,7 +263,7 @@ describe('taobao:list:back IPC handler', () => {
     mockIsListViewShown.mockReturnValue(true)
     mockGoBack.mockReturnValue(true)
     mockIsViewUrlAllowed.mockReturnValue(true)
-    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false })
     mockLoginClearing.mockReturnValue(false)
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
     registerTaobaoSearchIpc()
@@ -297,22 +297,22 @@ describe('taobao:list:back IPC handler', () => {
 
   it('reports busy jobs and verification phases', () => {
     for (const queue of [
-      { pending: 0, active: true, paused: false, phaseOne: 0 },
-      { pending: 1, active: false, paused: false, phaseOne: 0 },
-      { pending: 0, active: false, paused: true, phaseOne: 0 }
+      { pending: 0, active: true, paused: false },
+      { pending: 1, active: false, paused: false },
+      { pending: 0, active: false, paused: true }
     ]) {
       mockQueueState.mockReturnValue(queue)
       expect(invoke('SICP-6480')).toBe('busy')
     }
-    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 0 })
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false })
     for (const phase of ['login', 'challenge', 'verifying']) {
       mockRiskState.mockReturnValue({ phase, reason: 'login', catalogNumber: null })
       expect(invoke('SICP-6480')).toBe('busy')
     }
     expect(mockGoBack).not.toHaveBeenCalled()
-    // Text-source phase one does not own the 拍立淘 view.
+    // An idle queue lets the list view step back.
     mockRiskState.mockReturnValue({ phase: 'idle', reason: null, catalogNumber: null })
-    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false, phaseOne: 3 })
+    mockQueueState.mockReturnValue({ pending: 0, active: false, paused: false })
     expect(invoke('SICP-6480')).toBe('ok')
   })
 

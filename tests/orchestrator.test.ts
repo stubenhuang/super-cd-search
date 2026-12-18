@@ -237,7 +237,7 @@ describe('executeBatchQuery', () => {
     // A cancelled batch must not write anything to Feishu (manual 入库 only).
   })
 
-  it('runs Taobao after the phase-two image source and merges results in canonical order', async () => {
+  it('starts the image source and Taobao on the first usable cover and merges in canonical order', async () => {
     const coverUrl = 'https://cover.example/x.jpg'
     const calls: string[] = []
     mockQueryDiscogs.mockImplementation(async () => {
@@ -249,8 +249,9 @@ describe('executeBatchQuery', () => {
 
     const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao', 'xianyu'])
 
-    // Xianyu is the only phase-two actor; Taobao runs after its dispatch settles.
-    expect(calls).toEqual(['discogs', 'xianyu', 'taobao'])
+    // Both image channels start as soon as Discogs supplies a cover. Taobao
+    // enters its serial queue immediately; Xianyu waits for the base64 download.
+    expect(calls).toEqual(['discogs', 'taobao', 'xianyu'])
     expect(mockDownloadImage).toHaveBeenCalledTimes(1)
     expect(mockDownloadImage).toHaveBeenCalledWith(coverUrl, 1000)
     expect(mockQueryXianyu).toHaveBeenCalledWith('X-1', 'BASE64', expect.anything())
@@ -321,7 +322,7 @@ describe('executeBatchQuery', () => {
     expect(results[0].results.find(r => r.platform === 'taobao')).toMatchObject({ status: 'found' })
   })
 
-  it('waits for the phase-two dispatch to settle before starting Taobao', async () => {
+  it('starts Taobao while the image source is still in flight', async () => {
     const coverUrl = 'https://cover.example/x.jpg'
     let resolveXianyu: (value: unknown) => void = () => {}
     mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
@@ -330,7 +331,7 @@ describe('executeBatchQuery', () => {
 
     const promise = executeBatchQuery(['X-1'], ['discogs', 'xianyu', 'taobao'])
     await vi.waitFor(() => expect(mockQueryXianyu).toHaveBeenCalled())
-    expect(mockQueryTaobao).not.toHaveBeenCalled()
+    expect(mockQueryTaobao).toHaveBeenCalledTimes(1)
 
     resolveXianyu(found('xianyu'))
     const results = await promise
@@ -339,24 +340,103 @@ describe('executeBatchQuery', () => {
     expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'xianyu', 'taobao'])
   })
 
-  it('keeps the chain phase-one barrier while the official-API text sources run', async () => {
-    let resolveDiscogs: (value: unknown) => void = () => {}
-    mockQueryDiscogs.mockImplementation(() => new Promise(resolve => { resolveDiscogs = resolve }))
+  it('starts Taobao on the first usable cover without waiting for the other text sources', async () => {
+    const coverUrl = 'https://cover.example/x.jpg'
+    let resolveEbay: (value: unknown) => void = () => {}
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
+    mockQueryEbay.mockImplementation(() => new Promise(resolve => { resolveEbay = resolve }))
 
-    const promise = executeBatchQuery(['X-1'], ['discogs', 'taobao'])
-    await vi.waitFor(() => expect(taobaoQueueState().phaseOne).toBe(1))
-    expect(mockQueryTaobao).not.toHaveBeenCalled()
+    const promise = executeBatchQuery(['X-1'], ['discogs', 'ebay', 'taobao'])
+    await vi.waitFor(() => expect(mockQueryTaobao).toHaveBeenCalled())
+    expect(mockQueryEbay).toHaveBeenCalledTimes(1)
+    // The context is a snapshot of what had arrived when the cover appeared.
+    const [, snapshot] = mockQueryTaobao.mock.calls[0] as unknown as [string, Array<{ platform: string }>, AbortSignal]
+    expect(snapshot.map(r => r.platform)).toEqual(['discogs'])
 
-    resolveDiscogs(found('discogs'))
+    resolveEbay(found('ebay'))
     const results = await promise
+    expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay', 'taobao'])
+  })
 
-    expect(taobaoQueueState().phaseOne).toBe(0)
+  it('starts the image source on the first usable cover without waiting for the other text sources', async () => {
+    const coverUrl = 'https://cover.example/x.jpg'
+    let resolveEbay: (value: unknown) => void = () => {}
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
+    mockQueryEbay.mockImplementation(() => new Promise(resolve => { resolveEbay = resolve }))
+
+    const promise = executeBatchQuery(['X-1'], ['discogs', 'ebay', 'xianyu'])
+    await vi.waitFor(() => expect(mockQueryXianyu).toHaveBeenCalled())
+    expect(mockDownloadImage).toHaveBeenCalledWith(coverUrl, 1000)
+    expect(mockQueryEbay).toHaveBeenCalledTimes(1)
+
+    resolveEbay(found('ebay'))
+    const results = await promise
+    expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'ebay', 'xianyu'])
+  })
+
+  it('starts Taobao on a rawItems cover when no main cover URL is usable', async () => {
+    const rawCover = 'https://img.example/official.jpg'
+    let resolveEbay: (value: unknown) => void = () => {}
+    mockQueryDiscogs.mockResolvedValue({
+      ...found('discogs'), coverUrl: null, rawItems: [{ pic_url: rawCover }]
+    })
+    mockQueryEbay.mockImplementation(() => new Promise(resolve => { resolveEbay = resolve }))
+
+    const promise = executeBatchQuery(['X-1'], ['discogs', 'ebay', 'taobao'])
+    await vi.waitFor(() => expect(mockQueryTaobao).toHaveBeenCalled())
+    const [, snapshot] = mockQueryTaobao.mock.calls[0] as unknown as [string, Array<{ platform: string }>, AbortSignal]
+    expect(snapshot.map(r => r.platform)).toEqual(['discogs'])
+
+    resolveEbay(found('ebay'))
+    await promise
+  })
+
+  it('keeps a text result with malformed raw rows and still starts Taobao', async () => {
+    mockQueryDiscogs.mockResolvedValue({
+      ...found('discogs'), coverUrl: 'https://cover.example/x.jpg', rawItems: [null]
+    })
+
+    const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao'])
+
+    expect(results[0].results.find(r => r.platform === 'discogs')?.status).toBe('found')
     expect(mockQueryTaobao).toHaveBeenCalledTimes(1)
-    expect(results[0].results.map(r => r.platform)).toEqual(['discogs', 'taobao'])
+  })
+
+  it('settles cover-triggered passes when the batch is cancelled', async () => {
+    const coverUrl = 'https://cover.example/x.jpg'
+    let resolveEbay: (value: unknown) => void = () => {}
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
+    mockQueryEbay.mockImplementation(() => new Promise(resolve => { resolveEbay = resolve }))
+    mockQueryTaobao.mockImplementation((_catalog, _context, signal?: AbortSignal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true })
+      }))
+    mockQueryXianyu.mockImplementation((_catalog, _base64, signal?: AbortSignal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true })
+      }))
+
+    const promise = executeBatchQuery(['X-1'], ['discogs', 'ebay', 'taobao', 'xianyu'])
+    await vi.waitFor(() => expect(mockQueryTaobao).toHaveBeenCalled())
+    cancelBatchQuery()
+    // Let the abort-aware passes reject while the text phase is still settling:
+    // their creation-time catch handlers must prevent unhandled rejections.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    resolveEbay(found('ebay'))
+
+    const results = await promise
+    expect(results).toEqual([])
+    expect(taobaoQueueState().pending).toBe(0)
+    expect(sendMock.mock.calls.some(([, data]) => data.event === 'query:batch-cancelled')).toBe(true)
   })
 
   it('merges the Taobao result in canonical PLATFORMS order', async () => {
     mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' })
+    // eBay lands after the cover-triggered channels have already started.
+    mockQueryEbay.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return found('ebay')
+    })
     mockQueryXianyu.mockImplementation(async () => {
       await new Promise(resolve => setTimeout(resolve, 20))
       return found('xianyu')
@@ -367,25 +447,26 @@ describe('executeBatchQuery', () => {
 
     expect(results[0].results.map(r => r.platform)).toEqual(PLATFORMS)
     expect(results[0].results.find(r => r.platform === 'taobao')?.name).toBe('Taobao Listing')
-    // The independent smart-search result is not part of the chain's text results.
+    // The independent smart-search result and later text sources are not part
+    // of the context snapshot taken when the first usable cover appeared.
     expect(mockQueryTaobao).toHaveBeenCalledWith(
-      'X-1', [{ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' }, found('ebay')], expect.anything()
+      'X-1', [{ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' }], expect.anything()
     )
   })
 
-  it('passes every phase-one result to Taobao, including error placeholders', async () => {
+  it('uses the context at cover time and still merges later text errors', async () => {
     mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' })
     mockQueryEbay.mockRejectedValue(new Error('eBay is down'))
 
-    await executeBatchQuery(['X-1'], ['discogs', 'ebay', 'taobao'])
+    const results = await executeBatchQuery(['X-1'], ['discogs', 'ebay', 'taobao'])
 
     const [, textResults] = mockQueryTaobao.mock.calls[0] as unknown as [
       string,
       Array<{ platform: string; status: string; error?: string }>,
       AbortSignal
     ]
-    expect(textResults.map(r => r.platform)).toEqual(['discogs', 'ebay'])
-    expect(textResults.find(r => r.platform === 'ebay'))
+    expect(textResults.map(r => r.platform)).toEqual(['discogs'])
+    expect(results[0].results.find(r => r.platform === 'ebay'))
       .toMatchObject({ status: 'error', error: 'eBay is down' })
   })
 
@@ -496,13 +577,13 @@ describe('executeBatchQuery', () => {
       expect(mockQueryXianyu).toHaveBeenCalledTimes(1)
       expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(0)
       // The smart-search Chrome pool is a separate instance from the local
-      // 拍立淘 WebContentsView, and the pass holds no phase-one barrier.
-      expect(taobaoQueueState().phaseOne).toBe(0)
+      // 拍立淘 WebContentsView; no text-source barrier holds the pass.
+      expect(taobaoQueueState().pending).toBe(0)
 
       resolveSmart(found('smartSearch'))
       const results = await promise
       expect(mockQueryTaobao).toHaveBeenCalledTimes(1)
-      expect(taobaoQueueState().phaseOne).toBe(0)
+      expect(taobaoQueueState().pending).toBe(0)
       expect(results[0].results.map(r => r.platform))
         .toEqual(['discogs', 'smartSearch', 'xianyu', 'taobao'])
       expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(1)
@@ -515,9 +596,9 @@ describe('executeBatchQuery', () => {
       const promise = executeBatchQuery(['X-1'], ['smartSearch'])
       await vi.waitFor(() => expect(mockQuerySmartSearch).toHaveBeenCalled())
 
-      // A live queue job must not wait out the 10s phase-one grace while the
-      // independent pass holds the Chrome pool. vi.waitFor's 1s ceiling makes
-      // a reintroduced barrier fail this case instead of hanging it.
+      // A live queue job must not wait for the independent pass (or any
+      // text-source grace). vi.waitFor's 1s ceiling makes a reintroduced
+      // barrier fail this case instead of hanging it.
       let jobRan = false
       const job = enqueueTaobaoJob(() => { jobRan = true; return Promise.resolve('done') })
       await vi.waitFor(() => expect(jobRan).toBe(true))
@@ -526,17 +607,16 @@ describe('executeBatchQuery', () => {
 
       resolveSmart(found('smartSearch'))
       await promise
-      expect(taobaoQueueState().phaseOne).toBe(0)
+      expect(taobaoQueueState().pending).toBe(0)
     })
 
-    it('leaves the phase-one barrier to the chain while the independent pass runs, then completes once', async () => {
+    it('lets the chain finish while the independent pass runs, then completes once', async () => {
       let resolveSmart: (value: unknown) => void = () => {}
       mockQuerySmartSearch.mockImplementation(() => new Promise(resolve => { resolveSmart = resolve }))
 
       const promise = executeBatchQuery(['X-1'], ['discogs', 'smartSearch'])
       await vi.waitFor(() => expect(mockQuerySmartSearch).toHaveBeenCalled())
-      // An unsettled independent pass must not keep the barrier busy.
-      await vi.waitFor(() => expect(taobaoQueueState().phaseOne).toBe(0))
+      // An unsettled independent pass must not emit COMPLETE early.
       expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(0)
 
       resolveSmart(found('smartSearch'))
@@ -600,7 +680,7 @@ describe('executeBatchQuery', () => {
       resolveSmart(found('smartSearch'))
       await promise
       expect(settled).toBe(true)
-      expect(taobaoQueueState().phaseOne).toBe(0)
+      expect(taobaoQueueState().pending).toBe(0)
       expect(payloads().some(p => p.event === 'query:batch-cancelled')).toBe(true)
     })
 
@@ -610,16 +690,15 @@ describe('executeBatchQuery', () => {
 
       const promise = executeBatchQuery(['X-1'], ['smartSearch'])
       await vi.waitFor(() => expect(mockQuerySmartSearch).toHaveBeenCalled())
-      // The independent pass no longer holds the phase-one barrier, but the
-      // finally block still waits for it before the catalog is discarded.
-      await vi.waitFor(() => expect(taobaoQueueState().phaseOne).toBe(0))
+      // The finally block still waits for the independent pass before the
+      // catalog is discarded.
 
       cancelBatchQuery()
       resolveSmart(found('smartSearch'))
       const results = await promise
 
       expect(results).toEqual([])
-      expect(taobaoQueueState().phaseOne).toBe(0)
+      expect(taobaoQueueState().pending).toBe(0)
       expect(payloads().filter(p => p.event === 'query:complete')).toHaveLength(0)
       expect(payloads().some(p => p.event === 'query:cancelled' && p.platform === 'smartSearch')).toBe(true)
       expect(payloads().some(p => p.event === 'query:batch-cancelled')).toBe(true)

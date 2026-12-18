@@ -7,9 +7,7 @@ import { buildTaobaoSearchContext } from '../taobao-search/context'
 import { TaobaoChallengeError } from '../taobao-search/risk'
 import { TAOBAO_CACHE_CONTEXT, runTaobaoSearch } from '../taobao-search/search'
 import { TAOBAO_NO_COVER_ERROR } from '../../shared/taobao-search'
-import { enqueueTaobaoJob, beginPhaseOne, endPhaseOne, waitForPhaseOneIdle } from '../taobao-search/queue'
-
-export { beginPhaseOne, endPhaseOne, waitForPhaseOneIdle }
+import { enqueueTaobaoJob } from '../taobao-search/queue'
 
 /**
  * Taobao source: local-session 拍立淘 image search. Text-platform results are

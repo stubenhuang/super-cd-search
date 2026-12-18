@@ -13,9 +13,10 @@ export const PLATFORMS: Platform[] = [
 ]
 
 /**
- * Image-driven sources that need the phase-one cover in the second dispatch.
- * Only Xianyu belongs here now: Taobao runs its own serial local-session 拍立淘
- * queue after this phase (see orchestrator / main/taobao-search).
+ * Image-driven sources that need a chain cover. Only Xianyu belongs here now:
+ * Taobao runs its own serial local-session 拍立淘 queue (see orchestrator /
+ * main/taobao-search). Both start as soon as a usable cover arrives from the
+ * chain, not after every text source settles.
  */
 export const IMAGE_PLATFORMS: Platform[] = ['xianyu']
 

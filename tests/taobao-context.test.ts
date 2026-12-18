@@ -92,6 +92,15 @@ describe('resolveTaobaoCover', () => {
       { pic_url: unsafe[6] }]), result(CDJAPAN)])).toBe(CDJAPAN)
   })
 
+  it('ignores malformed raw rows / non-array rawItems without throwing', () => {
+    expect(resolveTaobaoCover([
+      withRawImages([null as never, 42 as never, 'bad' as never, { imageUrl: HMV }])
+    ])).toBe(HMV)
+    expect(resolveTaobaoCover([
+      result(CDJAPAN, { rawItems: { pic_url: HMV } as never })
+    ])).toBe(CDJAPAN)
+  })
+
   it('never mutates the text results', () => {
     const results: QueryResult[] = [result(DISCOGS), withRawImages([{ imageUrl: CDJAPAN }])]
     const snapshot = JSON.parse(JSON.stringify(results)) as QueryResult[]
