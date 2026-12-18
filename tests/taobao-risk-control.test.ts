@@ -573,3 +573,43 @@ describe('recovery and terminal states', () => {
     expect(r.getTaobaoRiskState().phase).toBe('idle')
   })
 })
+
+describe('waitForActiveTaobaoRisk', () => {
+  it('resolves immediately for idle and terminal phases', async () => {
+    const r = await freshRisk()
+    expect(r.isTaobaoVerificationActive()).toBe(false)
+    await expect(r.waitForActiveTaobaoRisk()).resolves.toBeUndefined()
+
+    r.reportTaobaoRisk('slider')
+    r.cancelTaobaoRisk('cancel')
+    expect(r.isTaobaoVerificationActive()).toBe(false)
+    await expect(r.waitForActiveTaobaoRisk()).resolves.toBeUndefined()
+  })
+
+  it('waits for recovery while a dialog owns the hidden view', async () => {
+    const r = await freshRisk()
+    r.registerRiskViewAdapter(adapter())
+    r.reportTaobaoRisk('slider')
+    expect(r.isTaobaoVerificationActive()).toBe(true)
+
+    let settled = false
+    const pending = r.waitForActiveTaobaoRisk().then(() => { settled = true })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    r.reportNormalTaobaoResponse()
+    await vi.advanceTimersByTimeAsync(TAOBAO_RECOVERY_QUIET_MS)
+    await pending
+    expect(settled).toBe(true)
+    expect(r.getTaobaoRiskState().phase).toBe('done')
+  })
+
+  it('rejects when the user skips the dialog', async () => {
+    const r = await freshRisk()
+    r.reportTaobaoRisk('login')
+    const pending = r.waitForActiveTaobaoRisk()
+    const assertion = expect(pending).rejects.toBeInstanceOf(r.TaobaoChallengeError)
+    r.cancelTaobaoRisk('cancel')
+    await assertion
+  })
+})

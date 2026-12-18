@@ -45,11 +45,26 @@ export function cropToSquareJpeg(
   }
 }
 
+/** A dropped TLS socket usually returns no bytes: one extra attempt is enough. */
+const COVER_FETCH_ATTEMPTS = 2
+
 export async function loadTaobaoCover(url: string, signal?: AbortSignal): Promise<InjectionImage | null> {
-  const fetched = await withTimeout(async () => {
-    const image = await fetchImageBuffer(url, false)
-    return image ? cropToSquareJpeg(image.buffer) : null
-  }, 30_000, '淘宝封面下载或预处理超时', signal)
-  if (!fetched) logger.warn('taobao.image', 'no usable cover bytes')
-  return fetched
+  for (let attempt = 0; attempt < COVER_FETCH_ATTEMPTS; attempt++) {
+    const fetched = await withTimeout(async () => {
+      const image = await fetchImageBuffer(url, false)
+      if (!image) return { missing: true, payload: null }
+      return { missing: false, payload: cropToSquareJpeg(image.buffer) }
+    }, 30_000, '淘宝封面下载或预处理超时', signal)
+    if (fetched.payload) return fetched.payload
+    // A downloaded-but-undecodable image is not transient: do not fetch again.
+    if (!fetched.missing) {
+      logger.warn('taobao.image', 'no usable cover bytes')
+      return null
+    }
+    if (attempt + 1 < COVER_FETCH_ATTEMPTS) {
+      logger.warn('taobao.image', 'cover fetch produced no bytes, retrying', { attempt })
+    }
+  }
+  logger.warn('taobao.image', 'no usable cover bytes')
+  return null
 }

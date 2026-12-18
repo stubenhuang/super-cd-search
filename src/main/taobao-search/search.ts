@@ -5,7 +5,10 @@ import { notFound } from '../queries/types'
 import { itemsToQueryResult } from './clean'
 import type { TaobaoSearchContext } from './context'
 import { runImageStage } from './image'
-import { createRiskGuard, TaobaoChallengeError, waitForRiskRecovery } from './risk'
+import {
+  createRiskGuard, isTaobaoVerificationActive, TaobaoChallengeError,
+  waitForActiveTaobaoRisk, waitForRiskRecovery
+} from './risk'
 import { getTaobaoSession } from './session-view'
 
 export { TAOBAO_CACHE_CONTEXT }
@@ -17,7 +20,10 @@ export { TAOBAO_CACHE_CONTEXT }
  *
  * A risk signal (login / slider) fails the in-flight stage. Once the user
  * completes the dialog, the same catalog is retried once: the batch should not
- * force a manual re-run just because Taobao asked for a QR scan.
+ * force a manual re-run just because Taobao asked for a QR scan. A login hop
+ * during ensureReady() has no guard yet, so the wait happens before the stage
+ * too; starting the upload under an open dialog would navigate its QR page
+ * away and leave this catalog with zero rows.
  */
 export async function runTaobaoSearch(
   ctx: TaobaoSearchContext,
@@ -31,6 +37,7 @@ export async function runTaobaoSearch(
   const session = getTaobaoSession()
   await session.ensureReady(signal)
   for (let attempt = 0; attempt < 2; attempt++) {
+    await waitForActiveTaobaoRisk(signal)
     const guard = createRiskGuard()
     let rows
     try {
@@ -52,6 +59,17 @@ export async function runTaobaoSearch(
       throw err
     }
     guard.dispose()
+    // A stage that settled with a dialog still up ran on the login/challenge
+    // page: those rows (or the lack of them) are not this catalog's answer.
+    // Never turn them into a cached not_found; wait for recovery and retry.
+    if (isTaobaoVerificationActive()) {
+      session.disarmCapture()
+      if (attempt === 0) {
+        await waitForRiskRecovery(signal)
+        continue
+      }
+      throw new TaobaoChallengeError()
+    }
     if (rows === null) {
       session.disarmCapture()
       return { ...notFound('taobao'), error: TAOBAO_NO_COVER_ERROR }

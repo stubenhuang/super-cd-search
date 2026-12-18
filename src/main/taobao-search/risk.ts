@@ -154,6 +154,20 @@ export function waitForRiskRecovery(signal?: AbortSignal): Promise<void> {
 
 const TERMINAL_PHASES: readonly TaobaoRiskPhase[] = ['done', 'cancelled', 'timeout']
 
+/** A dialog currently owns the shared hidden view (no 拍立淘 stage may run). */
+export function isTaobaoVerificationActive(): boolean {
+  return state.phase !== 'idle' && !TERMINAL_PHASES.includes(state.phase)
+}
+
+/**
+ * Wait out a dialog raised before a job's guard existed (e.g. a login redirect
+ * during ensureReady()). Terminal phases belong to a finished/previous dialog
+ * and must not reject the fresh attempt.
+ */
+export function waitForActiveTaobaoRisk(signal?: AbortSignal): Promise<void> {
+  return isTaobaoVerificationActive() ? waitForRiskRecovery(signal) : Promise.resolve()
+}
+
 export function getTaobaoRiskState(): TaobaoRiskEvent {
   return { ...state }
 }

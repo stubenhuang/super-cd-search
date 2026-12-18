@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   markImageSearchStarted: vi.fn(),
   loadTaobaoCover: vi.fn(),
   createRiskGuard: vi.fn(),
+  waitForActiveTaobaoRisk: vi.fn(async () => {}),
+  waitForRiskRecovery: vi.fn(async () => {}),
+  isTaobaoVerificationActive: vi.fn(() => false),
   itemsToQueryResult: vi.fn()
 }))
 
@@ -36,6 +39,9 @@ vi.mock('../src/main/taobao-search/image-payload', () => ({
 }))
 vi.mock('../src/main/taobao-search/risk', () => ({
   createRiskGuard: mocks.createRiskGuard,
+  waitForActiveTaobaoRisk: mocks.waitForActiveTaobaoRisk,
+  waitForRiskRecovery: mocks.waitForRiskRecovery,
+  isTaobaoVerificationActive: mocks.isTaobaoVerificationActive,
   TaobaoChallengeError: class extends Error {}
 }))
 vi.mock('../src/main/taobao-search/clean', () => ({
@@ -136,6 +142,32 @@ describe('runTaobaoSearch', () => {
     await runTaobaoSearch(context())
     expect(mocks.waitForImageSlot).toHaveBeenCalledTimes(1)
     expect(mocks.markImageSearchStarted).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits out a login dialog raised before the risk guard exists', async () => {
+    const ctx = context()
+    const result = await runTaobaoSearch(ctx)
+    expect(mocks.waitForActiveTaobaoRisk).toHaveBeenCalledTimes(1)
+    expect(mocks.waitForActiveTaobaoRisk.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.createRiskGuard.mock.invocationCallOrder[0])
+    expect(mocks.navigate).toHaveBeenCalledTimes(1)
+    expect(result).toEqual(foundResult)
+  })
+
+  it('retries instead of caching zero rows from a stage that ran under a dialog', async () => {
+    mocks.isTaobaoVerificationActive.mockReturnValueOnce(true).mockReturnValue(false)
+    const result = await runTaobaoSearch(context())
+    expect(mocks.waitForRiskRecovery).toHaveBeenCalledTimes(1)
+    expect(mocks.navigate).toHaveBeenCalledTimes(2)
+    expect(mocks.itemsToQueryResult).toHaveBeenCalledTimes(1)
+    expect(result).toEqual(foundResult)
+  })
+
+  it('fails as a challenge when both attempts settle under an active dialog', async () => {
+    mocks.isTaobaoVerificationActive.mockReturnValue(true)
+    await expect(runTaobaoSearch(context())).rejects.toBeInstanceOf(Error)
+    expect(mocks.waitForRiskRecovery).toHaveBeenCalledTimes(1)
+    expect(mocks.itemsToQueryResult).not.toHaveBeenCalled()
   })
 })
 

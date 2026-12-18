@@ -157,6 +157,20 @@ describe('loadTaobaoCover', () => {
     expect(await loadTaobaoCover('https://img.example/bad.jpg')).toBeNull()
   })
 
+  it('retries once when a transient fetch returns no bytes', async () => {
+    fakeNativeImage({ width: 1200, height: 800 })
+    mockFetchImageBuffer
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ buffer: Buffer.from('cover'), mimeType: 'image/png' })
+
+    const result = await loadTaobaoCover('https://img.example/flaky.jpg')
+
+    expect(mockFetchImageBuffer).toHaveBeenCalledTimes(2)
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      'taobao.image', 'cover fetch produced no bytes, retrying', { attempt: 0 })
+    expect(result).toEqual({ buffer: Buffer.from('jpeg-bytes'), mimeType: 'image/jpeg' })
+  })
+
   it('enforces the 30s download/preprocess ceiling', async () => {
     vi.useFakeTimers()
     mockFetchImageBuffer.mockImplementation(() => new Promise(() => {}))
