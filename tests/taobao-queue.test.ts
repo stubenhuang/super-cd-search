@@ -360,7 +360,7 @@ describe('batch circuit', () => {
     const q = await freshQueue()
     expect(q.beginTaobaoLoginClear()).toBe(true)
     await expect(q.enqueueTaobaoJob(async () => 'never'))
-      .rejects.toMatchObject({ name: 'AbortError' })
+      .rejects.toMatchObject({ name: 'Error', message: '正在清除淘宝搜索登录态，请稍后重试' })
     expect(q.taobaoQueueState().pending).toBe(0)
     q.endTaobaoLoginClear()
     expect(await q.enqueueTaobaoJob(async () => 'after')).toBe('after')

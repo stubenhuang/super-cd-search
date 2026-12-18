@@ -419,6 +419,9 @@ describe('executeBatchQuery', () => {
     const promise = executeBatchQuery(['X-1'], ['discogs', 'ebay', 'taobao', 'xianyu'])
     await vi.waitFor(() => expect(mockQueryTaobao).toHaveBeenCalled())
     cancelBatchQuery()
+    // Let the abort-aware passes reject while the text phase is still settling:
+    // their creation-time catch handlers must prevent unhandled rejections.
+    await new Promise(resolve => setTimeout(resolve, 20))
     resolveEbay(found('ebay'))
 
     const results = await promise

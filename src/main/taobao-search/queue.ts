@@ -102,8 +102,8 @@ export function enqueueTaobaoJob<T>(
   throwIfAborted(signal)
   if (blocked) return Promise.reject(new TaobaoChallengeError(blockedMessage))
   // The lock can outlive the clear's 30s reply (a stalled Chromium removal).
-  // Fail fast like a drained batch instead of parking a job that cannot start.
-  if (loginClearing) return Promise.reject(createAbortError())
+  // Fail fast with a readable, never-cached error instead of a bare 'Aborted'.
+  if (loginClearing) return Promise.reject(new Error('正在清除淘宝搜索登录态，请稍后重试'))
   return new Promise<T>((resolve, reject) => {
     pending.push({
       run: run as QueueJob<unknown>['run'],

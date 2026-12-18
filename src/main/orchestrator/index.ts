@@ -320,7 +320,11 @@ async function queryAllPlatforms(
     }
 
     const startImagePass = (available: QueryResult[]): void => {
-      if (!passes.image) passes.image = runImagePass(available)
+      if (passes.image) return
+      passes.image = runImagePass(available)
+      // Attach a handler at creation: a cancelled pass can reject long before
+      // the text phase settles and the later allSettled/finally handlers run.
+      void passes.image.catch(() => {})
     }
     const startTaobao = (available: QueryResult[]): void => {
       if (passes.taobao) return
@@ -333,6 +337,7 @@ async function queryAllPlatforms(
         queryOrArchived(catalogNumber, 'taobao', archived,
           () => queryTaobao(catalogNumber, available, signal))
       )
+      void passes.taobao.catch(() => {})
     }
     /** Each channel starts as soon as its own cover resolver accepts a cover. */
     const startOnAvailableCover = (): void => {
