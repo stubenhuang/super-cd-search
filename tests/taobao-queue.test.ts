@@ -395,12 +395,14 @@ describe('batch circuit', () => {
     q.endPhaseOne()
   })
 
-  it('holds 拍立淘 jobs while the login state is being cleared', async () => {
+  it('parks pre-existing jobs during a clear and pumps them after the lock ends', async () => {
     const q = await freshQueue()
-    expect(q.beginTaobaoLoginClear()).toBe(true)
-    expect(q.beginTaobaoLoginClear()).toBe(false)
+    q.pauseTaobaoQueue()
     const run = vi.fn(async () => 'job')
     const job = q.enqueueTaobaoJob(run)
+    expect(q.beginTaobaoLoginClear()).toBe(true)
+    expect(q.beginTaobaoLoginClear()).toBe(false)
+    q.resumeTaobaoQueue()
     await flush()
     expect(run).not.toHaveBeenCalled()
     expect(q.taobaoQueueState().pending).toBe(1)
@@ -409,6 +411,16 @@ describe('batch circuit', () => {
     expect(await job).toBe('job')
     expect(run).toHaveBeenCalledTimes(1)
     expect(q.isTaobaoLoginClearing()).toBe(false)
+  })
+
+  it('rejects new jobs instead of parking them while a clear owns the session', async () => {
+    const q = await freshQueue()
+    expect(q.beginTaobaoLoginClear()).toBe(true)
+    await expect(q.enqueueTaobaoJob(async () => 'never'))
+      .rejects.toMatchObject({ name: 'TaobaoChallengeError', message: '正在清除淘宝搜索登录态' })
+    expect(q.taobaoQueueState().pending).toBe(0)
+    q.endTaobaoLoginClear()
+    expect(await q.enqueueTaobaoJob(async () => 'after')).toBe('after')
   })
 
   it('advances the batch generation and clears the stale catalog', async () => {

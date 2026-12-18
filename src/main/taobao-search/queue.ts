@@ -117,6 +117,9 @@ export function enqueueTaobaoJob<T>(
 ): Promise<T> {
   throwIfAborted(signal)
   if (blocked) return Promise.reject(new TaobaoChallengeError(blockedMessage))
+  // The lock can outlive the clear's 30s reply (a stalled Chromium removal).
+  // Reject immediately instead of parking a job that no batch can drain.
+  if (loginClearing) return Promise.reject(new TaobaoChallengeError('正在清除淘宝搜索登录态'))
   return new Promise<T>((resolve, reject) => {
     pending.push({
       run: run as QueueJob<unknown>['run'],

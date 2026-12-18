@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const {
   mockBroadcast, mockSetOverlay, mockPause, mockResume, mockBlock,
-  mockIsBlocked, mockCurrentCatalog, mockBatchId, mockLogger
+  mockIsBlocked, mockIsClearing, mockCurrentCatalog, mockBatchId, mockLogger
 } = vi.hoisted(() => ({
   mockBroadcast: vi.fn(),
   mockSetOverlay: vi.fn(() => false),
@@ -16,6 +16,7 @@ const {
   mockResume: vi.fn(),
   mockBlock: vi.fn(),
   mockIsBlocked: vi.fn(() => false),
+  mockIsClearing: vi.fn(() => false),
   mockCurrentCatalog: vi.fn(() => null),
   mockBatchId: vi.fn(() => 0),
   mockLogger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -28,6 +29,7 @@ vi.mock('../src/main/taobao-search/queue', () => ({
   resumeTaobaoQueue: mockResume,
   blockTaobaoQueue: mockBlock,
   isTaobaoQueueBlocked: mockIsBlocked,
+  isTaobaoLoginClearing: mockIsClearing,
   currentTaobaoCatalog: mockCurrentCatalog,
   taobaoBatchId: mockBatchId
 }))
@@ -59,6 +61,7 @@ const BOUNDS = { x: 10, y: 20, width: 320, height: 240 }
 beforeEach(() => {
   vi.clearAllMocks()
   mockIsBlocked.mockReturnValue(false)
+  mockIsClearing.mockReturnValue(false)
   mockCurrentCatalog.mockReturnValue(null)
   mockBatchId.mockReturnValue(0)
   vi.useFakeTimers()
@@ -69,6 +72,17 @@ afterEach(() => {
 })
 
 describe('reportTaobaoRisk', () => {
+  it('ignores late signals from the disposed view while the login clear owns the session', async () => {
+    mockIsClearing.mockReturnValue(true)
+    const r = await freshRisk()
+    r.registerRiskViewAdapter(adapter())
+    r.reportTaobaoRisk('login', { url: 'https://login.taobao.com/member/login.jhtml' })
+    expect(r.getTaobaoRiskState().phase).toBe('idle')
+    expect(mockBroadcast).not.toHaveBeenCalled()
+    expect(mockPause).not.toHaveBeenCalled()
+    expect(mockSetOverlay).not.toHaveBeenCalled()
+  })
+
   it('opens the login dialog, pauses the queue and rejects the active guard', async () => {
     const r = await freshRisk()
     const view = adapter()

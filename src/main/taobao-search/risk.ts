@@ -15,6 +15,7 @@ import { setListingOverlayReason } from '../listing/browser-shell'
 import {
   blockTaobaoQueue,
   currentTaobaoCatalog,
+  isTaobaoLoginClearing,
   isTaobaoQueueBlocked,
   pauseTaobaoQueue,
   resumeTaobaoQueue,
@@ -177,6 +178,13 @@ export function setTaobaoRiskBounds(value: unknown): boolean {
 }
 
 export function reportTaobaoRisk(kind: RiskKind, meta?: { url?: string; catalogNumber?: string | null }): void {
+  // The disposed hidden view can emit late navigation/CDP signals after a
+  // login-state clear. Its adapter is gone, so a dialog would have a blank
+  // QR/slider slot and would pause the queue for the whole timeout window.
+  if (isTaobaoLoginClearing()) {
+    logger.debug('taobao.risk', 'risk signal ignored during login clear', { kind })
+    return
+  }
   // The hidden view can keep emitting navigation/response signals after a
   // skipped verification. A terminal phase would otherwise reopen the dialog.
   if (isTaobaoQueueBlocked()) {

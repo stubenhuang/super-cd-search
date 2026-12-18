@@ -166,7 +166,7 @@ export const zh = {
   'taobaoLogin.clear': '清除淘宝搜索登录态',
   'taobaoLogin.clearing': '正在清除…',
   'taobaoLogin.cleared': '已清除淘宝搜索登录态',
-  'taobaoLogin.busy': '淘宝搜索或验证正在进行，请稍后重试',
+  'taobaoLogin.busy': '淘宝会话正忙，请关闭列表页或等待搜索、验证、清除完成后重试',
   'taobaoLogin.clearFailed': '清除淘宝搜索登录态失败',
 
   // LLM

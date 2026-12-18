@@ -8,7 +8,7 @@ import { getTaobaoRiskState } from './risk'
 import { disposeTaobaoSession, isTaobaoSessionViewShown } from './session-view'
 
 const TAG = 'taobao.login'
-/** Hard bound for the whole clear AND the session lock, not just the IPC reply. */
+/** Bounds the IPC reply; the session lock is bound to the storage clear itself. */
 const CLEAR_TIMEOUT_MS = 30_000
 const ACTIVE_RISK_PHASES = ['login', 'challenge', 'verifying']
 
@@ -28,9 +28,11 @@ function sessionInUse(): boolean {
  * would leave a logged-in page behind. The next search recreates the view and
  * asks for a QR login again.
  *
- * The queue is locked for the whole clear: a batch that is still in its text
- * sources may enqueue a 拍立淘 job at any moment, and clearStorageData() must
- * never delete cookies out from under a freshly created view.
+ * The queue is locked until clearStorageData() settles: a batch still in its
+ * text sources may enqueue a 拍立淘 job at any moment, and the removal must
+ * never delete cookies out from under a freshly created view. New jobs are
+ * rejected (not parked) while locked, so even a stalled Chromium removal
+ * cannot hang a batch; the reply has its own 30s bound.
  */
 export async function clearTaobaoLoginState(): Promise<TaobaoLoginClearResult> {
   if (sessionInUse()) {
@@ -41,28 +43,27 @@ export async function clearTaobaoLoginState(): Promise<TaobaoLoginClearResult> {
     logger.debug(TAG, 'login clear refused while another clear owns the session')
     return 'busy'
   }
+  let storageClear: Promise<void> | null = null
   try {
     disposeTaobaoSession()
     const ses = session.fromPartition(TAOBAO_SEARCH_PARTITION)
-    await withTimeout(async () => {
-      // No options: clear all storage types (cookies, localstorage, indexdb,
-      // serviceworkers, ...) and quotas on this partition only.
-      await ses.clearStorageData()
-      // Authenticated Taobao HTML/JS can survive in the HTTP cache. This is
-      // best effort: a cache failure must not claim the login state remained.
-      await ses.clearCache().catch(err =>
-        logger.warn(TAG, 'taobao HTTP cache clear failed', { error: errorMessage(err) }))
-    }, CLEAR_TIMEOUT_MS, '清除淘宝登录态超时')
+    // No options: clear all storage types (cookies, localstorage, indexdb,
+    // serviceworkers, ...) and quotas on this partition only.
+    storageClear = ses.clearStorageData()
+    await withTimeout(() => storageClear!, CLEAR_TIMEOUT_MS, '清除淘宝登录态超时')
+    // Authenticated Taobao HTML/JS can survive in the HTTP cache. Fire and
+    // forget: a stuck/failed cache cleanup is not a failed login clear and
+    // must never block the reply or fail held jobs.
+    void ses.clearCache().catch(err =>
+      logger.warn(TAG, 'taobao HTTP cache clear failed', { error: errorMessage(err) }))
     logger.info(TAG, 'taobao search login state cleared', { partition: TAOBAO_SEARCH_PARTITION })
     return 'ok'
   } catch (err) {
     logger.warn(TAG, 'failed to clear taobao login state', { error: errorMessage(err) })
-    // A timed-out Chromium removal may still be in flight. Drop the jobs held
-    // by the lock so their batch fails fast instead of hanging, and the lock
-    // never wedges the queue (the watchdog above bounds both).
     drainTaobaoQueue('login-clear-failed')
     return 'failed'
   } finally {
-    endTaobaoLoginClear()
+    if (storageClear) void storageClear.catch(() => {}).finally(endTaobaoLoginClear)
+    else endTaobaoLoginClear()
   }
 }
