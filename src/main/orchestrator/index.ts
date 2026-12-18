@@ -244,9 +244,13 @@ async function queryAllPlatforms(
     })
     : Promise.resolve([])
 
-  // Any early exit (abort / unexpected failure) must still settle the pass:
-  // otherwise an orphaned smart search keeps the Chrome pool busy after this
-  // catalog has already been discarded.
+  // Declared outside the try so an early exit (abort / unexpected failure) can
+  // still settle cover-triggered passes and avoid unobserved rejections.
+  const passes: { image?: Promise<QueryResult[]>; taobao?: Promise<QueryResult> } = {}
+
+  // Any early exit must still settle every launched pass: otherwise an
+  // orphaned smart search / 拍立淘 job keeps its pool busy after this catalog
+  // has already been discarded.
   try {
     // Phase one: the chain's official-API channels run concurrently, bounded by
     // the per-domain throttles. Each result is recorded as it lands so the
@@ -256,9 +260,6 @@ async function queryAllPlatforms(
     const availableText = (): QueryResult[] =>
       enabledText.map(({ name }) => textByPlatform.get(name))
         .filter((result): result is QueryResult => result !== undefined)
-
-    // Object fields (not locals) so closure assignments are visible here.
-    const passes: { image?: Promise<QueryResult[]>; taobao?: Promise<QueryResult> } = {}
 
     /**
      * Phase two: the remaining image-driven actor needs the cover from the
@@ -337,8 +338,16 @@ async function queryAllPlatforms(
     const startOnAvailableCover = (): void => {
       if (signal.aborted) return
       const available = availableText()
-      if (enabledImages.length > 0 && resolveImageSearchCover(available)) startImagePass(available)
-      if (enabledPlatforms.includes('taobao') && resolveTaobaoCover(available)) startTaobao(available)
+      try {
+        if (enabledImages.length > 0 && resolveImageSearchCover(available)) startImagePass(available)
+        if (enabledPlatforms.includes('taobao') && resolveTaobaoCover(available)) startTaobao(available)
+      } catch (err) {
+        // A malformed cached row must not turn a successful text result into an
+        // error placeholder; the fallback starts both passes at phase-one end.
+        logger.warn('orchestrator', 'early cover trigger failed', {
+          catalogNumber, error: errorMessage(err)
+        })
+      }
     }
 
     const settled = await Promise.allSettled(
@@ -359,8 +368,8 @@ async function queryAllPlatforms(
 
     const textResults = settledResults(enabledText, settled)
 
-    // Channels without an early cover still need their short-circuit or
-    // placeholder result, so start them once on the complete phase-one set.
+    // Guarded starters fill in channels that never got an early cover with
+    // their short-circuit or placeholder result (and archived hits).
     if (enabledImages.length > 0 && !signal.aborted) startImagePass(textResults)
     if (enabledPlatforms.includes('taobao') && !signal.aborted) startTaobao(textResults)
 
@@ -369,8 +378,21 @@ async function queryAllPlatforms(
     // separate instance, so that independent pass runs alongside everything
     // here; all passes settle before COMPLETE and the canonical merge.
     const phaseTwoResults: QueryResult[] = []
-    if (passes.image) phaseTwoResults.push(...await passes.image)
-    if (passes.taobao) phaseTwoResults.push(await passes.taobao)
+    const [imageOutcome, taobaoOutcome] = await Promise.allSettled([
+      passes.image ?? Promise.resolve([]),
+      passes.taobao ?? Promise.resolve(null)
+    ])
+    if (imageOutcome.status === 'fulfilled') phaseTwoResults.push(...imageOutcome.value)
+    else if (!signal.aborted) {
+      // runImagePass contains every channel's error; a rejection here means an
+      // unexpected failure before its entries existed, so keep the grid honest.
+      phaseTwoResults.push(...enabledImages.map(name => queryError(name, errorMessage(imageOutcome.reason))))
+    }
+    if (taobaoOutcome.status === 'fulfilled') {
+      if (taobaoOutcome.value) phaseTwoResults.push(taobaoOutcome.value)
+    } else if (!signal.aborted) {
+      phaseTwoResults.push(queryError('taobao', errorMessage(taobaoOutcome.reason)))
+    }
 
     const independentResults = await independentPromise
     if (signal.aborted) {
@@ -397,7 +419,9 @@ async function queryAllPlatforms(
 
     return results
   } finally {
-    await independentPromise
+    // Settle every launched pass on abort/early exit too: cover-triggered
+    // passes reject with 'Aborted' and must never surface unobserved.
+    await Promise.allSettled([independentPromise, passes.image, passes.taobao])
   }
 }
 

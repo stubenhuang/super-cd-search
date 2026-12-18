@@ -31,6 +31,7 @@ export function resolveTaobaoCover(textResults: readonly QueryResult[]): string 
     const urls: string[] = []
     if (result.coverUrl) urls.push(result.coverUrl)
     for (const row of result.rawItems ?? []) {
+      if (!row || typeof row !== 'object') continue
       for (const key of RAW_IMAGE_KEYS) {
         const value = row[key]
         if (typeof value === 'string' && value) urls.push(value)

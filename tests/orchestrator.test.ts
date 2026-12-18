@@ -391,6 +391,42 @@ describe('executeBatchQuery', () => {
     await promise
   })
 
+  it('keeps a text result with malformed raw rows and still starts Taobao', async () => {
+    mockQueryDiscogs.mockResolvedValue({
+      ...found('discogs'), coverUrl: 'https://cover.example/x.jpg', rawItems: [null]
+    })
+
+    const results = await executeBatchQuery(['X-1'], ['discogs', 'taobao'])
+
+    expect(results[0].results.find(r => r.platform === 'discogs')?.status).toBe('found')
+    expect(mockQueryTaobao).toHaveBeenCalledTimes(1)
+  })
+
+  it('settles cover-triggered passes when the batch is cancelled', async () => {
+    const coverUrl = 'https://cover.example/x.jpg'
+    let resolveEbay: (value: unknown) => void = () => {}
+    mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl })
+    mockQueryEbay.mockImplementation(() => new Promise(resolve => { resolveEbay = resolve }))
+    mockQueryTaobao.mockImplementation((_catalog, _context, signal?: AbortSignal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true })
+      }))
+    mockQueryXianyu.mockImplementation((_catalog, _base64, signal?: AbortSignal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true })
+      }))
+
+    const promise = executeBatchQuery(['X-1'], ['discogs', 'ebay', 'taobao', 'xianyu'])
+    await vi.waitFor(() => expect(mockQueryTaobao).toHaveBeenCalled())
+    cancelBatchQuery()
+    resolveEbay(found('ebay'))
+
+    const results = await promise
+    expect(results).toEqual([])
+    expect(taobaoQueueState().pending).toBe(0)
+    expect(sendMock.mock.calls.some(([, data]) => data.event === 'query:batch-cancelled')).toBe(true)
+  })
+
   it('merges the Taobao result in canonical PLATFORMS order', async () => {
     mockQueryDiscogs.mockResolvedValue({ ...found('discogs'), coverUrl: 'https://cover.example/x.jpg' })
     // eBay lands after the cover-triggered channels have already started.

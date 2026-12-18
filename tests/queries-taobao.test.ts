@@ -143,15 +143,16 @@ describe('queryTaobao happy path', () => {
     expect(mockEnqueueTaobaoJob).not.toHaveBeenCalled()
   })
 
-  it('contains a malformed raw item as a Taobao error instead of failing the catalog', async () => {
+  it('ignores a malformed raw row and still uses the valid cover', async () => {
     const badChain = [{ ...textResults[1], rawItems: [null] }] as unknown as QueryResult[]
 
     const result = await queryTaobao('CAT-11', badChain)
 
     expect(result.platform).toBe('taobao')
-    expect(result.status).toBe('error')
-    expect(getCachedQueryResult('taobao', 'CAT-11', SHARED_CACHE_CONTEXT)).toBeNull()
-    expect(mockEnqueueTaobaoJob).not.toHaveBeenCalled()
+    expect(result.status).toBe('found')
+    expect(mockEnqueueTaobaoJob).toHaveBeenCalledTimes(1)
+    expect(mockRunTaobaoSearch).toHaveBeenCalledWith(
+      expect.objectContaining({ preferredCoverUrl: 'https://img.discogs.com/photo.jpg' }), undefined)
   })
 })
 

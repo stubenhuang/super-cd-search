@@ -13,7 +13,8 @@ import { TaobaoChallengeError } from './challenge'
  * every remaining catalog is rejected immediately instead of reopening the
  * login dialog one catalog at a time. Only a new batch resets it. The
  * orchestrator starts a job as soon as a cover is available, so the queue has
- * no phase-one barrier; only the anti-risk pacing between image searches waits.
+ * no phase-one barrier; jobs still wait for a verification dialog to finish,
+ * for a login-state clear, and for the anti-risk pacing between image searches.
  */
 
 interface QueueJob<T> {
@@ -115,7 +116,7 @@ export function enqueueTaobaoJob<T>(
   })
 }
 
-/** Random 1.5–3.5s gap between two actual image searches (never before text work). */
+/** Random 1.5–3.5s gap between two actual image searches (not before the first). */
 export async function waitForImageSlot(signal?: AbortSignal): Promise<void> {
   if (lastImageSearchAt === 0) return
   const fraction = Math.min(1, Math.max(0, randomFn()))
