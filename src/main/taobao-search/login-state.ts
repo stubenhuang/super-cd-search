@@ -19,8 +19,8 @@ const ACTIVE_RISK_PHASES = ['login', 'challenge', 'verifying']
 /** A live search, verification dialog or list page owns the hidden view. */
 function sessionInUse(): boolean {
   const queue = taobaoQueueState()
-  // phaseOne only counts the chain's official-API text sources; it never owns
-  // the 拍立淘 view, so it must not refuse a clear (see taobaoSessionBusy()).
+  // Only jobs that own (or are waiting for) the hidden view refuse a clear;
+  // the official-API text sources never touch the 拍立淘 view.
   return queue.active || queue.pending > 0 || queue.paused ||
     ACTIVE_RISK_PHASES.includes(getTaobaoRiskState().phase) || isTaobaoSessionViewShown()
 }

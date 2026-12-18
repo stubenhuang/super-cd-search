@@ -8,7 +8,7 @@ import { registeredHandler } from './helpers/ipc'
 const { mockQueueState, mockRiskState, mockDispose, mockShown, clearingFlag, mockBeginClear, mockEndClear, mockIsClearing, mockDrainQueue } = vi.hoisted(() => {
   const flag = { value: false }
   return {
-    mockQueueState: vi.fn(() => ({ pending: 0, active: false, paused: false, phaseOne: 0 })),
+    mockQueueState: vi.fn(() => ({ pending: 0, active: false, paused: false })),
     mockRiskState: vi.fn(() => ({ phase: 'idle', reason: null, catalogNumber: null })),
     mockDispose: vi.fn(),
     mockShown: vi.fn(() => false),
@@ -48,7 +48,7 @@ const ses = session.fromPartition('app-proxy', { cache: false }) as unknown as {
   clearStorageData: ReturnType<typeof vi.fn>
   clearCache: ReturnType<typeof vi.fn>
 }
-const IDLE_QUEUE = { pending: 0, active: false, paused: false, phaseOne: 0 }
+const IDLE_QUEUE = { pending: 0, active: false, paused: false }
 
 /** The lock is released from both removals' finally chain on later microtasks. */
 async function flush(): Promise<void> {
@@ -83,12 +83,6 @@ describe('拍立淘 login state clear', () => {
     await flush()
     expect(mockEndClear).toHaveBeenCalledTimes(1)
     expect(clearingFlag.value).toBe(false)
-  })
-
-  it('allows phase-one text sources, which never own the hidden view', async () => {
-    mockQueueState.mockReturnValue({ ...IDLE_QUEUE, phaseOne: 3 })
-    expect(await clearTaobaoLoginState()).toBe('ok')
-    expect(ses.clearStorageData).toHaveBeenCalledTimes(1)
   })
 
   it.each([

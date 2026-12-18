@@ -3,6 +3,7 @@ import { queryEbay } from '../queries/ebay'
 import { querySmartSearch } from '../queries/smart-search'
 import { queryXianyu } from '../queries/xianyu'
 import { queryTaobao } from '../queries/taobao'
+import { resolveTaobaoCover } from '../taobao-search/context'
 import { notFound, queryError } from '../queries/types'
 import { errorMessage, normalizeCatalogNumber } from '../../shared/utils'
 import { PLATFORMS, IMAGE_PLATFORMS, DEFAULT_SEARCH_PLATFORMS } from '../../shared/platforms'
@@ -14,7 +15,7 @@ import { downloadImage } from '../image'
 import { broadcastToWindows } from '../window-broadcast'
 import { loadArchivedFoundResults } from '../feishu/archived'
 import { getSetting } from '../settings'
-import { beginPhaseOne, beginTaobaoBatch, drainTaobaoQueue, endPhaseOne } from '../taobao-search/queue'
+import { beginTaobaoBatch, drainTaobaoQueue } from '../taobao-search/queue'
 import { onTaobaoBatchEnd, onTaobaoBatchStart } from '../taobao-search/risk'
 import { isPrivateNetworkUrl, isSafeExternalUrl } from '../security/urls'
 import type { QueryResult, BatchQueryProgress, BatchQueryResult, Platform } from '../../shared/types'
@@ -248,35 +249,27 @@ async function queryAllPlatforms(
   // catalog has already been discarded.
   try {
     // Phase one: the chain's official-API channels run concurrently, bounded by
-    // the per-domain throttles. Smart search is no longer a phase-one channel.
-    beginPhaseOne()
-    let settled: PromiseSettledResult<QueryResult>[]
-    try {
-      settled = await Promise.allSettled(
-        enabledText.map(({ name, query }) =>
-          runPlatformQuery(catalogNumber, signal, name, queryOrArchived(catalogNumber, name, archived, query))
-        )
-      )
-    } finally {
-      endPhaseOne()
-    }
+    // the per-domain throttles. Each result is recorded as it lands so the
+    // image-driven channels can start on the FIRST usable cover instead of
+    // waiting for every text source. Smart search is not a phase-one channel.
+    const textByPlatform = new Map<Platform, QueryResult>()
+    const availableText = (): QueryResult[] =>
+      enabledText.map(({ name }) => textByPlatform.get(name))
+        .filter((result): result is QueryResult => result !== undefined)
 
-    if (signal.aborted) {
-      logger.debug('orchestrator', 'query all platforms aborted', { catalogNumber, durationMs: Date.now() - catalogStartedAt })
-      throw new Error('Aborted')
-    }
+    // Object fields (not locals) so closure assignments are visible here.
+    const passes: { image?: Promise<QueryResult[]>; taobao?: Promise<QueryResult> } = {}
 
-    const textResults = settledResults(enabledText, settled)
-
-    // Phase two: the remaining image-driven actor needs the cover from phase one
-    // (only the chain's text results, which may themselves be archived). It runs
-    // abort-aware. A channel already found in Feishu skips its prerequisite
-    // entirely; a missing prerequisite produces an uncached not_found so a
-    // transient gap never sticks.
-    let phaseTwoResults: QueryResult[] = []
-    if (enabledImages.length > 0 && !signal.aborted) {
+    /**
+     * Phase two: the remaining image-driven actor needs the cover from the
+     * chain's text results (which may themselves be archived). A channel
+     * already found in Feishu skips its prerequisite entirely; a missing
+     * prerequisite produces an uncached not_found so a transient gap never
+     * sticks. Every placeholder still goes through runPlatformQuery.
+     */
+    const runImagePass = async (available: QueryResult[]): Promise<QueryResult[]> => {
       const pending = enabledImages.filter(name => !archived.has(name))
-      const coverUrl = pending.length > 0 ? resolveImageSearchCover(textResults) : null
+      const coverUrl = pending.length > 0 ? resolveImageSearchCover(available) : null
       const needBase64 = pending.some(name => NEEDS_COVER_BASE64.includes(name))
       // A failed download is equivalent to the documented null return: the
       // short-circuit path runs and this catalog still completes.
@@ -296,13 +289,9 @@ async function queryAllPlatforms(
       for (const name of enabledImages) {
         const hit = archived.get(name)
         if (hit) {
-          // Still routed through runPlatformQuery so the UI gets progress events.
           entries.push({ name, query: () => Promise.resolve(hit) })
           continue
         }
-        // Every placeholder goes through the same wrapper as a real query, so a
-        // short-circuited channel still emits progress/result instead of hanging
-        // in the progress grid until the whole batch returns.
         const shortCircuit = (error: string) => {
           entries.push({ name, query: () => Promise.resolve({ ...notFound(name), error }) })
         }
@@ -320,36 +309,68 @@ async function queryAllPlatforms(
           continue
         }
         const url = coverUrl
-        entries.push({ name, query: () => query(catalogNumber, url, imageBase64, signal, textResults) })
+        entries.push({ name, query: () => query(catalogNumber, url, imageBase64, signal, available) })
       }
 
-      const settled = await Promise.allSettled(
+      const imageSettled = await Promise.allSettled(
         entries.map(({ name, query }) => runPlatformQuery(catalogNumber, signal, name, query))
       )
-      phaseTwoResults.push(...settledResults(entries, settled))
+      return settledResults(entries, imageSettled)
     }
 
-    // Taobao runs after the actor phase through its own global serial queue (see
-    // main/taobao-search/queue.ts): one hidden WebContentsView, random pacing and
-    // a bounded best-effort wait for the chain's official-API text sources (the
-    // only phase-one barrier owner). The smart-search Chrome pool is a separate
-    // instance, so this runs alongside that channel; its result is still merged
-    // before COMPLETE. It consumes only the chain's phase-one results. Archived
-    // results still skip it.
-    if (enabledPlatforms.includes('taobao') && !signal.aborted) {
-      // The chain's text results are the only Taobao context input. A missing
-      // cover is handled inside queryTaobao (uncached placeholder), so a warm
-      // cache hit is still reused and one malformed raw item cannot drop the
-      // whole catalog.
-      const taobao = await runPlatformQuery(
-        catalogNumber,
-        signal,
-        'taobao',
-        queryOrArchived(catalogNumber, 'taobao', archived,
-          () => queryTaobao(catalogNumber, textResults, signal))
-      )
-      phaseTwoResults.push(taobao)
+    const startImagePass = (available: QueryResult[]): void => {
+      if (!passes.image) passes.image = runImagePass(available)
     }
+    const startTaobao = (available: QueryResult[]): void => {
+      if (passes.taobao) return
+      // A missing cover is handled inside queryTaobao (uncached placeholder),
+      // so a warm cache hit is still reused and one malformed raw item cannot
+      // drop the whole catalog. The context is the snapshot of text results
+      // available at trigger time; later sources are not awaited.
+      passes.taobao = runPlatformQuery(
+        catalogNumber, signal, 'taobao',
+        queryOrArchived(catalogNumber, 'taobao', archived,
+          () => queryTaobao(catalogNumber, available, signal))
+      )
+    }
+    /** Each channel starts as soon as its own cover resolver accepts a cover. */
+    const startOnAvailableCover = (): void => {
+      if (signal.aborted) return
+      const available = availableText()
+      if (enabledImages.length > 0 && resolveImageSearchCover(available)) startImagePass(available)
+      if (enabledPlatforms.includes('taobao') && resolveTaobaoCover(available)) startTaobao(available)
+    }
+
+    const settled = await Promise.allSettled(
+      enabledText.map(({ name, query }) =>
+        runPlatformQuery(catalogNumber, signal, name, queryOrArchived(catalogNumber, name, archived, query))
+          .then(result => {
+            textByPlatform.set(name, result)
+            startOnAvailableCover()
+            return result
+          })
+      )
+    )
+
+    if (signal.aborted) {
+      logger.debug('orchestrator', 'query all platforms aborted', { catalogNumber, durationMs: Date.now() - catalogStartedAt })
+      throw new Error('Aborted')
+    }
+
+    const textResults = settledResults(enabledText, settled)
+
+    // Channels without an early cover still need their short-circuit or
+    // placeholder result, so start them once on the complete phase-one set.
+    if (enabledImages.length > 0 && !signal.aborted) startImagePass(textResults)
+    if (enabledPlatforms.includes('taobao') && !signal.aborted) startTaobao(textResults)
+
+    // Taobao goes through its own global serial queue (one hidden
+    // WebContentsView, random pacing). The smart-search Chrome pool is a
+    // separate instance, so that independent pass runs alongside everything
+    // here; all passes settle before COMPLETE and the canonical merge.
+    const phaseTwoResults: QueryResult[] = []
+    if (passes.image) phaseTwoResults.push(...await passes.image)
+    if (passes.taobao) phaseTwoResults.push(await passes.taobao)
 
     const independentResults = await independentPromise
     if (signal.aborted) {
