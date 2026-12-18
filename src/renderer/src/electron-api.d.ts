@@ -93,6 +93,8 @@ export interface IElectronAPI {
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => Promise<void>
   updateSettings: (values: Partial<Settings>) => Promise<void>
   clearSearchCache: () => Promise<void>
+  /** Drop the local 拍立淘 login state; refuses while a search/dialog owns the view. */
+  clearTaobaoLoginState: () => Promise<'ok' | 'busy' | 'failed'>
   exportSettingsBackup: (password: string) => Promise<SettingsTransferResult>
   importSettingsBackup: (password: string) => Promise<SettingsTransferResult>
   getUsdToDisplayRate: (target: DisplayCurrency) => Promise<number>

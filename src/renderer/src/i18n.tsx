@@ -160,6 +160,15 @@ export const zh = {
   'cache.cleared': '已清空搜索缓存',
   'cache.clearFailed': '清空缓存失败',
 
+  // Taobao search login state (shown in the "关于" section)
+  'taobaoLogin.label': '淘宝搜索登录态',
+  'taobaoLogin.desc': '清除本地保存的淘宝登录 Cookie 与页面数据，下次淘宝搜索需要重新扫码登录；不影响已缓存的搜索结果。',
+  'taobaoLogin.clear': '清除淘宝搜索登录态',
+  'taobaoLogin.clearing': '正在清除…',
+  'taobaoLogin.cleared': '已清除淘宝搜索登录态',
+  'taobaoLogin.busy': '淘宝搜索或验证正在进行，请稍后重试',
+  'taobaoLogin.clearFailed': '清除淘宝搜索登录态失败',
+
   // LLM
   'llm.desc': '「智能搜索」渠道固定使用腾讯云 TokenHub 广州站与 hy4-flash 解析被勾选网页的结果，并拉取高置信结果的商品详情页；整段检索只用一个可配置的总超时。现有 5 个可勾选网页：2 个走 Chrome 渲染 + LLM 解析（CDJapan 另会先尝试 /product/<目录号> 直达），3 个走纯 HTTP 确定性解析（Neowing 商品页直达、经 Jina Reader 转发的 Yahoo! JAPAN 精确摘要、NDL Search 书目）。',
   'llm.apiKey': 'API Key',

@@ -740,6 +740,8 @@ try {
   await window.waitForTimeout(200)
   check('关于分区提供清空搜索缓存按钮',
     (await window.locator('[data-field="about-cache-clear"]').count()) === 1)
+  check('关于分区提供清除淘宝搜索登录态按钮',
+    (await window.locator('[data-field="about-taobao-login-clear"]').count()) === 1)
   check('关于分区保留自动检查更新开关',
     (await window.locator('.st-section-content .st-toggle-title', { hasText: '自动检查更新' }).count()) === 1)
 

@@ -633,6 +633,11 @@ export function disposeTaobaoSession(): void {
   dispose()
 }
 
+/** Whether the list-page dialog currently owns the visible view, without creating it. */
+export function isTaobaoSessionViewShown(): boolean {
+  return state?.shownBounds != null
+}
+
 function dispose(): void {
   if (!state) return
   const { view, wc, capture } = state

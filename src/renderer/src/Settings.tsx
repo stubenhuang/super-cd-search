@@ -59,6 +59,7 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
   const [backupBusy, setBackupBusy] = useState<'export' | 'import' | null>(null)
   const [backupImportError, setBackupImportError] = useState<string | null>(null)
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(true)
+  const [clearingTaobaoLogin, setClearingTaobaoLogin] = useState(false)
   const { state: updateState, check: checkForUpdates, download: downloadUpdate, install: installUpdate } = useUpdateState()
 
   useEffect(() => {
@@ -81,6 +82,22 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
       setToast({ kind: 'success', text: t('cache.cleared') })
     } catch {
       setToast({ kind: 'error', text: t('cache.clearFailed') })
+    }
+    setTimeout(() => setToast(null), 3000)
+  }
+
+  const handleClearTaobaoLogin = async () => {
+    if (clearingTaobaoLogin) return
+    setClearingTaobaoLogin(true)
+    try {
+      const result = await window.electronAPI.clearTaobaoLoginState()
+      setToast(result === 'ok'
+        ? { kind: 'success', text: t('taobaoLogin.cleared') }
+        : { kind: 'error', text: t(result === 'busy' ? 'taobaoLogin.busy' : 'taobaoLogin.clearFailed') })
+    } catch {
+      setToast({ kind: 'error', text: t('taobaoLogin.clearFailed') })
+    } finally {
+      setClearingTaobaoLogin(false)
     }
     setTimeout(() => setToast(null), 3000)
   }
@@ -818,6 +835,23 @@ export function SettingsPanel({ isOpen, onClose, section, onSettingsCommitted }:
                   onClick={() => void handleClearCache()}
                 >
                   {t('cache.clear')}
+                </button>
+              </div>
+            </div>
+            <div className="st-field-group">
+              <div className="st-field-group-title">
+                <span className="st-icon">◇</span> {t('taobaoLogin.label')}
+              </div>
+              <div className="st-section-desc">{t('taobaoLogin.desc')}</div>
+              <div className="st-cf-actions">
+                <button
+                  type="button"
+                  className="st-btn-cancel"
+                  data-field="about-taobao-login-clear"
+                  onClick={() => void handleClearTaobaoLogin()}
+                  disabled={clearingTaobaoLogin}
+                >
+                  {clearingTaobaoLogin ? t('taobaoLogin.clearing') : t('taobaoLogin.clear')}
                 </button>
               </div>
             </div>

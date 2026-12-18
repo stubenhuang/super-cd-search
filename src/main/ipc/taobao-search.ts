@@ -3,7 +3,8 @@ import {
   TAOBAO_RISK_CHANNEL,
   isTaobaoListViewUrl,
   isUsableTaobaoBounds,
-  type TaobaoListBackResult
+  type TaobaoListBackResult,
+  type TaobaoLoginClearResult
 } from '../../shared/taobao-search'
 import {
   cancelTaobaoRisk,
@@ -11,6 +12,7 @@ import {
   setTaobaoRiskBounds
 } from '../taobao-search/risk'
 import { taobaoQueueState } from '../taobao-search/queue'
+import { clearTaobaoLoginState } from '../taobao-search/login-state'
 import { getTaobaoSession, hideTaobaoSessionView } from '../taobao-search/session-view'
 import { logger } from '../logger'
 
@@ -52,6 +54,8 @@ export function registerTaobaoSearchIpc(): void {
   })
   ipcMain.handle('taobao:risk:state', (): ReturnType<typeof getTaobaoRiskState> =>
     getTaobaoRiskState())
+  /** 设置 → 关于: drop only the login state, never the cached search results. */
+  ipcMain.handle('taobao:login:clear', (): Promise<TaobaoLoginClearResult> => clearTaobaoLoginState())
   /**
    * Place the very view that ran 拍立淘 inside the list-page dialog slot.
    * 拍立淘 renders its results in place on the entry page, so the URL shape is

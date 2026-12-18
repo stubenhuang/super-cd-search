@@ -18,6 +18,8 @@ export const TAOBAO_RISK_CHANNEL = 'taobao:risk'
 export const TAOBAO_LIST_CLOSE_CHANNEL = 'taobao:list:close-view'
 /** Why the in-app list view could not take one browser-style back step. */
 export type TaobaoListBackResult = 'ok' | 'busy' | 'invalid' | 'wrongCatalog' | 'noHistory'
+/** Why clearing the local 拍立淘 login state could not complete. */
+export type TaobaoLoginClearResult = 'ok' | 'busy' | 'failed'
 /** Busts retired cache shapes, incl. results without the captured listUrl and cached no-cover placeholders. */
 export const TAOBAO_CACHE_CONTEXT = 'taobao-pailitao-v5'
 /** Context-dependent no-match: never cache, because a later chain may supply a cover. */

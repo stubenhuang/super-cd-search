@@ -22,7 +22,7 @@ import type {
   ListingActionResult
 } from '../shared/listing'
 import { LISTING_COVER_PROGRESS_CHANNEL, LISTING_ARCHIVE_INVALIDATED_CHANNEL } from '../shared/listing'
-import { TAOBAO_LIST_CLOSE_CHANNEL, TAOBAO_RISK_CHANNEL, type TaobaoListBackResult, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
+import { TAOBAO_LIST_CLOSE_CHANNEL, TAOBAO_RISK_CHANNEL, type TaobaoListBackResult, type TaobaoLoginClearResult, type TaobaoRiskEvent, type TaobaoViewBounds } from '../shared/taobao-search'
 import { QueryEvents } from '../shared/events'
 
 const validReceiveChannels = [
@@ -66,6 +66,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   updateSettings: (values: Partial<Settings>): Promise<void> =>
     ipcRenderer.invoke('updateSettings', values),
   clearSearchCache: (): Promise<void> => ipcRenderer.invoke('clearSearchCache'),
+  /** Drop the local 拍立淘 login state; 'busy' while a search/dialog owns the view. */
+  clearTaobaoLoginState: (): Promise<TaobaoLoginClearResult> =>
+    ipcRenderer.invoke('taobao:login:clear'),
   exportSettingsBackup: (password: string): Promise<SettingsTransferResult> =>
     ipcRenderer.invoke('settings:export-backup', password),
   importSettingsBackup: (password: string): Promise<SettingsTransferResult> =>
