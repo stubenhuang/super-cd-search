@@ -50,9 +50,9 @@ const ses = session.fromPartition('app-proxy', { cache: false }) as unknown as {
 }
 const IDLE_QUEUE = { pending: 0, active: false, paused: false, phaseOne: 0 }
 
-/** The lock is released from storageClear's finally chain on later microtasks. */
+/** The lock is released from both removals' finally chain on later microtasks. */
 async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i++) await Promise.resolve()
+  for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
 describe('拍立淘 login state clear', () => {
@@ -166,9 +166,24 @@ describe('拍立淘 login state clear', () => {
   it('does not let a stuck HTTP-cache cleanup fail the clear', async () => {
     vi.useFakeTimers()
     ses.clearCache.mockImplementationOnce(() => new Promise<void>(() => {}))
-    expect(await clearTaobaoLoginState()).toBe('ok')
+    const pending = clearTaobaoLoginState()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await pending).toBe('ok')
     await vi.advanceTimersByTimeAsync(30_000)
     expect(mockDrainQueue).not.toHaveBeenCalled()
+    expect(mockEndClear).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases the lock at the watchdog when Chromium never finishes', async () => {
+    vi.useFakeTimers()
+    ses.clearStorageData.mockImplementationOnce(() => new Promise<void>(() => {}))
+    const pending = clearTaobaoLoginState()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(await pending).toBe('failed')
+    expect(clearingFlag.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(clearingFlag.value).toBe(false)
+    expect(mockDrainQueue).toHaveBeenCalledWith('login-clear-watchdog')
     expect(mockEndClear).toHaveBeenCalledTimes(1)
   })
 

@@ -646,6 +646,11 @@ function dispose(): void {
   state.shownBounds = null
   state = null
   registerRiskViewAdapter(null)
+  // In-flight CDP response-body retries can resume after detach(): drop the
+  // callbacks first, or they would report a risk signal into a dialog whose
+  // view no longer exists.
+  capture.onRisk = undefined
+  capture.onNormalResponse = undefined
   capture.detach()
   const win = getMainWindow()
   if (win) {
