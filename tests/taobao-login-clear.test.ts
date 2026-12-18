@@ -5,7 +5,7 @@ import { clearTaobaoLoginState } from '../src/main/taobao-search/login-state'
 import { registerTaobaoSearchIpc } from '../src/main/ipc/taobao-search'
 import { registeredHandler } from './helpers/ipc'
 
-const { mockQueueState, mockRiskState, mockDispose, mockShown, clearingFlag, mockBeginClear, mockEndClear, mockIsClearing } = vi.hoisted(() => {
+const { mockQueueState, mockRiskState, mockDispose, mockShown, clearingFlag, mockBeginClear, mockEndClear, mockIsClearing, mockDrainQueue } = vi.hoisted(() => {
   const flag = { value: false }
   return {
     mockQueueState: vi.fn(() => ({ pending: 0, active: false, paused: false, phaseOne: 0 })),
@@ -19,7 +19,8 @@ const { mockQueueState, mockRiskState, mockDispose, mockShown, clearingFlag, moc
       return true
     }),
     mockEndClear: vi.fn(() => { flag.value = false }),
-    mockIsClearing: vi.fn(() => flag.value)
+    mockIsClearing: vi.fn(() => flag.value),
+    mockDrainQueue: vi.fn()
   }
 })
 
@@ -27,7 +28,8 @@ vi.mock('../src/main/taobao-search/queue', () => ({
   taobaoQueueState: mockQueueState,
   beginTaobaoLoginClear: mockBeginClear,
   endTaobaoLoginClear: mockEndClear,
-  isTaobaoLoginClearing: mockIsClearing
+  isTaobaoLoginClearing: mockIsClearing,
+  drainTaobaoQueue: mockDrainQueue
 }))
 vi.mock('../src/main/taobao-search/risk', () => ({
   cancelTaobaoRisk: vi.fn(),
@@ -47,11 +49,6 @@ const ses = session.fromPartition('app-proxy', { cache: false }) as unknown as {
   clearCache: ReturnType<typeof vi.fn>
 }
 const IDLE_QUEUE = { pending: 0, active: false, paused: false, phaseOne: 0 }
-
-/** The lock is released from clearWork's finally chain on the next microtasks. */
-async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i++) await Promise.resolve()
-}
 
 describe('拍立淘 login state clear', () => {
   beforeEach(() => {
@@ -77,8 +74,8 @@ describe('拍立淘 login state clear', () => {
     expect(ses.clearCache).toHaveBeenCalledTimes(1)
     expect(mockDispose.mock.invocationCallOrder[0])
       .toBeLessThan(ses.clearStorageData.mock.invocationCallOrder[0])
-    await flush()
     expect(mockEndClear).toHaveBeenCalledTimes(1)
+    expect(mockDrainQueue).not.toHaveBeenCalled()
     expect(clearingFlag.value).toBe(false)
   })
 
@@ -114,12 +111,13 @@ describe('拍立淘 login state clear', () => {
     expect(ses.clearStorageData).not.toHaveBeenCalled()
   })
 
-  it('reports a failed clear instead of throwing', async () => {
+  it('reports a failed clear, drains held jobs and releases the lock', async () => {
     ses.clearStorageData.mockRejectedValueOnce(new Error('disk busy'))
     expect(await clearTaobaoLoginState()).toBe('failed')
     expect(mockDispose).toHaveBeenCalledTimes(1)
     expect(ses.clearCache).not.toHaveBeenCalled()
-    await flush()
+    expect(mockDrainQueue).toHaveBeenCalledWith('login-clear-failed')
+    expect(mockEndClear).toHaveBeenCalledTimes(1)
     expect(clearingFlag.value).toBe(false)
   })
 
@@ -127,23 +125,48 @@ describe('拍立淘 login state clear', () => {
     mockDispose.mockImplementationOnce(() => { throw new Error('debugger detach failed') })
     expect(await clearTaobaoLoginState()).toBe('failed')
     expect(ses.clearStorageData).not.toHaveBeenCalled()
+    expect(mockDrainQueue).toHaveBeenCalledWith('login-clear-failed')
     expect(mockEndClear).toHaveBeenCalledTimes(1)
     expect(clearingFlag.value).toBe(false)
   })
 
-  it('bounds a stalled clear and keeps the lock until it settles', async () => {
+  it('keeps the HTTP-cache cleanup best effort after cookies were cleared', async () => {
+    ses.clearCache.mockRejectedValueOnce(new Error('cache directory locked'))
+    expect(await clearTaobaoLoginState()).toBe('ok')
+    expect(mockDrainQueue).not.toHaveBeenCalled()
+    expect(clearingFlag.value).toBe(false)
+  })
+
+  it('waits for a slow but successful clear and reports only its real outcome', async () => {
     vi.useFakeTimers()
     let finish: () => void = () => {}
     ses.clearStorageData.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
-    const pending = clearTaobaoLoginState()
+    let outcome: string | null = null
+    void clearTaobaoLoginState().then(result => { outcome = result })
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(await pending).toBe('failed')
-    expect(clearingFlag.value).toBe(true)
+    expect(outcome).toBeNull()
     expect(mockEndClear).not.toHaveBeenCalled()
     finish()
     await vi.advanceTimersByTimeAsync(0)
+    expect(outcome).toBe('ok')
+    expect(ses.clearCache).toHaveBeenCalledTimes(1)
+    expect(mockEndClear).toHaveBeenCalledTimes(1)
+    expect(mockDrainQueue).not.toHaveBeenCalled()
+    expect(clearingFlag.value).toBe(false)
+  })
+
+  it('never wedges the lock when Chromium never finishes the clear', async () => {
+    vi.useFakeTimers()
+    ses.clearStorageData.mockImplementationOnce(() => new Promise<void>(() => {}))
+    const pending = clearTaobaoLoginState()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(await pending).toBe('failed')
+    expect(mockDrainQueue).toHaveBeenCalledWith('login-clear-failed')
     expect(mockEndClear).toHaveBeenCalledTimes(1)
     expect(clearingFlag.value).toBe(false)
+    // A retry is possible, and taobaoSessionBusy() no longer refuses forever.
+    ses.clearStorageData.mockResolvedValue(undefined)
+    expect(await clearTaobaoLoginState()).toBe('ok')
   })
 
   it('exposes the result over IPC, including the busy refusal', async () => {
